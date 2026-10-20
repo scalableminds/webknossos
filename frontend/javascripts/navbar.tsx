@@ -86,7 +86,12 @@ import { formatUserName } from "viewer/model/accessors/user_accessor";
 import { retryMutexAcquisitionNowAction } from "viewer/model/actions/save_actions";
 import { setActiveUserAction } from "viewer/model/actions/user_actions";
 import { Store } from "viewer/singletons";
+import { LandmarkPanelToggleButton } from "viewer/view/action_bar/tools/layer_registration_specific_ui";
 import { HelpModal } from "viewer/view/help/help_modal";
+import {
+  isLayerRegistrationPrimaryWorker,
+  isLayerRegistrationWorker,
+} from "viewer/view/layer_registration/layer_registration_protocol";
 import { PortalTarget } from "viewer/view/layouting/portal_utils";
 
 const { Header } = Layout;
@@ -949,46 +954,54 @@ function Navbar() {
   const collapseAllNavItems = isInAnnotationView || isPhone;
   const hideNavbarLogin = features().hideNavbarLogin || !hasOrganizations;
   const logoPlanLabel = getNavbarLogoPlanLabel(activeOrganization?.pricingPlan);
-  const menuItems: ItemType[] = [
-    {
-      key: "0",
-      label: (
-        <>
-          <Link
-            to="/dashboard"
-            aria-label="WEBKNOSSOS"
-            style={{
-              verticalAlign: "middle",
-            }}
-          >
-            {collapseAllNavItems ? (
-              getCollapsibleMenuTitle(
-                "WEBKNOSSOS",
-                <Icon component={WkLogoIcon} className="logo icon-margin-right" />,
-                true,
-              )
-            ) : (
-              <>
-                <Icon component={WkLogoIcon} className="logo" />
-                <span className="logo-wordmark">
-                  WEBKNOSSOS
-                  {logoPlanLabel != null ? (
-                    <span
-                      className="logo-plan-label"
-                      style={{ color: getPricingPlanColor(activeOrganization?.pricingPlan) }}
-                    >
-                      {logoPlanLabel}
+  // The layer registration workers keep the navbar because it contains the toolbar, but
+  // must not offer navigation away from the layer registration page. Only the primary worker shows
+  // the logo, which links to the dashboard in the top-level window.
+  const isInLayerRegistrationWorker = isLayerRegistrationWorker();
+  const showLogo = !isInLayerRegistrationWorker || isLayerRegistrationPrimaryWorker();
+  const menuItems: ItemType[] = showLogo
+    ? [
+        {
+          key: "0",
+          label: (
+            <>
+              <Link
+                to="/dashboard"
+                target={isInLayerRegistrationWorker ? "_top" : undefined}
+                aria-label="WEBKNOSSOS"
+                style={{
+                  verticalAlign: "middle",
+                }}
+              >
+                {collapseAllNavItems ? (
+                  getCollapsibleMenuTitle(
+                    "WEBKNOSSOS",
+                    <Icon component={WkLogoIcon} className="logo icon-margin-right" />,
+                    true,
+                  )
+                ) : (
+                  <>
+                    <Icon component={WkLogoIcon} className="logo" />
+                    <span className="logo-wordmark">
+                      WEBKNOSSOS
+                      {logoPlanLabel != null ? (
+                        <span
+                          className="logo-plan-label"
+                          style={{ color: getPricingPlanColor(activeOrganization?.pricingPlan) }}
+                        >
+                          {logoPlanLabel}
+                        </span>
+                      ) : null}
                     </span>
-                  ) : null}
-                </span>
-              </>
-            )}
-          </Link>
-          <PartnerLogo compact={collapseAllNavItems} />
-        </>
-      ),
-    },
-  ];
+                  </>
+                )}
+              </Link>
+              <PartnerLogo compact={collapseAllNavItems} />
+            </>
+          ),
+        },
+      ]
+    : [];
   const trailingNavItems = [];
 
   // In the annotation view, the navbar also hosts the viewer's action bar, so the nav items give up
@@ -1000,7 +1013,7 @@ function Navbar() {
       ? { ...item, className: classnames(item.className, "hide-on-narrow-screen") }
       : item;
 
-  if (isAuthenticated) {
+  if (isAuthenticated && !isInLayerRegistrationWorker) {
     const loggedInUser: APIUser = activeUser;
     menuItems.push(hideInAnnotationViewOnNarrowScreens(getDashboardSubMenu(collapseAllNavItems)));
     menuItems.push(
@@ -1052,28 +1065,36 @@ function Navbar() {
     );
   }
 
-  if (!(isAuthenticated || hideNavbarLogin)) {
+  if (!(isAuthenticated || hideNavbarLogin) && !isInLayerRegistrationWorker) {
     trailingNavItems.push(<AnonymousAvatar key="anonymous-avatar" />);
   }
 
-  menuItems.push(
-    hideInAnnotationViewOnNarrowScreens(
-      getHelpSubMenu(
-        version,
-        polledVersion,
-        activeOrganization,
-        isAuthenticated,
-        isAdminOrManager,
-        collapseAllNavItems,
-        () => setIsHelpModalOpen(true),
+  // The landmark panel is right of the secondary worker.
+  if (isInLayerRegistrationWorker && !isLayerRegistrationPrimaryWorker()) {
+    trailingNavItems.push(<LandmarkPanelToggleButton key="landmark-panel-toggle" />);
+  }
+
+  if (!isInLayerRegistrationWorker) {
+    menuItems.push(
+      hideInAnnotationViewOnNarrowScreens(
+        getHelpSubMenu(
+          version,
+          polledVersion,
+          activeOrganization,
+          isAuthenticated,
+          isAdminOrManager,
+          collapseAllNavItems,
+          () => setIsHelpModalOpen(true),
+        ),
       ),
-    ),
-  );
+    );
+  }
   // Don't highlight active menu items, when showing the narrow version of the navbar,
   // since this makes the icons appear more crowded.
   const selectedKeys = collapseAllNavItems ? [] : [historyLocation.pathname];
   // Hidden together with the submenus it separates from the viewer's action bar.
   const separator = <div className="navbar-separator hide-on-narrow-screen" />;
+  const showSeparator = isInAnnotationView && menuItems.length > 0;
 
   return (
     <Header
@@ -1107,7 +1128,7 @@ function Navbar() {
           items={menuItems}
         />
       </ConfigProvider>
-      {isInAnnotationView ? separator : null}
+      {showSeparator ? separator : null}
       <HelpModal isModalOpen={isHelpModalOpen} onCancel={() => setIsHelpModalOpen(false)} />
       <PortalTarget
         portalId="navbarTracingSlot"

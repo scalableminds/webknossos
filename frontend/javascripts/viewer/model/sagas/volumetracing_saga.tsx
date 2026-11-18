@@ -111,6 +111,9 @@ import {
 import maybeInterpolateSegmentationLayer from "./volume/volume_interpolation_saga";
 
 const NO_VOXELS_CHANGED_WARNING_KEY = "NO-VOXELS-CHANGED-WARNING";
+// Shifts the brush plane of a transformed layer off a voxel boundary, in mag-1 voxels of
+// the rendered space. Must be larger than the tolerance of the rasterizer's plane test.
+const PLANE_NUDGE = 1e-3;
 
 // Brushing runs through viewer/model/volumetracing, not the VoxelBuffer2D
 // path. Buckets are mutated in place; nothing reaches the save queue or the
@@ -350,23 +353,28 @@ export function* editVolumeLayerAsync(): Saga<never> {
           // Mapping it back can turn 192 into 191.99999999, which would select
           // the wrong slice.
           const positionInLayer = position.map(roundIfAlmostInteger) as Vector3;
+          const positionInRenderedSpace = layerToRenderedSpace(positionInLayer).map(
+            roundIfAlmostInteger,
+          ) as Vector3;
           const center = V3.scale3(
-            getBrushCenterInMag(
-              layerToRenderedSpace(positionInLayer).map(roundIfAlmostInteger) as Vector3,
-              brushMag,
-              diameterInMag,
-              planeAxis,
-            ),
+            getBrushCenterInMag(positionInRenderedSpace, brushMag, diameterInMag, planeAxis),
             brushMag,
           );
-          // The viewport plane lies on a voxel boundary and shows the layer voxel that
-          // contains the position. If the transform mirrors the plane axis, that voxel
-          // lies below the plane in the rendered space, not above it. So, the painted
-          // slice is centered on that voxel rather than on the rendered grid.
+          // The viewport shows every layer voxel that its plane cuts through. The
+          // rasterizer paints exactly these if the brush lies in that plane. Any offset
+          // along the plane axis leaves holes when the transform is oblique.
+          // If the plane lies on a voxel boundary (e.g., for a rotation by 90°), it only
+          // touches the voxels on both sides of it with a face. The viewport shows the
+          // voxel that contains the position. If the transform mirrors the plane axis,
+          // that voxel lies below the plane in the rendered space, not above it. So, the
+          // brush is nudged towards the center of that voxel to paint it.
           const hoveredVoxelCenter = positionInLayer.map(
             (value, axis) => (Math.floor(value / labeledMag[axis]) + 0.5) * labeledMag[axis],
           ) as Vector3;
-          center[planeAxis] = layerToRenderedSpace(hoveredVoxelCenter)[planeAxis];
+          const planePosition = positionInRenderedSpace[planeAxis];
+          const hoveredVoxelOffset =
+            layerToRenderedSpace(hoveredVoxelCenter)[planeAxis] - planePosition;
+          center[planeAxis] = planePosition + Math.sign(hoveredVoxelOffset) * PLANE_NUDGE;
           return center;
         };
       } else {

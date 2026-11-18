@@ -261,6 +261,66 @@ describe("Volume Tracing", () => {
     expect(await valueAt([17, 16, 16])).toBe(0);
   });
 
+  it<WebknossosTestContext>("Brushing an obliquely rotated layer paints every voxel that the viewport plane cuts through", async ({
+    api,
+    mocks,
+  }) => {
+    vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ volumeTracingId: "uint16", color: "uint8" }, 0, 5),
+    );
+    await api.data.reloadAllBuckets();
+    const layerName = api.data.getVolumeTracingLayerIds()[0];
+    // Rotates the layer by 30° around the x axis through [16, 16, 16]. The plane does
+    // not pass through the center of the hovered voxel, but the brush must still paint
+    // the voxels that the plane cuts through, since these are the ones that are shown.
+    const center: Vector3 = [16, 16, 16];
+    const [cos, sin] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    Store.dispatch(
+      setLayerTransformsAction(layerName, [
+        { type: "affine", matrix: translationMatrix(V3.scale(center, -1)) },
+        {
+          type: "affine",
+          matrix: [
+            [1, 0, 0, 0],
+            [0, cos, -sin, 0],
+            [0, sin, cos, 0],
+            [0, 0, 0, 1],
+          ],
+        },
+        { type: "affine", matrix: translationMatrix(center) },
+      ]),
+    );
+
+    const newCellId = 2n;
+    Store.dispatch(updateUserSettingAction("brushSize", 10));
+    Store.dispatch(setPositionAction(center));
+    Store.dispatch(setToolAction(AnnotationTool.BRUSH));
+    Store.dispatch(setActiveCellAction(newCellId));
+    Store.dispatch(startEditingAction(center, OrthoViews.PLANE_XY));
+    Store.dispatch(addToContourListAction(center));
+    Store.dispatch(finishEditingAction());
+
+    expect(hasRootSagaCrashed()).toBe(false);
+    const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
+    // Sample the rendered plane z = 16 within the brush and map each sample back into
+    // the layer. The voxel that contains it is what the viewport shows there.
+    const shownVoxels = new Map<string, Vector3>();
+    for (let u = -2.5; u <= 2.5; u += 0.25) {
+      for (let v = -2.5; v <= 2.5; v += 0.25) {
+        if (u * u + v * v > 2.5 * 2.5) continue;
+        const voxel = [16 + u, 16 + cos * v, 16 - sin * v].map(Math.floor) as Vector3;
+        shownVoxels.set(voxel.join(","), voxel);
+      }
+    }
+    expect(shownVoxels.size).toBeGreaterThan(20);
+    for (const voxel of shownVoxels.values()) {
+      expect(await valueAt(voxel), `voxel ${voxel}`).toBe(Number(newCellId));
+    }
+    // Voxels whose centers are more than half their extent away from the plane are not cut by it.
+    expect(await valueAt([16, 16, 17])).toBe(0);
+    expect(await valueAt([16, 15, 15])).toBe(0);
+  });
+
   it<WebknossosTestContext>("Erasing with overwrite-empty removes only the active segment", async ({
     api,
     mocks,

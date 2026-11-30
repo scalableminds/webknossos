@@ -1,5 +1,7 @@
 package models.annotation.nml
 
+import com.scalableminds.util.Msg
+
 import com.scalableminds.util.box.{Box, Empty, Failure, Full}
 import com.scalableminds.util.geometry.{BoundingBox, Vec3Double, Vec3Int}
 import com.scalableminds.util.objectid.ObjectId
@@ -100,6 +102,17 @@ object NmlResults extends LazyLogging {
 
     def combineWith(other: MultiNmlParseResult): MultiNmlParseResult =
       MultiNmlParseResult(parseResults ::: other.parseResults, other.otherFiles ++ otherFiles)
+
+    // Volume layers whose NML references a data zip that was not part of the upload are created without volume data.
+    // This is not an error, because NML-only uploads that rely on a fallback layer are valid, but users should know.
+    def missingVolumeDataWarnings: List[String] =
+      parseResults.flatMap {
+        case success: NmlParseSuccess =>
+          success.volumeLayers
+            .filter(_.isDataZipMissingIn(otherFiles))
+            .map(layer => Msg.Nml.volumeDataZipMissing(success.fileName, layer.name, layer.dataZipLocation))
+        case _ => List.empty
+      }
 
     def containsFailure: Boolean =
       parseResults.exists {

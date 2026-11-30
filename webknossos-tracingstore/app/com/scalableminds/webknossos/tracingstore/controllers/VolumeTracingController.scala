@@ -8,6 +8,7 @@ import com.scalableminds.util.objectid.ObjectId
 import com.scalableminds.util.tools.StringNumberConversions.toIntOpt
 import com.scalableminds.util.tools.Fox
 import com.scalableminds.util.tools.Fox.toFox
+import com.scalableminds.util.tools.JsonHelper
 import com.scalableminds.util.tools.JsonHelper.optionFormat
 import com.scalableminds.webknossos.datastore.VolumeTracing.{VolumeTracing, VolumeTracingOpt, VolumeTracings}
 import com.scalableminds.webknossos.datastore.controllers.Controller
@@ -288,20 +289,29 @@ class VolumeTracingController @Inject() (
             annotationId <- remoteWebknossosClient.getAnnotationIdForTracing(tracingId)
             tracing <- annotationService.findVolume(annotationId, tracingId) ?~> Msg.Annotation.notFound
             currentVersion <- request.body.dataParts("currentVersion").headOption.flatMap(_.toIntOpt).toFox
+            remapSegmentIds = request.body.dataParts.get("remapSegmentIds").flatMap(_.headOption).forall(_ != "false")
+            importedSegmentItemsOpt <- Fox.runOptional(
+              request.body.dataParts.get("segmentItems").flatMap(_.headOption)
+            )(segmentItemsJson =>
+              JsonHelper.parseAs[ImportedSegmentItems](segmentItemsJson).toFox ?~> "Could not parse segment items"
+            )
             zipFile <- request.body.files.headOption.map(f => new File(f.ref.path.toString)).toFox
-            largestSegmentId <- volumeTracingService.importVolumeData(
+            importResult <- volumeTracingService.importVolumeData(
               annotationId,
               tracingId,
               tracing,
               zipFile,
-              currentVersion
+              currentVersion,
+              remapSegmentIds,
+              importedSegmentItemsOpt
             )
+            largestSegmentId = UnsignedLong(importResult.largestSegmentId)
             _ <- annotationTransactionService.handleSingleUpdateAction(
               annotationId,
               tracing.version,
-              ImportVolumeDataVolumeAction(tracingId, Some(UnsignedLong(largestSegmentId)))
+              ImportVolumeDataVolumeAction(tracingId, Some(largestSegmentId), importResult.remappedSegmentItems)
             )
-          } yield Ok(Json.toJson(UnsignedLong(largestSegmentId)))
+          } yield Ok(Json.toJson(largestSegmentId))
         }
       }
     }

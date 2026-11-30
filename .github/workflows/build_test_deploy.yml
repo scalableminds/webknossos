@@ -211,7 +211,8 @@ jobs:
       - name: "Custom environment variables (Not Pull Request)"
         run: |
           CI_BRANCH=$(git rev-parse --abbrev-ref HEAD)
-          NORMALIZED_BRANCH=${CI_BRANCH//[\/-]/_}
+          # Docker tags only allow [A-Za-z0-9_.-]; we also map - to _ (historical convention).
+          NORMALIZED_BRANCH=${CI_BRANCH//[^A-Za-z0-9_.]/_}
           DOCKER_TAG="${NORMALIZED_BRANCH}__${GITHUB_RUN_ID}"
           echo "DOCKER_TAG=$DOCKER_TAG" | tee -a "$GITHUB_ENV"
           if [ "$GITHUB_REF_TYPE" == "branch" ]; then

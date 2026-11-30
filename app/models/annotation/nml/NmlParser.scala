@@ -117,7 +117,7 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
             additionalAxes = nmlParams.additionalAxisProtos,
             hasEditableMapping = if (v.editedMappingEdgesLocation.isDefined) Some(true) else None
           ),
-          basePath.getOrElse("") + v.dataZipPath,
+          if (v.dataZipPath.isEmpty) "" else basePath.getOrElse("") + v.dataZipPath,
           v.name,
           v.editedMappingEdgesLocation.map(location => basePath.getOrElse("") + location),
           v.editedMappingBaseMappingName

@@ -69,7 +69,7 @@ services:
         condition: service_healthy
 
   fossildb:
-    image: scalableminds/fossildb:master__510
+    image: scalableminds/fossildb:master__566
     command:
       - fossildb
       - -c

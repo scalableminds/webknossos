@@ -482,6 +482,9 @@ instead. Only enable this option if you understand its effect. All layers will n
   "nml.duplicate_tree_id": "NML contains <thing ...> with duplicate tree id: Tree with id",
   "nml.duplicate_node_id": "NML contains <node ...> with duplicate node id: Node with id",
   "nml.duplicate_group_id": "NML contains <group ...> with duplicate group id: Group with id",
+  "nml.duplicate_segment_group_id":
+    "NML contains a segment <group ...> with duplicate group id: Group with id",
+  "nml.invalid_segment_id": "NML contains a <segment ...> with an invalid id:",
   "nml.duplicate_edge": "NML contains a duplicate <edge ...>: Edge",
   "nml.edge_with_same_source_target":
     "NML contains <edge ...> with same source and target id: Edge",

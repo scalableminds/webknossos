@@ -233,6 +233,31 @@ export type ApplicableVolumeUpdateAction =
   | UpdateUserBoundingBoxInVolumeTracingAction
   | UpdateSegmentGroupsExpandedStateUpdateAction;
 
+// See ApplicableSkeletonUpdateActionNamesHelper for why this helper dict exists.
+const ApplicableVolumeUpdateActionNamesHelper: Record<ApplicableVolumeUpdateAction["name"], true> =
+  {
+    updateLargestSegmentId: true,
+    updateVolumeBucketDataHasChanged: true,
+    updateSegmentPartial: true,
+    updateMetadataOfSegment: true,
+    upsertSegmentGroup: true,
+    deleteSegmentGroup: true,
+    createSegment: true,
+    mergeSegmentItems: true,
+    deleteSegment: true,
+    addUserBoundingBoxInVolumeTracing: true,
+    updateUserBoundingBoxInVolumeTracing: true,
+    deleteUserBoundingBoxInVolumeTracing: true,
+    updateSegmentGroupsExpandedState: true,
+    updateUserBoundingBoxVisibilityInVolumeTracing: true,
+    updateActiveSegmentId: true,
+    updateSegmentVisibility: true,
+    updateSegmentGroupVisibility: true,
+  };
+export const ApplicableVolumeUpdateActionNamesHelperNamesList = Object.keys(
+  ApplicableVolumeUpdateActionNamesHelper,
+);
+
 export type UpdateActionWithIsolationRequirement =
   | RevertToVersionUpdateAction
   | AddLayerToAnnotationUpdateAction;

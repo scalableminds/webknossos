@@ -371,6 +371,7 @@
        "path": "/data/diff/out",
        "file_size": 100,
        "inode_count": 2,
+       "artifacts_storage_path": "s3://diff-artifacts/out",
        "version": "1",
        "attributes": {
         "note": "diff"
@@ -924,6 +925,7 @@
        "path": "/data/diff/out2",
        "file_size": 50,
        "inode_count": 2,
+       "artifacts_storage_path": "s3://diff-artifacts/out2",
        "version": "2",
        "attributes": {
         "note": "diff"

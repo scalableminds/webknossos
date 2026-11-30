@@ -58,18 +58,14 @@ function getUpgradeNowButton(
 ) {
   if (!activeUser || !activeOrganization || !isUserAllowedToRequestUpgrades(activeUser))
     return null;
-  return (
-    <div style={{ marginTop: 8 }}>
-      {shouldContactSalesForUpgrades(activeOrganization, features().isWkorgInstance) ? (
-        <Button size="small" href={SALES_MAILTO_URL}>
-          Contact Sales
-        </Button>
-      ) : (
-        <Button size="small" onClick={() => UpgradePricingPlanModal.upgradePricingPlan()}>
-          Upgrade Now
-        </Button>
-      )}
-    </div>
+  return shouldContactSalesForUpgrades(activeOrganization, features().isWkorgInstance) ? (
+    <Button size="small" href={SALES_MAILTO_URL}>
+      Contact Sales
+    </Button>
+  ) : (
+    <Button size="small" onClick={() => UpgradePricingPlanModal.upgradePricingPlan()}>
+      Upgrade Now
+    </Button>
   );
 }
 
@@ -94,13 +90,16 @@ const PricingEnforcedPopover = ({
   placement,
   zIndex,
 }: React.PropsWithChildren<PopoverEnforcedProps>) => {
+  const upgradeButton = getUpgradeNowButton(activeUser, activeOrganization);
   return (
     <Popover
       color={PRIMARY_COLOR_HEX}
       content={
         <div style={popOverStyle}>
           {getFeatureNotAvailableInPlanMessage(requiredPricingPlan, activeOrganization, activeUser)}
-          {getUpgradeNowButton(activeUser, activeOrganization)}
+          {upgradeButton != null && (
+            <div style={{ marginTop: "var(--ant-margin-xs)" }}>{upgradeButton}</div>
+          )}
         </div>
       }
       placement={placement}
@@ -141,7 +140,7 @@ export const PricingEnforcedSpan = ({
         className="ant-menu-title-content ant-menu-item-disabled"
       >
         {children}
-        <LockOutlined style={{ marginLeft: 5 }} />
+        <LockOutlined style={{ marginLeft: "var(--ant-margin-xxs)" }} />
       </span>
     </PricingEnforcedPopover>
   );
@@ -206,7 +205,7 @@ export const PricingEnforcedSwitchSetting: React.FunctionComponent<
           value={defaultValue}
           onChange={noop}
           disabled
-          postSwitchIcon={<LockOutlined style={{ marginLeft: 5 }} />}
+          postSwitchIcon={<LockOutlined style={{ marginLeft: "var(--ant-margin-xxs)" }} />}
         />
       </div>
     </PricingEnforcedPopover>
@@ -241,43 +240,26 @@ export const PricingEnforcedBlur = ({
       </>
     );
 
+  // The notice is rendered in the regular flow above the blurred content instead of being
+  // overlaid on it. An overlay with a fixed size covers surrounding labels (e.g. the title
+  // naming the locked feature) whenever the wrapped content is smaller than the notice.
   return (
-    <PricingEnforcedPopover
-      requiredPricingPlan={requiredPricingPlan}
-      activeUser={activeUser}
-      activeOrganization={activeOrganization}
-    >
-      <div style={{ position: "relative", cursor: "not-allowed" }}>
-        <div
-          style={{
-            filter: "blur(1px)",
-            pointerEvents: "none",
-          }}
-        >
-          {children}
-        </div>
-        <div
-          style={{
-            position: "absolute",
-            left: "calc(50% - 150px)",
-            top: "calc(50% - 50px)",
-            width: 300,
-            maxHeight: 150,
-            textAlign: "center",
-          }}
-        >
-          <Alert
-            showIcon
-            title={getFeatureNotAvailableInPlanMessage(
-              requiredPricingPlan,
-              activeOrganization,
-              activeUser,
-            )}
-            icon={<LockOutlined />}
-          />
-        </div>
+    <div>
+      <Alert
+        showIcon
+        icon={<LockOutlined />}
+        title={getFeatureNotAvailableInPlanMessage(
+          requiredPricingPlan,
+          activeOrganization,
+          activeUser,
+        )}
+        action={getUpgradeNowButton(activeUser, activeOrganization)}
+        style={{ marginBottom: "var(--ant-margin-xs)" }}
+      />
+      <div style={{ cursor: "not-allowed" }}>
+        <div style={{ filter: "blur(1px)", pointerEvents: "none" }}>{children}</div>
       </div>
-    </PricingEnforcedPopover>
+    </div>
   );
 };
 

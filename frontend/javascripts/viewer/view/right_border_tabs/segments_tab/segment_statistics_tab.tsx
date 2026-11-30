@@ -1,4 +1,4 @@
-import { DownloadOutlined, ReloadOutlined } from "@ant-design/icons";
+import { DownloadOutlined, FilterOutlined, ReloadOutlined } from "@ant-design/icons";
 import {
   Alert,
   Button,
@@ -13,7 +13,7 @@ import {
 } from "antd";
 import { useWkSelector } from "libs/react_hooks";
 import { pluralize } from "libs/utils";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import type { APISegmentationLayer } from "types/api_types";
 import { LongUnitToShortUnitMap } from "viewer/constants";
@@ -176,6 +176,12 @@ function SegmentStatisticsTabContent({ layer }: { layer: APISegmentationLayer })
         : toSegmentTableRows(filteredRows),
     [view.groupBy, filteredRows, rootGroups, statisticSpecs],
   );
+  // The stats & filters rail starts collapsed so the table gets the full width by default.
+  const [railWidth, setRailWidth] = useState(0);
+  const lastOpenRailWidthRef = useRef(RAIL_WIDTH);
+  const isRailOpen = railWidth > 0;
+
+  const activeFilterCount = columnSpecs.filter((spec) => view.ranges[spec.key] != null).length;
   const filteredTitles = columnSpecs
     .filter((spec) => view.ranges[spec.key] != null && !spec.isLoading && !spec.isError)
     .map((spec) => spec.title.toLowerCase());
@@ -220,6 +226,16 @@ function SegmentStatisticsTabContent({ layer }: { layer: APISegmentationLayer })
             />
           </Space>
         ) : null}
+        <Tooltip title={isRailOpen ? "Hide stats & filters" : "Show stats & filters"}>
+          <Button
+            icon={<FilterOutlined />}
+            type={isRailOpen ? "primary" : "default"}
+            aria-pressed={isRailOpen}
+            onClick={() => setRailWidth(isRailOpen ? 0 : lastOpenRailWidthRef.current)}
+          >
+            {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : "Filters"}
+          </Button>
+        </Tooltip>
         <Tooltip title="Recompute the statistics, e.g. after editing segments">
           <Button
             icon={<ReloadOutlined />}
@@ -274,12 +290,32 @@ function SegmentStatisticsTabContent({ layer }: { layer: APISegmentationLayer })
           showIcon
         />
       ) : null}
-      <Splitter style={{ flex: 1, minHeight: 0 }}>
-        <Splitter.Panel defaultSize={RAIL_WIDTH} min={220} max={420} collapsible>
+      <Splitter
+        style={{ flex: 1, minHeight: 0 }}
+        onResize={([nextRailWidth]) => {
+          if (nextRailWidth > 0 && railWidth > 0) {
+            lastOpenRailWidthRef.current = nextRailWidth;
+          }
+          setRailWidth(nextRailWidth);
+        }}
+        onCollapse={([isCollapsed]) => {
+          if (!isCollapsed) {
+            setRailWidth(lastOpenRailWidthRef.current);
+          }
+        }}
+      >
+        <Splitter.Panel size={railWidth} min={220} max={420} collapsible destroyOnHidden>
           <SegmentStatisticsRail columnSpecs={columnSpecs} units={units} rows={rows} view={view} />
         </Splitter.Panel>
         <Splitter.Panel>
-          <Flex vertical style={{ height: "100%", minHeight: 0, paddingInlineStart: 8 }}>
+          <Flex
+            vertical
+            style={{
+              height: "100%",
+              minHeight: 0,
+              paddingInlineStart: isRailOpen ? 8 : 0,
+            }}
+          >
             <SegmentStatisticsTable
               rows={filteredRows}
               tableRows={tableRows}

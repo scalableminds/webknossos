@@ -6,7 +6,7 @@ import com.scalableminds.util.box.Box.tryo
 import com.scalableminds.util.cache.AlfuCache
 import com.scalableminds.util.accesscontext.TokenContext
 import com.scalableminds.util.geometry.{BoundingBox, Vec3Int}
-import com.scalableminds.util.tools.Fox
+import com.scalableminds.util.tools.{Fox, JsonAutoFormat}
 import com.scalableminds.util.tools.Fox.toFox
 import com.scalableminds.webknossos.datastore.AgglomerateGraph.{AgglomerateEdge, AgglomerateGraph}
 import com.scalableminds.webknossos.datastore.DataStoreConfig
@@ -28,6 +28,7 @@ import com.scalableminds.webknossos.datastore.models.requests.{
 }
 import com.scalableminds.webknossos.datastore.storage.AgglomerateFileKey
 import com.typesafe.scalalogging.LazyLogging
+import play.api.libs.json.{JsArray, JsValue, Json}
 import com.scalableminds.util.box.{Failure, Full}
 
 import com.scalableminds.util.objectid.ObjectId
@@ -503,6 +504,70 @@ class PcgAgglomerateService @Inject() (
         )
   }
 
+  /** The two write operations. They change the graph for everyone who reads it, which in CAVE also means people outside
+    * WEBKNOSSOS. PCG addresses what to edit by a node id plus a point in nanometres, from which it re-derives the
+    * supervoxel, so each supervoxel needs a position it occupies. Positions are in mag-1 voxels of the layer, which
+    * must be PCG's finest scale (true for the datasets the graphene explorer creates).
+    *
+    * Neither input root id survives an edit: a merge of A and B yields a new C, a split of A yields two new ids. The
+    * cached supervoxel -> root lookups of the graph are dropped. Leaves and meshes are cached per root id and stay
+    * valid, because what a root id names never changes.
+    */
+  def mergeSupervoxels(
+      agglomerateFileKey: AgglomerateFileKey,
+      edit: PcgEdit,
+      editorToken: String
+  )(using ec: ExecutionContext): Fox[PcgEditResult] =
+    for {
+      info <- graphInfo(agglomerateFileKey)
+      body = Json.arr(editNode(info, edit.segmentId1, edit.position1), editNode(info, edit.segmentId2, edit.position2))
+      result <- postEdit(agglomerateFileKey, "merge", body, edit, editorToken)
+    } yield result
+
+  /** PCG cuts the graph between sources and sinks (min cut). WEBKNOSSOS gives one point per side. */
+  def splitSupervoxels(
+      agglomerateFileKey: AgglomerateFileKey,
+      edit: PcgEdit,
+      editorToken: String
+  )(using ec: ExecutionContext): Fox[PcgEditResult] =
+    for {
+      info <- graphInfo(agglomerateFileKey)
+      body = Json.obj(
+        "sources" -> Json.arr(editNode(info, edit.segmentId1, edit.position1)),
+        "sinks" -> Json.arr(editNode(info, edit.segmentId2, edit.position2))
+      )
+      result <- postEdit(agglomerateFileKey, "split", body, edit, editorToken)
+    } yield result
+
+  // `[node id, x, y, z]` with the position in nanometres. Numbers, not strings: PCG divides them by its resolution.
+  private def editNode(info: PcgGraphInfo, segmentId: Long, position: Vec3Int): JsArray =
+    Json.arr(
+      segmentId,
+      position.x * info.resolution(0),
+      position.y * info.resolution(1),
+      position.z * info.resolution(2)
+    )
+
+  private def postEdit(
+      agglomerateFileKey: AgglomerateFileKey,
+      operation: String,
+      body: JsValue,
+      edit: PcgEdit,
+      editorToken: String
+  )(using ec: ExecutionContext): Fox[PcgEditResult] =
+    for {
+      // Asked right before the edit, past the cache, so that they are the ids the edit retires.
+      oldRootIds <- pcgClient.postRootsBinary(agglomerateFileKey, Array(edit.segmentId1, edit.segmentId2))
+      response <- pcgClient.postEdit(agglomerateFileKey, operation, body, editorToken) ?~>
+        Msg.AgglomerateFile.Pcg.editFailed(operation)
+      _ = forgetRootsOf(agglomerateFileKey)
+    } yield PcgEditResult(response.operationId, oldRootIds.toSeq.distinct, response.newRootIds)
+
+  def forgetRootsOf(agglomerateFileKey: AgglomerateFileKey): Unit = {
+    supervoxelToAgglomerateFallbackCache.clear { case (key, _) => key == agglomerateFileKey }
+    chunkToAgglomerateMappingsCache.clear { case (key, _) => key == agglomerateFileKey }
+  }
+
   def largestAgglomerateId(agglomerateFileKey: AgglomerateFileKey)(using ec: ExecutionContext): Fox[Long] =
     Fox.failure(Msg.AgglomerateFile.Pcg.largestIdUnavailable(agglomerateFileKey.attachment.name))
 
@@ -514,3 +579,9 @@ class PcgAgglomerateService @Inject() (
     clearedRoots + clearedChunks + clearedLeaves
   }
 }
+
+/** A merge or split between two supervoxels, each with a mag-1 position it occupies. */
+case class PcgEdit(segmentId1: Long, position1: Vec3Int, segmentId2: Long, position2: Vec3Int) derives JsonAutoFormat
+
+/** What a merge or split did. `oldRootIds` no longer exist after it; `newRootIds` are the agglomerates that do. */
+case class PcgEditResult(operationId: Long, oldRootIds: Seq[Long], newRootIds: Seq[Long]) derives JsonAutoFormat

@@ -12,7 +12,7 @@ import com.scalableminds.webknossos.datastore.rpc.{RPC, RPCRequest}
 import com.scalableminds.webknossos.datastore.services.DSRemoteWebknossosClient
 import com.scalableminds.webknossos.datastore.storage.{AgglomerateFileKey, XAuthTokenCredential}
 import com.typesafe.scalalogging.LazyLogging
-import play.api.libs.json.{JsError, JsObject, JsSuccess, Json, Reads}
+import play.api.libs.json.{JsError, JsObject, JsSuccess, JsValue, Json, Reads}
 
 import java.nio.{ByteBuffer, ByteOrder}
 import javax.inject.Inject
@@ -48,13 +48,15 @@ object PcgChunkMapping {
 }
 
 /** The part of PCG's `info` that describes how a node id encodes a position: how many bits name the layer, how many
-  * name each axis at that layer, and what voxel box a chunk covers.
+  * name each axis at that layer, and what voxel box a chunk covers. `resolution` is the nanometres per voxel of the
+  * supervoxel volume's finest scale, which PCG's edit routes divide positions by.
   */
 case class PcgGraphInfo(
     layerIdBits: Int,
     bitsPerDim: Map[Int, Int],
     chunkSize: Vec3Int,
-    chunkGridOrigin: Vec3Int
+    chunkGridOrigin: Vec3Int,
+    resolution: Seq[Double]
 )
 
 object PcgGraphInfo {
@@ -74,11 +76,13 @@ object PcgGraphInfo {
       chunksStartAtVoxelOffset <- (json \ "chunks_start_at_voxel_offset").validateOpt[Boolean]
       voxelOffsetRaw <- (json \ "scales" \ 0 \ "voxel_offset").validateOpt[Vec3Int]
       voxelOffset = voxelOffsetRaw.getOrElse(Vec3Int.zeros)
+      resolution <- (json \ "scales" \ 0 \ "resolution").validate[Seq[Double]].filter(_.length == 3)
     } yield PcgGraphInfo(
       layerIdBits,
       bitsPerDim,
       chunkSize,
-      if (chunksStartAtVoxelOffset.getOrElse(false)) voxelOffset else Vec3Int.zeros
+      if (chunksStartAtVoxelOffset.getOrElse(false)) voxelOffset else Vec3Int.zeros,
+      resolution
     )
   )
 }
@@ -105,6 +109,20 @@ object PcgMeshInfo {
 
 // Field named after the wire key of the meshing service so that the format can be derived.
 case class PcgMeshManifest(fragments: Seq[String]) derives JsonAutoFormat
+
+/** What a merge or split did, as PCG reports it: the operation id (CAVE's change log and undo use it) and the root ids
+  * that now exist. The root ids the edit retired are not part of PCG's answer; the caller reads them before the edit.
+  */
+case class PcgEditResponse(operationId: Long, newRootIds: Seq[Long])
+
+object PcgEditResponse {
+  implicit val reads: Reads[PcgEditResponse] = Reads(json =>
+    for {
+      operationId <- (json \ "operation_id").validate[Long]
+      newRootIds <- (json \ "new_root_ids").validate[Seq[Long]]
+    } yield PcgEditResponse(operationId, newRootIds)
+  )
+}
 
 case class PcgSubgraph(edges: Seq[Seq[Long]], affinities: Seq[Float])
 
@@ -161,6 +179,17 @@ class PcgClient @Inject() (rpc: RPC, remoteWebknossosClient: DSRemoteWebknossosC
   /** The meshing service of a CAVE instance runs next to its PCG, under `/meshing` instead of `/segmentation`. */
   private def meshingUrl(attachment: LayerAttachment): String =
     baseUrl(attachment).replace("/segmentation/api/v1/table/", "/meshing/api/v1/table/")
+
+  /** A merge or split, `operation` being PCG's route name. Sent with the token of the person who makes the edit, not
+    * with the attachment's credential, because CAVE records who edited.
+    */
+  def postEdit(agglomerateFileKey: AgglomerateFileKey, operation: String, body: JsValue, editorToken: String)(using
+      ec: ExecutionContext
+  ): Fox[PcgEditResponse] =
+    rpc(s"${baseUrl(agglomerateFileKey)}/$operation")
+      .addHttpHeader("Authorization", s"Bearer $editorToken")
+      .silentEvenOnFailure
+      .postJsonWithJsonResponse[JsValue, PcgEditResponse](body)
 
   def getGraphInfo(agglomerateFileKey: AgglomerateFileKey)(using ec: ExecutionContext): Fox[PcgGraphInfo] =
     request(agglomerateFileKey, infoUrl(agglomerateFileKey.attachment))

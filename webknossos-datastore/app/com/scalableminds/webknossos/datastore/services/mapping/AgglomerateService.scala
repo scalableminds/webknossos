@@ -238,6 +238,18 @@ class AgglomerateService @Inject() (
     } yield diff
   }
 
+  // Changes the agglomeration itself, which only a CAVE graph supports. Agglomerate files are read-only.
+  def editAgglomerates(agglomerateFileKey: AgglomerateFileKey, edit: PcgEdit, merge: Boolean, editorToken: String)(
+      using ec: ExecutionContext
+  ): Fox[PcgEditResult] =
+    agglomerateFileKey.attachment.dataFormat match {
+      case LayerAttachmentDataformat.pcg if merge =>
+        pcgAgglomerateService.mergeSupervoxels(agglomerateFileKey, edit, editorToken)
+      case LayerAttachmentDataformat.pcg =>
+        pcgAgglomerateService.splitSupervoxels(agglomerateFileKey, edit, editorToken)
+      case _ => Fox.failure(Msg.AgglomerateFile.Pcg.editOnlyOnPcg)
+    }
+
   private def unsupportedDataFormat(agglomerateFileKey: AgglomerateFileKey)(implicit ec: ExecutionContext) =
     Fox.failure(
       s"Trying to load agglomerate file with unsupported data format ${agglomerateFileKey.attachment.dataFormat}"

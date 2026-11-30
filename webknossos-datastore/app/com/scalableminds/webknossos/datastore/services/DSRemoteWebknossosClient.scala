@@ -2,6 +2,7 @@ package com.scalableminds.webknossos.datastore.services
 
 import org.apache.pekko.actor.ActorSystem
 import com.google.inject.Inject
+import com.scalableminds.util.Msg
 import com.scalableminds.util.accesscontext.TokenContext
 import com.scalableminds.util.box.Box.tryo
 import com.scalableminds.util.cache.AlfuCache
@@ -31,7 +32,7 @@ import com.scalableminds.webknossos.datastore.services.uploading.{
   ReportDatasetUploadResult,
   ReportMagUploadParameters
 }
-import com.scalableminds.webknossos.datastore.storage.DataVaultCredential
+import com.scalableminds.webknossos.datastore.storage.{DataVaultCredential, XAuthTokenCredential}
 import com.typesafe.scalalogging.LazyLogging
 import play.api.inject.ApplicationLifecycle
 
@@ -258,6 +259,20 @@ class DSRemoteWebknossosClient @Inject() (
           .silent
           .getWithJsonResponse[DataVaultCredential]
     )
+
+  /** The CAVE token the person behind the request stored in WEBKNOSSOS. Edits of a CAVE graph are sent with it, because
+    * CAVE records who edited.
+    */
+  def getUserCaveToken(using tc: TokenContext): Fox[XAuthTokenCredential] =
+    rpc(s"$webknossosUri/api/datastores/$dataStoreName/userCaveToken")
+      .addQueryParam("key", dataStoreKey)
+      .withTokenFromContext
+      .silent
+      .getWithJsonResponse[DataVaultCredential]
+      .flatMap {
+        case token: XAuthTokenCredential => Fox.successful(token)
+        case _                           => Fox.failure(Msg.AgglomerateFile.Pcg.noCaveToken)
+      }
 
   def getDataSource(datasetId: ObjectId): Fox[DataSource] =
     for {

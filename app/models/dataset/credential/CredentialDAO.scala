@@ -106,6 +106,28 @@ class CredentialDAO @Inject() (sqlClient: SqlClient)(implicit ec: ExecutionConte
       )
     } yield ()
 
+  /** A user's own CAVE token, stored as a token credential with this name. One per user; storing a new one replaces it.
+    * Spike limitation: one token for all CAVE servers, which holds as long as they share one auth server.
+    */
+  def findCaveTokenOf(userId: ObjectId): Fox[XAuthTokenCredential] =
+    for {
+      rows <- run(q"""SELECT $columns FROM webknossos.credentials_
+                    WHERE _user = $userId
+                    AND name = ${CredentialDAO.caveTokenName}
+                    AND type = ${CredentialType.HttpToken}
+                    ORDER BY created DESC LIMIT 1""".as[CredentialsRow])
+      row <- rows.headOption.toFox
+      parsed <- parseAsXAuthTokenCredential(row)
+    } yield parsed
+
+  def deleteCaveTokensOf(userId: ObjectId): Fox[Unit] =
+    for {
+      _ <- run(q"""UPDATE webknossos.credentials SET isDeleted = TRUE
+                 WHERE _user = $userId
+                 AND name = ${CredentialDAO.caveTokenName}
+                 AND type = ${CredentialType.HttpToken}""".asUpdate)
+    } yield ()
+
   def findOne(id: ObjectId): Fox[DataVaultCredential] =
     for {
       r <- run(q"SELECT $columns FROM webknossos.credentials_ WHERE _id = $id".as[CredentialsRow])
@@ -125,4 +147,8 @@ class CredentialDAO @Inject() (sqlClient: SqlClient)(implicit ec: ExecutionConte
         case _ => Fox.failure(s"Unknown credential type: ${r.`type`}")
       }
     } yield parsed
+}
+
+object CredentialDAO {
+  val caveTokenName = "CAVE token"
 }

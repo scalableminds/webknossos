@@ -28,7 +28,7 @@ import com.scalableminds.webknossos.datastore.services.connectome.{
   BySynapseIdsRequest,
   SynapticPartnerDirection
 }
-import com.scalableminds.webknossos.datastore.services.mapping.{AgglomerateService, MappingService}
+import com.scalableminds.webknossos.datastore.services.mapping.{AgglomerateService, MappingService, PcgEdit}
 import com.scalableminds.webknossos.datastore.storage.DataVaultService
 import play.api.libs.json.{Json, Writes}
 import play.api.mvc.{Action, AnyContent, PlayBodyParsers}
@@ -44,6 +44,9 @@ case class PathValidationResult(
     path: UPath,
     valid: Boolean
 ) derives JsonAutoFormat
+
+/** A merge or split in a CAVE graph, made while proofreading in the annotation `annotationId`. */
+case class AgglomerateEditRequest(edit: PcgEdit, annotationId: ObjectId) derives JsonAutoFormat
 
 class DataSourceController @Inject() (
     dataSourceService: DataSourceService,
@@ -216,6 +219,50 @@ class DataSourceController @Inject() (
       } yield Ok(Json.toJson(position))
     }
   }
+
+  /** Proofreading against a CAVE graph: the edit goes to the graph, which everyone reads, and the answer names the root
+    * ids the edit retired and the ones it created. The edit is sent with the editor's own CAVE token.
+    *
+    * Allowed for whoever may update the annotation the edit is made in, if that annotation belongs to this dataset.
+    * Without the second check, an annotation of any other dataset would unlock this dataset's graph.
+    */
+  def mergeAgglomerates(
+      datasetId: ObjectId,
+      dataLayerName: String,
+      mappingName: String
+  ): Action[AgglomerateEditRequest] = editAgglomerates(datasetId, dataLayerName, mappingName, merge = true)
+
+  def splitAgglomerates(
+      datasetId: ObjectId,
+      dataLayerName: String,
+      mappingName: String
+  ): Action[AgglomerateEditRequest] = editAgglomerates(datasetId, dataLayerName, mappingName, merge = false)
+
+  private def editAgglomerates(
+      datasetId: ObjectId,
+      dataLayerName: String,
+      mappingName: String,
+      merge: Boolean
+  ): Action[AgglomerateEditRequest] =
+    Action.fox(validateJson[AgglomerateEditRequest]) { implicit request =>
+      accessTokenService.validateAccessFromTokenContext(UserAccessRequest.writeAnnotation(request.body.annotationId)) {
+        for {
+          annotationSource <- dsRemoteWebknossosClient.getAnnotationSource(request.body.annotationId.toString) ~>
+            FORBIDDEN
+          _ <- Fox.fromBool(annotationSource.datasetId == datasetId) ?~>
+            s"Annotation ${request.body.annotationId} does not annotate dataset $datasetId" ~> FORBIDDEN
+          (dataSource, dataLayer) <- datasetCache.getWithLayer(datasetId, dataLayerName) ~> NOT_FOUND
+          agglomerateFileKey <- agglomerateService.lookUpAgglomerateFileKey(dataSource.id, dataLayer, mappingName)
+          caveToken <- dsRemoteWebknossosClient.getUserCaveToken ?~> Msg.AgglomerateFile.Pcg.noCaveToken ~> FORBIDDEN
+          result <- agglomerateService.editAgglomerates(
+            agglomerateFileKey,
+            request.body.edit,
+            merge,
+            caveToken.tokenValue
+          )
+        } yield Ok(Json.toJson(result))
+      }
+    }
 
   def largestAgglomerateId(
       datasetId: ObjectId,

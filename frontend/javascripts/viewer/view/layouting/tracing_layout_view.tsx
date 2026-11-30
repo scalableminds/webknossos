@@ -341,6 +341,10 @@ class TracingLayoutView extends PureComponent<PropsWithRouter, State> {
           fallbackZoomLevel: flycam.zoomStep,
         },
       });
+      // E.g., volume layers whose data ZIP was not part of the upload.
+      for (const warning of response.warnings ?? []) {
+        Toast.warning(warning, { sticky: true });
+      }
       this.props.navigate(`/annotations/${response.annotation.typ}/${response.annotation.id}`);
     };
 

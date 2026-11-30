@@ -219,7 +219,10 @@ class AnnotationIOController @Inject() (
           _ <- annotationDAO.insertOne(annotation)
           _ = analyticsService.track(UploadAnnotationEvent(request.identity, annotation))
         } yield JsonOk(
-          Json.obj("annotation" -> Json.obj("typ" -> annotation.typ, "id" -> annotation.id)),
+          Json.obj(
+            "annotation" -> Json.obj("typ" -> annotation.typ, "id" -> annotation.id),
+            "warnings" -> parsedFiles.missingVolumeDataWarnings
+          ),
           Msg.Nml.uploadSuccess
         )
       }

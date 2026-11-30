@@ -731,6 +731,10 @@ object Msg {
   }
   object Nml {
     val uploadSuccess: String = "Successfully uploaded annotation file."
+    def volumeDataZipMissing(fileName: String, layerName: Option[String], dataZipLocation: String): String =
+      s"The volume layer${layerName.map(n => s" “$n”").getOrElse("")} in “$fileName” references the volume data “$dataZipLocation”, " +
+        "which was not part of the upload. The layer was created without that volume data. " +
+        "To include it, upload the ZIP file that was downloaded together with the NML."
     val zipFileNotFound: String = "Could not extract zipped data from upload request."
     val differentDatasets: String =
       "Cannot upload annotations that belong to different datasets at once."
@@ -847,6 +851,11 @@ object Msg {
     val segmentIdZeroForAdHoc: String = "Cannot compute an ad-hoc mesh for segment id 0."
     def tooManyAdHocMeshRequests(max: Int): String =
       s"Segment is too large for ad-hoc full mesh computation (more than $max meshing requests). Consider computing a mesh file."
+    val segmentIndexNeededForSurface: String =
+      "Measuring the surface of a segment requires a segment index."
+    val measureSurfaceFailed: String = "Could not measure the surface of the segment."
+    def surfaceNeedsAgglomerateMapping(mappingName: String): String =
+      s"Measuring the surface of a segment supports only agglomerate mappings, but “$mappingName” is not an agglomerate file of the layer."
     object File {
       val meshFileNameRequired: String =
         "Trying to load mesh from mesh file, but no mesh file name was supplied."

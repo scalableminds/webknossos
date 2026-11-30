@@ -16,6 +16,8 @@ import LoginForm from "admin/auth/login_form";
 import { useLogout } from "admin/auth/use_logout";
 import {
   areJobsAllowedByPricingPlan,
+  formatPricingPlanName,
+  getPricingPlanColor,
   PricingPlanEnum,
 } from "admin/organization/pricing_plan_utils";
 import { getBuildInfo, sendAnalyticsEvent, updateNovelUserExperienceInfos } from "admin/rest_api";
@@ -65,7 +67,7 @@ import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import { Link, useLocation } from "react-router";
-import { getAntdTheme } from "theme";
+import { ColorHairlineOnInk, getAntdTheme } from "theme";
 import type {
   APIOrganization,
   APIOrganizationCompact,
@@ -153,26 +155,146 @@ function getCollapsibleMenuTitle(
   );
 }
 
-export function getAdministrationSubMenu(collapse: boolean, activeUser: APIUser) {
-  const isAdmin = isUserAdmin(activeUser);
-  const isAdminOrTeamManager = isUserAdminOrTeamManager(activeUser);
-  const organization = activeUser.organization;
+// A navigation target of the navbar. The command palette offers these as "Go to …" commands, so
+// both share the same titles and visibility rules.
+export type NavigationEntry = {
+  path: string;
+  title: string;
+  requiredPricingPlan?: PricingPlanEnum;
+};
 
-  const adminstrationSubMenuItems = isAdminOrTeamManager
+const timeTrackingEntry = {
+  path: "/timetracking",
+  title: "Time Tracking",
+  requiredPricingPlan: PricingPlanEnum.Team,
+} satisfies NavigationEntry;
+
+const organizationSettingsEntry = {
+  path: "/organization/overview",
+  title: "Organization Settings",
+} satisfies NavigationEntry;
+
+// The links of the user menu (the avatar in the top right).
+function getUserMenuEntries(
+  activeUser: APIUser,
+  activeOrganization: APIOrganizationCompact | null | undefined,
+): NavigationEntry[] {
+  const entries: NavigationEntry[] = [{ path: "/account", title: "Account Settings" }];
+  if (activeOrganization != null && isUserAdmin(activeUser)) {
+    entries.push(organizationSettingsEntry);
+  }
+  return entries;
+}
+
+function getMenuItemForEntry({ path, title, requiredPricingPlan }: NavigationEntry) {
+  const link = <Link to={path}>{title}</Link>;
+  return {
+    key: path,
+    label:
+      requiredPricingPlan != null ? (
+        <PricingEnforcedSpan requiredPricingPlan={requiredPricingPlan}>{link}</PricingEnforcedSpan>
+      ) : (
+        link
+      ),
+  };
+}
+
+function getDashboardEntries(): NavigationEntry[] {
+  return [
+    { path: "/dashboard/datasets", title: "Datasets" },
+    { path: "/dashboard/annotations", title: "Annotations" },
+    { path: "/dashboard/tasks", title: "Tasks" },
+  ];
+}
+
+function getAdministrationEntries(activeUser: APIUser): NavigationEntry[] {
+  const entries: NavigationEntry[] = isUserAdminOrTeamManager(activeUser)
     ? [
-        { key: "/users", label: <Link to="/users">Users</Link> },
-        { key: "/teams", label: <Link to="/teams">Teams</Link> },
+        { path: "/users", title: "Users" },
+        { path: "/teams", title: "Teams" },
       ]
     : [];
-
-  if (isAdmin) {
-    adminstrationSubMenuItems.push({
-      key: `/organizations/${organization}`,
-      label: <Link to={`/organizations/${organization}`}>Organization</Link>,
-    });
+  if (isUserAdmin(activeUser)) {
+    entries.push({ path: organizationSettingsEntry.path, title: "Organization" });
   }
+  return entries;
+}
 
-  if (adminstrationSubMenuItems.length === 0) {
+function getAnalysisEntries(
+  activeUser: APIUser | null | undefined,
+  activeOrganization: APIOrganization | null,
+): NavigationEntry[] {
+  const entries: NavigationEntry[] = [];
+  if (features().jobsEnabled && areJobsAllowedByPricingPlan(activeOrganization)) {
+    entries.push({ path: "/jobs", title: "Processing Jobs" });
+    entries.push({ path: "/aiModels", title: "AI Models" });
+    if (isUserAdminOrDatasetManager(activeUser)) {
+      entries.push({ path: "/alignmentProjects", title: "Alignment Projects" });
+    }
+  }
+  if (features().voxelyticsEnabled) {
+    entries.push({ path: "/workflows", title: "Voxelytics" });
+  }
+  return entries;
+}
+
+function getTaskManagementEntries(): {
+  managementEntries: NavigationEntry[];
+  statisticsEntries: NavigationEntry[];
+} {
+  return {
+    managementEntries: [
+      {
+        path: "/projects",
+        title: "Annotation Projects",
+        requiredPricingPlan: PricingPlanEnum.Team,
+      },
+      { path: "/tasks", title: "Tasks", requiredPricingPlan: PricingPlanEnum.Team },
+      { path: "/taskTypes", title: "Task Types", requiredPricingPlan: PricingPlanEnum.Team },
+      { path: "/scripts", title: "Scripts" },
+    ],
+    statisticsEntries: [
+      {
+        path: "/reports/projectProgress",
+        title: "Project Progress",
+        requiredPricingPlan: PricingPlanEnum.Team,
+      },
+      {
+        path: "/reports/availableTasks",
+        title: "Available Task Assignments",
+        requiredPricingPlan: PricingPlanEnum.Team,
+      },
+      timeTrackingEntry,
+    ],
+  };
+}
+
+// The navigation entries the navbar shows to the given user, grouped by their (sub)menu.
+export function getNavigationEntryGroups(
+  activeUser: APIUser,
+  activeOrganization: APIOrganization | null,
+): Array<{ group: string | null; entries: NavigationEntry[] }> {
+  const groups: Array<{ group: string | null; entries: NavigationEntry[] }> = [
+    { group: null, entries: getUserMenuEntries(activeUser, activeOrganization) },
+    { group: "Dashboard", entries: getDashboardEntries() },
+    { group: "Analysis", entries: getAnalysisEntries(activeUser, activeOrganization) },
+  ];
+  if (isUserAdminOrTeamManager(activeUser)) {
+    const { managementEntries, statisticsEntries } = getTaskManagementEntries();
+    groups.push({
+      group: "Task Management",
+      entries: [...managementEntries, ...statisticsEntries],
+    });
+    groups.push({ group: "Administration", entries: getAdministrationEntries(activeUser) });
+  } else {
+    groups.push({ group: null, entries: [timeTrackingEntry] });
+  }
+  return groups;
+}
+
+function getAdministrationSubMenu(collapse: boolean, activeUser: APIUser) {
+  const entries = getAdministrationEntries(activeUser);
+  if (entries.length === 0) {
     return null;
   }
 
@@ -183,42 +305,17 @@ export function getAdministrationSubMenu(collapse: boolean, activeUser: APIUser)
       <TeamOutlined className="icon-margin-right" />,
       collapse,
     ),
-    children: adminstrationSubMenuItems,
+    children: entries.map(getMenuItemForEntry),
   };
 }
 
-export function getAnalysisSubMenu(
+function getAnalysisSubMenu(
   collapse: boolean,
   activeUser: APIUser | null | undefined,
   activeOrganization: APIOrganization | null,
 ) {
-  const analysisSubMenuItems = [];
-
-  if (features().jobsEnabled && areJobsAllowedByPricingPlan(activeOrganization)) {
-    analysisSubMenuItems.push({
-      key: "/jobs",
-      label: <Link to="/jobs">Processing Jobs</Link>,
-    });
-    analysisSubMenuItems.push({
-      key: "/aiModels",
-      label: <Link to={"/aiModels"}>AI Models</Link>,
-    });
-    if (isUserAdminOrDatasetManager(activeUser)) {
-      analysisSubMenuItems.push({
-        key: "/alignmentProjects",
-        label: <Link to="/alignmentProjects">Alignment Projects</Link>,
-      });
-    }
-  }
-
-  if (features().voxelyticsEnabled) {
-    analysisSubMenuItems.push({
-      key: "/workflows",
-      label: <Link to="/workflows">Voxelytics</Link>,
-    });
-  }
-
-  if (analysisSubMenuItems.length === 0) {
+  const entries = getAnalysisEntries(activeUser, activeOrganization);
+  if (entries.length === 0) {
     return null;
   }
 
@@ -229,11 +326,12 @@ export function getAnalysisSubMenu(
       <ExperimentOutlined className="icon-margin-right" />,
       collapse,
     ),
-    children: analysisSubMenuItems,
+    children: entries.map(getMenuItemForEntry),
   };
 }
 
 function getTaskManagementSubMenu(collapse: boolean): SubMenuType {
+  const { managementEntries, statisticsEntries } = getTaskManagementEntries();
   return {
     key: "taskManagementMenu",
     label: getCollapsibleMenuTitle(
@@ -242,56 +340,9 @@ function getTaskManagementSubMenu(collapse: boolean): SubMenuType {
       collapse,
     ),
     children: [
-      {
-        key: "/projects",
-        label: (
-          <PricingEnforcedSpan requiredPricingPlan={PricingPlanEnum.Team}>
-            <Link to="/projects">Annotation Projects</Link>
-          </PricingEnforcedSpan>
-        ),
-      },
-      {
-        key: "/tasks",
-        label: (
-          <PricingEnforcedSpan requiredPricingPlan={PricingPlanEnum.Team}>
-            <Link to="/tasks">Tasks</Link>
-          </PricingEnforcedSpan>
-        ),
-      },
-      {
-        key: "/taskTypes",
-        label: (
-          <PricingEnforcedSpan requiredPricingPlan={PricingPlanEnum.Team}>
-            <Link to="/taskTypes">Task Types</Link>
-          </PricingEnforcedSpan>
-        ),
-      },
-      { key: "/scripts", label: <Link to="/scripts">Scripts</Link> },
+      ...managementEntries.map(getMenuItemForEntry),
       { type: "divider" },
-      {
-        key: "/reports/projectProgress",
-        label: (
-          <PricingEnforcedSpan requiredPricingPlan={PricingPlanEnum.Team}>
-            <Link to="/reports/projectProgress">Project Progress</Link>
-          </PricingEnforcedSpan>
-        ),
-      },
-      {
-        key: "/reports/availableTasks",
-        label: (
-          <PricingEnforcedSpan requiredPricingPlan={PricingPlanEnum.Team}>
-            <Link to="/reports/availableTasks">Available Task Assignments</Link>
-          </PricingEnforcedSpan>
-        ),
-      },
-      {
-        key: "/timetracking",
-        label: (
-          <PricingEnforcedSpan requiredPricingPlan={PricingPlanEnum.Team}>
-            <Link to="/timetracking">Time Tracking</Link>
-          </PricingEnforcedSpan>
-        ),
-      },
+      ...statisticsEntries.map(getMenuItemForEntry),
     ],
   };
 }
@@ -301,10 +352,10 @@ function getTimeTrackingMenu(collapse: boolean): MenuItemType {
     key: "timeStatisticMenu",
 
     label: (
-      <PricingEnforcedSpan requiredPricingPlan={PricingPlanEnum.Team}>
-        <Link to="/timetracking">
+      <PricingEnforcedSpan requiredPricingPlan={timeTrackingEntry.requiredPricingPlan}>
+        <Link to={timeTrackingEntry.path}>
           {getCollapsibleMenuTitle(
-            "Time Tracking",
+            timeTrackingEntry.title,
             <BarChartOutlined className="icon-margin-right" />,
             collapse,
           )}
@@ -314,19 +365,40 @@ function getTimeTrackingMenu(collapse: boolean): MenuItemType {
   };
 }
 
+function getVersionMenuLabel(
+  version: string | null,
+  polledVersion: string | null,
+  organization: APIOrganization | null,
+) {
+  const pricingPlan = organization?.pricingPlan;
+  const editionName =
+    pricingPlan != null ? `WEBKNOSSOS ${formatPricingPlanName(pricingPlan)}` : "WEBKNOSSOS";
+  const details = [`${version}`];
+  if (pricingPlan === PricingPlanEnum.OpenSource) details.push("AGPL-3.0");
+  if (pricingPlan === PricingPlanEnum.Enterprise) details.push("supported by scalable minds");
+
+  return (
+    <>
+      <div className="navbar-edition-name" style={{ color: getPricingPlanColor(pricingPlan) }}>
+        {editionName}
+      </div>
+      <div className="navbar-edition-details">{details.join(" · ")}</div>
+      {polledVersion != null && polledVersion !== version ? (
+        <div className="navbar-edition-details">Server is currently at {polledVersion}!</div>
+      ) : null}
+    </>
+  );
+}
+
 function getHelpSubMenu(
   version: string | null,
   polledVersion: string | null,
+  activeOrganization: APIOrganization | null,
   isAuthenticated: boolean,
   isAdminOrManager: boolean,
   collapse: boolean,
   openHelpModal: MenuProps["onClick"],
 ) {
-  const polledVersionString =
-    polledVersion != null && polledVersion !== version
-      ? `(Server is currently at ${polledVersion}!)`
-      : "";
-
   const { discussionBoardRequiresAdmin, discussionBoard, isWkorgInstance } = features();
 
   const helpSubMenuItems: ItemType[] = [
@@ -417,12 +489,16 @@ function getHelpSubMenu(
     ),
   });
 
-  if (version !== "")
-    helpSubMenuItems.push({
-      key: "version",
-      disabled: true,
-      label: `Version: ${version} ${polledVersionString}`,
-    });
+  if (version)
+    helpSubMenuItems.push(
+      { type: "divider" },
+      {
+        key: "version",
+        disabled: true,
+        className: "navbar-edition-info",
+        label: getVersionMenuLabel(version, polledVersion, activeOrganization),
+      },
+    );
 
   return {
     key: HELP_MENU_KEY,
@@ -444,14 +520,7 @@ function getDashboardSubMenu(collapse: boolean): SubMenuType {
       <HomeOutlined className="icon-margin-right" />,
       collapse,
     ),
-    children: [
-      { key: "/dashboard/datasets", label: <Link to="/dashboard/datasets">Datasets</Link> },
-      {
-        key: "/dashboard/annotations",
-        label: <Link to="/dashboard/annotations">Annotations</Link>,
-      },
-      { key: "/dashboard/tasks", label: <Link to="/dashboard/tasks">Tasks</Link> },
-    ],
+    children: getDashboardEntries().map(getMenuItemForEntry),
   };
 }
 
@@ -540,6 +609,10 @@ function LoggedInAvatar({
   const switchableOrganizations = usersOrganizations.filter((org) => org.id !== organizationId);
   const orgName =
     activeOrganization != null ? activeOrganization.name || activeOrganization.id : organizationId;
+  // The compact organizations from getUsersOrganizations don't include the pricing plan.
+  const storedOrganization = useWkSelector((state) => state.activeOrganization);
+  const pricingPlan =
+    storedOrganization?.id === organizationId ? storedOrganization.pricingPlan : null;
   const [organizationFilter, onChangeOrganizationFilter] = useState("");
   const [openKeys, setOpenKeys] = useState<string[]>([]);
   const releaseNotesReadState = getReleaseNotesReadState(activeUser);
@@ -619,21 +692,25 @@ function LoggedInAvatar({
               },
               {
                 key: "organization",
-                label: orgName,
                 disabled: true,
+                className: "navbar-edition-info",
+                label: (
+                  <>
+                    <div>{orgName}</div>
+                    {pricingPlan != null ? (
+                      <div
+                        className="navbar-edition-plan"
+                        style={{ color: getPricingPlanColor(pricingPlan) }}
+                      >
+                        {formatPricingPlanName(pricingPlan)} plan
+                      </div>
+                    ) : null}
+                  </>
+                ),
               },
               { type: "divider" },
               getWhatsNewMenuEntry(unreadReleaseNotesCount, showWhatsNewModal),
-              {
-                key: "account",
-                label: <Link to="/account">Account Settings</Link>,
-              },
-              activeOrganization && isUserAdmin(activeUser)
-                ? {
-                    key: "manage-organization",
-                    label: <Link to={"/organization/overview"}>Organization Settings</Link>,
-                  }
-                : null,
+              ...getUserMenuEntries(activeUser, activeOrganization).map(getMenuItemForEntry),
               isMultiMember
                 ? {
                     key: "switch-organization",
@@ -972,6 +1049,7 @@ function Navbar() {
       getHelpSubMenu(
         version,
         polledVersion,
+        activeOrganization,
         isAuthenticated,
         isAdminOrManager,
         collapseAllNavItems,
@@ -997,22 +1075,26 @@ function Navbar() {
       <ConfigProvider theme={getAntdTheme("light")}>
         <UpgradeVersionBanner />
       </ConfigProvider>
-      <Menu
-        mode="horizontal"
-        selectedKeys={selectedKeys}
-        onOpenChange={(openKeys) => setIsHelpMenuOpen(openKeys.includes(HELP_MENU_KEY))}
-        style={{
-          paddingTop: bannerOffset,
-          lineHeight: `${constants.DEFAULT_NAVBAR_HEIGHT}px`,
-        }}
-        theme="dark"
-        subMenuCloseDelay={subMenuCloseDelay}
-        triggerSubMenuAction="click"
-        // There is a bug where the last menu entry disappears behind the overflow indicator
-        // although there is ample space available, see https://github.com/ant-design/ant-design/issues/32277
-        disabledOverflow
-        items={menuItems}
-      />
+      {/* theme="dark" only colors the menu items, while dividers use the global split color, which is
+          invisible on the dark submenu popups in the light theme. */}
+      <ConfigProvider theme={{ components: { Menu: { colorSplit: ColorHairlineOnInk } } }}>
+        <Menu
+          mode="horizontal"
+          selectedKeys={selectedKeys}
+          onOpenChange={(openKeys) => setIsHelpMenuOpen(openKeys.includes(HELP_MENU_KEY))}
+          style={{
+            paddingTop: bannerOffset,
+            lineHeight: `${constants.DEFAULT_NAVBAR_HEIGHT}px`,
+          }}
+          theme="dark"
+          subMenuCloseDelay={subMenuCloseDelay}
+          triggerSubMenuAction="click"
+          // There is a bug where the last menu entry disappears behind the overflow indicator
+          // although there is ample space available, see https://github.com/ant-design/ant-design/issues/32277
+          disabledOverflow
+          items={menuItems}
+        />
+      </ConfigProvider>
       {isInAnnotationView ? separator : null}
       <HelpModal isModalOpen={isHelpModalOpen} onCancel={() => setIsHelpModalOpen(false)} />
       <PortalTarget

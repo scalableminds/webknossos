@@ -355,10 +355,14 @@ case class RemoveFallbackLayerVolumeAction(
 case class ImportVolumeDataVolumeAction(
     actionTracingId: String,
     largestSegmentId: Option[UnsignedLong],
+    // Segment items imported together with the volume data. Their segment ids are already remapped to the ids
+    // of the imported volume data, their group ids are remapped (and merged) when this action is applied.
+    importedSegmentItems: Option[ImportedSegmentItems] = None,
     actionTimestamp: Option[Long] = None,
     actionAuthorId: Option[ObjectId] = None,
     info: Option[String] = None
-) extends ApplyableVolumeUpdateAction derives JsonAutoFormat {
+) extends ApplyableVolumeUpdateAction
+    with VolumeUpdateActionHelper derives JsonAutoFormat {
   override def withTimestamp(timestamp: Long): VolumeUpdateAction = this.copy(actionTimestamp = Some(timestamp))
   override def withAuthorId(authorId: Option[ObjectId]): VolumeUpdateAction =
     this.copy(actionAuthorId = authorId)
@@ -366,8 +370,23 @@ case class ImportVolumeDataVolumeAction(
   override def withActionTracingId(newTracingId: String): LayerUpdateAction =
     this.copy(actionTracingId = newTracingId)
 
-  override def applyOn(tracing: VolumeTracing): VolumeTracing =
-    tracing.copy(largestSegmentId = largestSegmentId.map(_.toLong))
+  override def applyOn(tracing: VolumeTracing): VolumeTracing = {
+    val withLargestSegmentId = tracing.copy(largestSegmentId = largestSegmentId.map(_.toLong))
+    importedSegmentItems match {
+      case None        => withLargestSegmentId
+      case Some(items) =>
+        val importedGroups = items.segmentGroups.map(convertSegmentGroup)
+        val groupMapping = GroupUtils.calculateSegmentGroupMapping(tracing.segmentGroups, importedGroups)
+        val importedSegments = items.segments.map { importedSegment =>
+          val segment = importedSegment.toProto
+          segment.copy(groupId = segment.groupId.map(groupMapping))
+        }
+        withLargestSegmentId.copy(
+          segmentGroups = GroupUtils.mergeSegmentGroups(tracing.segmentGroups, importedGroups, groupMapping),
+          segments = SegmentListMerger.mergeSegmentLists(tracing.segments, importedSegments)
+        )
+    }
+  }
 }
 
 // The current code no longer creates these actions, but they are in the history of some volume annotations.

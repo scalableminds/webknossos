@@ -162,6 +162,34 @@ body {
   }
 }
 
+/** Edition/plan info in the navbar's help and avatar menus (rendered in popups outside the header).
+ * The selector must out-specify antd's fixed item height in submenu popups. */
+.ant-menu-submenu-popup .ant-menu-vertical > .ant-menu-item.navbar-edition-info {
+  height: auto;
+  // Together with the padding, this puts the first line where the text of a regular 40px item sits.
+  line-height: 20px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  white-space: normal;
+  cursor: default;
+
+  .navbar-edition-name {
+    font-weight: 600;
+    color: var(--color-white);
+  }
+
+  .navbar-edition-details,
+  .navbar-edition-plan {
+    font-family: @font-family-code;
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .navbar-edition-details {
+    color: rgba(255, 255, 255, 0.45);
+  }
+}
+
 /** Navbar related styles for logo, avatar and organization switching elements. */
 .ant-layout-header {
   .logo {

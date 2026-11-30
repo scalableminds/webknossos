@@ -41,12 +41,12 @@ export const ColorWhite = "white";
 const ColorWKDarkGrey = "#1f1f1f";
 
 // Colors of the WEBKNOSSOS design system (theme v2.1). The names match the design guidelines.
-const ColorIndigoLight = "#8a90ff"; // DS "Indigo Light": indigo used as text/links on ink
+export const ColorIndigoLight = "#8a90ff"; // DS "Indigo Light": indigo used as text/links on ink
 export const ColorViewerInk = "#0c0d18"; // DS "Viewer Ink": dark page background
 const ColorPaper = "#f5f5fa"; // DS "Paper": light page background
 const ColorTextOnInkPrimary = "#ffffff";
 const ColorTextOnInkSecondary = "#a7a9c6";
-const ColorHairlineOnInk = "rgba(255, 255, 255, 0.12)";
+export const ColorHairlineOnInk = "rgba(255, 255, 255, 0.12)";
 const ColorTextOnPaperPrimary = "#14152b";
 const ColorInk2 = "#14162a"; // DS "Ink-2": background of the always-dark navbar and status bar
 const ColorInk3 = "#282c4e"; // DS "Ink-3": controls (buttons, inputs, …) on Ink-2

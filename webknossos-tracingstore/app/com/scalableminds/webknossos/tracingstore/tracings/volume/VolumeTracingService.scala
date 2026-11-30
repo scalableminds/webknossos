@@ -26,7 +26,9 @@ import com.scalableminds.webknossos.datastore.services.mesh.{
   AdHocMesh,
   AdHocMeshRequest,
   AdHocMeshService,
-  AdHocMeshServiceHolder
+  AdHocMeshServiceHolder,
+  SegmentSurfaceWithVolume,
+  SegmentSurfaceRequest
 }
 import com.scalableminds.webknossos.tracingstore.annotation.UpdateTimingStats
 import com.scalableminds.webknossos.tracingstore.files.TsTempFileService
@@ -710,6 +712,33 @@ class VolumeTracingService @Inject() (
       request: WebknossosAdHocMeshRequest
   )(using tc: TokenContext): Fox[AdHocMesh] =
     for {
+      adHocMeshRequest <- adHocMeshRequestFor(annotationId, tracingId, tracing, request)
+      result <- adHocMeshService.requestAdHocMeshViaActor(adHocMeshRequest)
+    } yield result
+
+  // Measures the surface of a segment in the interior of the request's cuboid, see NativeSegmentSurface.
+  def measureAdHocSurface(
+      annotationId: ObjectId,
+      tracingId: String,
+      tracing: VolumeTracing,
+      request: WebknossosAdHocMeshRequest,
+      interiorStart: Vec3Int,
+      interiorEnd: Vec3Int
+  )(using tc: TokenContext): Fox[SegmentSurfaceWithVolume] =
+    for {
+      adHocMeshRequest <- adHocMeshRequestFor(annotationId, tracingId, tracing, request)
+      surface <- adHocMeshService.requestSurfaceViaActor(
+        SegmentSurfaceRequest(adHocMeshRequest, interiorStart, interiorEnd)
+      )
+    } yield surface
+
+  private def adHocMeshRequestFor(
+      annotationId: ObjectId,
+      tracingId: String,
+      tracing: VolumeTracing,
+      request: WebknossosAdHocMeshRequest
+  )(using tc: TokenContext): Fox[AdHocMeshRequest] =
+    for {
       isTemporaryTracing <- temporaryTracingService.isTemporaryTracing(tracingId)
       volumeLayer = volumeTracingLayer(
         annotationId,
@@ -718,22 +747,20 @@ class VolumeTracingService @Inject() (
         includeFallbackDataIfAvailable = true,
         isTemporaryTracing = isTemporaryTracing
       )
-      adHocMeshRequest = AdHocMeshRequest(
-        None,
-        None,
-        volumeLayer,
-        request.cuboid,
-        request.segmentId.toLong,
-        request.voxelSizeFactorInUnit,
-        tc,
-        None,
-        None,
-        request.additionalCoordinates,
-        request.annotationVersion,
-        request.findNeighbors
-      )
-      result <- adHocMeshService.requestAdHocMeshViaActor(adHocMeshRequest)
-    } yield result
+    } yield AdHocMeshRequest(
+      None,
+      None,
+      volumeLayer,
+      request.cuboid,
+      request.segmentId.toLong,
+      request.voxelSizeFactorInUnit,
+      tc,
+      None,
+      None,
+      request.additionalCoordinates,
+      request.annotationVersion,
+      request.findNeighbors
+    )
 
   def findData(annotationId: ObjectId, tracingId: String, tracing: VolumeTracing): Fox[Option[Vec3Int]] =
     for {
@@ -858,7 +885,7 @@ class VolumeTracingService @Inject() (
           .BoundingBoxProto(com.scalableminds.webknossos.datastore.geometry.Vec3IntProto(0, 0, 0), 0, 0, 0)
       ), // should never be empty for volumes
       userBoundingBoxes = mergedUserBoundingBoxes,
-      segments = (tracingA.segments ++ tracingBSegmentsMapped).distinctBy(_.segmentId),
+      segments = SegmentListMerger.mergeSegmentLists(tracingA.segments, tracingBSegmentsMapped),
       segmentGroups = mergedGroups,
       additionalAxes = AdditionalAxis.toProto(mergedAdditionalAxes),
       userStates = userStates
@@ -985,8 +1012,10 @@ class VolumeTracingService @Inject() (
       tracingId: String,
       tracing: VolumeTracing,
       zipFile: File,
-      currentVersion: Int
-  )(using tc: TokenContext): Fox[Long] =
+      currentVersion: Int,
+      remapSegmentIds: Boolean,
+      importedSegmentItems: Option[ImportedSegmentItems]
+  )(using tc: TokenContext): Fox[VolumeDataImportResult] =
     if (currentVersion != tracing.version)
       Fox.failure(Msg.Annotation.Volume.importVersionMismatch)
     else {
@@ -1000,12 +1029,23 @@ class VolumeTracingService @Inject() (
         val volumeLayer = volumeTracingLayer(annotationId, tracingId, tracing)
         for {
           largestSegmentId <- tracing.largestSegmentId.toFox ?~> Msg.Annotation.Volume.mergeLargestSegmentIdUnset
-          mergedVolume = new MergedVolume(tracing.elementClass, remapSegmentIds = true, largestSegmentId)
+          mergedVolume = new MergedVolume(tracing.elementClass, remapSegmentIds, largestSegmentId)
           _ <- mergedVolume.addIdSetFromDataZip(zipFile)
           _ <- mergedVolume.addFromBucketStream(sourceVolumeIndex = 0, volumeLayer.bucketProvider.bucketStream())
           _ <- mergedVolume.addFromDataZip(sourceVolumeIndex = 1, zipFile)
+          largestSegmentIdOfData = mergedVolume.largestSegmentId.getOrElse(largestSegmentId)
+          // The tracing's own segment ids are never remapped here (index 0), only the imported ones (index 1).
+          remappedSegmentItems = importedSegmentItems.map(
+            _.remapSegmentIds(mergedVolume.idMapOfSource(sourceVolumeIndex = 1), largestSegmentIdOfData)
+          )
+          // Segment items without voxels in the imported data may have ids that are larger than the ids of the
+          // volume data. largestSegmentId must cover them, too, so that new segments don't reuse them.
+          newLargestSegmentId = remappedSegmentItems
+            .flatMap(_.largestSegmentIdOpt)
+            .foldLeft(largestSegmentIdOfData)(MathUtils.maxUnsigned)
+          // Checked before any bucket is saved, so that a failing import doesn't leave orphaned buckets behind.
           _ <- ElementClass.assertLargestSegmentIdIsInRange(
-            mergedVolume.largestSegmentId,
+            Some(newLargestSegmentId),
             elementClassFromProto(tracing.elementClass)
           )
           fallbackLayer <- getFallbackLayer(annotationId, tracing)
@@ -1043,7 +1083,7 @@ class VolumeTracingService @Inject() (
             } yield ()
           }
           _ <- segmentIndexBuffer.flush()
-        } yield mergedVolume.largestSegmentId.getOrElse(largestSegmentId)
+        } yield VolumeDataImportResult(remappedSegmentItems, newLargestSegmentId)
       }
     }
 

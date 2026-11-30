@@ -67,3 +67,7 @@ Evidence (verify-b, PG 55439): `cargo test --locked --offline --test task_creati
 --include-ignored` → 4 passed (3 runs); `rustfmt --edition 2024 --check` on both files clean; `cargo clippy --locked --offline
 --all-targets -- -D warnings` exit 0 (third attempt; first two failed only in other agents' in-flight
 annotation_upload.rs / tests/annotation_download.rs).
+
+2026-11-30 (mono#72): the extraction's `missingVolumeDataWarnings` (all files, including ones that fail as task
+items, e.g. multi-layer volumes) are prepended to the task creation warnings. Test:
+`task_creation_from_files::volume_layers_with_data_zips_are_forwarded_as_initial_data`.

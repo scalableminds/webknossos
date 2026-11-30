@@ -194,6 +194,8 @@ struct Artifact {
     attributes: Value,
     iframes: Value,
     links: Value,
+    #[serde(default)]
+    artifacts_storage_path: Option<String>,
 }
 
 impl Artifact {
@@ -208,6 +210,7 @@ impl Artifact {
             inode_count: self.inode_count,
             version: &self.version,
             metadata: self.metadata(),
+            artifacts_storage_path: self.artifacts_storage_path.as_deref(),
         }
     }
 }
@@ -837,6 +840,7 @@ async fn store_events(
                         "inode_count": artifact.inode_count,
                         "version": artifact.version,
                         "metadata": artifact.metadata(),
+                        "artifacts_storage_path": artifact.artifacts_storage_path,
                     })
                 })
             })

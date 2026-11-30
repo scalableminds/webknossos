@@ -66,6 +66,7 @@ fn report_entries_omit_absent_options_and_link_foreign_workflows() {
         metadata: json!({}),
         task_name: "t".into(),
         foreign_workflow: Some(("other".into(), id.clone())),
+        artifacts_storage_path: None,
     };
     assert_eq!(
         serde_json::to_value(&artifact).unwrap(),
@@ -73,6 +74,19 @@ fn report_entries_omit_absent_options_and_link_foreign_workflows() {
             "artifactId": id, "taskId": id, "name": "out", "path": "/out", "fileSize": 1,
             "inodeCount": 2, "version": "1", "metadata": {}, "taskName": "t",
             "foreignWorkflow": ["other", id]
+        })
+    );
+    let stored = voxelytics_dao::ArtifactEntry {
+        foreign_workflow: None,
+        artifacts_storage_path: Some("s3://artifacts/out".into()),
+        ..artifact
+    };
+    assert_eq!(
+        serde_json::to_value(&stored).unwrap(),
+        json!({
+            "artifactId": id, "taskId": id, "name": "out", "path": "/out", "fileSize": 1,
+            "inodeCount": 2, "version": "1", "metadata": {}, "taskName": "t",
+            "artifactsStoragePath": "s3://artifacts/out"
         })
     );
     let run = voxelytics_dao::RunEntry {

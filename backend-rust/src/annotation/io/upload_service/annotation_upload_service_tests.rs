@@ -515,3 +515,50 @@ fn error_aggregation_and_consistency_checks() {
         (Some("f"), "", "")
     );
 }
+
+#[test]
+fn missing_volume_data_zips_produce_warnings() {
+    // NML-only upload: the referenced data zip is missing.
+    let nml_only = extract(vec![("a.nml", nml(Some("data_v.zip")))], true);
+    assert_eq!(
+        nml_only.missing_volume_data_warnings(),
+        vec![
+            "The volume layer “v” in “a.nml” references the volume data “data_v.zip”, which was \
+             not part of the upload. The layer was created without that volume data. To include \
+             it, upload the ZIP file that was downloaded together with the NML."
+        ]
+    );
+
+    // The zip contains the referenced data: no warning.
+    let complete = extract(
+        vec![(
+            "up.zip",
+            zip_of(&[
+                ("first.nml", &nml(Some("volume.zip"))),
+                ("volume.zip", b"V"),
+            ]),
+        )],
+        true,
+    );
+    assert!(complete.missing_volume_data_warnings().is_empty());
+
+    // An empty location references no data (no base path prepended), so no warning either;
+    // nor for failed files.
+    let in_zip = extract(
+        vec![
+            ("up.zip", zip_of(&[("first.nml", &nml(Some("")))])),
+            ("broken.nml", Bytes::from_static(b"not xml")),
+        ],
+        true,
+    );
+    let layer = &success(&in_zip.parse_results[0]).volume_layers[0];
+    assert_eq!(layer.data_zip_location, "");
+    assert!(in_zip.missing_volume_data_warnings().is_empty());
+
+    assert_eq!(
+        msg_volume_data_zip_missing("x.nml", None, "data.zip"),
+        "The volume layer in “x.nml” references the volume data “data.zip”, which was not part \
+         of the upload. The layer was created without that volume data. To include it, upload \
+         the ZIP file that was downloaded together with the NML."
+    );
+}

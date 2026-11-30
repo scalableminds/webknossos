@@ -376,7 +376,11 @@ impl NmlParsedParameters {
                         has_editable_mapping,
                         ..Default::default()
                     },
-                    data_zip_location: format!("{base}{}", v.data_zip_path),
+                    data_zip_location: if v.data_zip_path.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{base}{}", v.data_zip_path)
+                    },
                     name: v.name,
                     edited_mapping_edges_location: v
                         .edited_mapping_edges_location

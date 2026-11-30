@@ -598,6 +598,18 @@ async fn volume_layers_with_data_zips_are_forwarded_as_initial_data() {
         items(&body)[1],
         json!({"status": 400, "error": "Cannot create tasks from multi-layer volume annotations."})
     );
+    // The multi-layer file references data zips that were not uploaded.
+    let warning = |layer: &str, zip: &str| {
+        format!(
+            "The volume layer “{layer}” in “multi.nml” references the volume data “{zip}”, which \
+             was not part of the upload. The layer was created without that volume data. To \
+             include it, upload the ZIP file that was downloaded together with the NML."
+        )
+    };
+    assert_eq!(
+        body["warnings"],
+        json!([warning("A", "a.zip"), warning("B", "b.zip")])
+    );
     // No form box and no parsed task box: the task has no bounding box.
     assert_eq!(items(&body)[0]["success"]["boundingBox"], Value::Null);
     let id = &task_ids(&body)[0];

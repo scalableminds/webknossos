@@ -17,7 +17,8 @@
 //! mergeAndSaveVolumeLayers → mergeAndSaveSkeletonLayers →
 //! saveAnnotationProto → insert (layers with `AnnotationLayerStatistics.unknown`
 //! = `{}`) → analytics `upload_annotation`. The response is
-//! `{"annotation":{"typ":"Explorational","id":…},"messages":[{"success":…}]}`.
+//! `{"annotation":{"typ":"Explorational","id":…},"warnings":[…],"messages":[{"success":…}]}`;
+//! `warnings` names volume layers whose referenced data zip was not uploaded.
 //!
 //! The database insert is the last step, so every RPC failure leaves no rows
 //! (tracing-store data written before the failure is orphaned, as in Scala).
@@ -828,6 +829,7 @@ async fn upload(
     );
     Ok(Json(json!({
         "annotation": {"typ": "Explorational", "id": annotation_id},
+        "warnings": parsed.missing_volume_data_warnings(),
         "messages": [{"success": MSG_UPLOAD_SUCCESS}],
     }))
     .into_response())

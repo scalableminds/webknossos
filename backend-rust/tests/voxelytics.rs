@@ -95,6 +95,12 @@ fn artifact(path: &str, size: i64) -> Value {
     })
 }
 
+fn stored_artifact(path: &str, size: i64, storage_path: &str) -> Value {
+    let mut artifact = artifact(path, size);
+    artifact["artifacts_storage_path"] = json!(storage_path);
+    artifact
+}
+
 fn description(run: &str, workflow: &str) -> Value {
     json!({
         "config": {
@@ -110,7 +116,7 @@ fn description(run: &str, workflow: &str) -> Value {
             }
         },
         "artifacts": {
-            "taskA": {"out": artifact("/data/out", 100)},
+            "taskA": {"out": stored_artifact("/data/out", 100, "s3://artifacts/out")},
             "notATask": {"ignored": artifact("/data/ignored", 1)}
         },
         "run": {"name": run, "user": "host-user", "hostname": "host", "voxelyticsVersion": "1.0"},
@@ -265,7 +271,7 @@ async fn workflows_events_reports_and_statistics() {
             {"type": "CHUNK_STATE_CHANGE", "taskName": "taskA", "executionId": "exec1", "chunkName": "c2", "state": "COMPLETE", "timestamp": 4000},
             {"type": "CHUNK_PROFILING", "taskName": "taskA", "executionId": "exec1", "chunkName": "c1", "hostname": "h", "pid": 1, "memory": 10.0, "cpuUser": 1.0, "cpuSystem": 0.5, "timestamp": 2000},
             {"type": "CHUNK_PROFILING", "taskName": "taskA", "executionId": "exec1", "chunkName": "c2", "hostname": "h", "pid": 2, "memory": 30.0, "cpuUser": 3.0, "cpuSystem": 0.5, "timestamp": 2500},
-            {"type": "TASK_STATE_CHANGE", "taskName": "taskA", "state": "COMPLETE", "timestamp": 5000, "artifacts": {"out2": artifact("/data/out2", 50)}},
+            {"type": "TASK_STATE_CHANGE", "taskName": "taskA", "state": "COMPLETE", "timestamp": 5000, "artifacts": {"out2": stored_artifact("/data/out2", 50, "s3://artifacts/out2")}},
             {"type": "ARTIFACT_FILE_CHECKSUM", "taskName": "taskA", "artifactName": "out", "path": "p1", "resolvedPath": "/r/p1", "checksumMethod": "md5", "checksum": "aa", "fileSize": 7, "lastModified": 100, "timestamp": 6000},
             {"type": "ARTIFACT_FILE_CHECKSUM", "taskName": "taskA", "artifactName": "out", "path": "p1", "resolvedPath": "/r/p1", "checksumMethod": "md5", "checksum": "bb", "fileSize": 7, "lastModified": 100, "timestamp": 6500},
             {"type": "ARTIFACT_FILE_CHECKSUM", "taskName": "taskA", "artifactName": "out2", "path": "p2", "resolvedPath": "/r/p2", "checksumMethod": "md5", "checksum": "cc", "fileSize": 8, "lastModified": 100, "timestamp": 6000}
@@ -421,7 +427,8 @@ async fn workflows_events_reports_and_statistics() {
         json!({
             "artifactId": id, "taskId": task_a_id, "name": name, "path": format!("/data/{name}"),
             "fileSize": size, "inodeCount": 2, "version": "1",
-            "metadata": {"attributes": {"a": 1}, "iframes": {}, "links": {}}, "taskName": "taskA"
+            "metadata": {"attributes": {"a": 1}, "iframes": {}, "links": {}}, "taskName": "taskA",
+            "artifactsStoragePath": format!("s3://artifacts/{name}")
         })
     };
     let workflow_config =

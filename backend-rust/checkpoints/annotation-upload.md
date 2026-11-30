@@ -84,3 +84,8 @@ the long transport too (only lengthens the timeout).
 - `cargo test --lib annotation_upload::` 3 passed (fallback literal parsers, merge rules, zip packing).
 - `cargo clippy --locked --offline --all-targets -- -D warnings` clean; `rustfmt --edition 2024 --check`
   on both owned files clean.
+- 2026-11-30 (mono#72): the success response carries `warnings` (`MultiNmlParseResult.missingVolumeDataWarnings`
+  over all parse results, before wrapping): one `Msg.Nml.volumeDataZipMissing` per volume layer whose non-empty
+  data zip location is not among the uploaded files. Such layers are still created, without initial data. An
+  empty NML `location` now stays empty instead of becoming the zip's base path. Test:
+  `annotation_upload::nml_without_its_volume_data_zip_succeeds_with_a_warning`.

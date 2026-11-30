@@ -478,6 +478,45 @@ async fn multiple_nmls_with_group_per_file_and_description_override() {
 
 #[tokio::test]
 #[ignore = "requires WK_RUST_TEST_DATABASE_URL with CREATEDB"]
+async fn nml_without_its_volume_data_zip_succeeds_with_a_warning() {
+    let db = TestDb::new().await;
+    let w = world(&db).await;
+    let (status, body) = upload(
+        &w.app,
+        Some(&w.f.token),
+        &[Part::File(
+            "annotation.nml",
+            nml(
+                "t",
+                "",
+                Some(r#"location="data_Volume.zip" name="My_volume" fallbackLayer="segmentation""#),
+            ),
+        )],
+    )
+    .await;
+    success_id(status, &body);
+    assert_eq!(
+        body["warnings"],
+        json!([
+            "The volume layer “My_volume” in “annotation.nml” references the volume data \
+             “data_Volume.zip”, which was not part of the upload. The layer was created without \
+             that volume data. To include it, upload the ZIP file that was downloaded together \
+             with the NML."
+        ])
+    );
+    // The layer is created without initial data.
+    assert!(
+        !w.mock
+            .paths()
+            .iter()
+            .any(|path| path.contains("initialData"))
+    );
+    assert_eq!(annotation_count(&db).await, 1);
+    db.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires WK_RUST_TEST_DATABASE_URL with CREATEDB"]
 async fn zip_with_volume_data_saves_volume_and_forwards_initial_data() {
     let db = TestDb::new().await;
     let w = world(&db).await;
@@ -500,6 +539,7 @@ async fn zip_with_volume_data_saves_volume_and_forwards_initial_data() {
     )
     .await;
     let id = success_id(status, &body);
+    assert_eq!(body["warnings"], json!([]));
     assert_eq!(
         w.mock.paths(),
         [

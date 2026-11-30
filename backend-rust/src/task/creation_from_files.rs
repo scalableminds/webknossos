@@ -137,6 +137,7 @@ async fn create_from_files(
     )
     .await?;
     let mut boxes = extracted.to_boxes();
+    let missing_volume_data_warnings = extracted.missing_volume_data_warnings();
     drop(extracted);
     add_volume_fallback_bounding_boxes(pool, &mut boxes).await?;
     let full_params: Vec<Result<TaskParameters, TaskFailure>> = boxes
@@ -148,7 +149,14 @@ async fn create_from_files(
         })
         .collect();
     let requested = fill_in_missing_tracings(pool, &user, boxes, full_params, &task_type).await?;
-    let result = create_tasks(pool, &services, requested, &task_type, &user).await?;
+    let mut result = create_tasks(pool, &services, requested, &task_type, &user).await?;
+    // The extraction's warnings come before the task creation's.
+    if let Some(Value::Array(warnings)) = result.get_mut("warnings") {
+        warnings.splice(
+            0..0,
+            missing_volume_data_warnings.into_iter().map(Value::String),
+        );
+    }
     Ok(axum::Json(result))
 }
 

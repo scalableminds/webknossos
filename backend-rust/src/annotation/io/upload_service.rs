@@ -61,6 +61,22 @@ pub const MSG_MULTI_LAYER_TASK_VOLUME: &str =
     "Cannot create tasks from multi-layer volume annotations.";
 const MSG_NAME_NOT_UNIQUE: &str = "Multiple datasets with this name exist in this organization. Specify dataset id to select correct one.";
 
+/// `Msg.Nml.volumeDataZipMissing`.
+pub fn msg_volume_data_zip_missing(
+    file_name: &str,
+    layer_name: Option<&str>,
+    data_zip_location: &str,
+) -> String {
+    let layer = layer_name
+        .map(|name| format!(" “{name}”"))
+        .unwrap_or_default();
+    format!(
+        "The volume layer{layer} in “{file_name}” references the volume data “{data_zip_location}”, \
+         which was not part of the upload. The layer was created without that volume data. \
+         To include it, upload the ZIP file that was downloaded together with the NML."
+    )
+}
+
 /// `Msg.Nml.parseFailed`.
 pub fn msg_parse_failed(file_name: &str, error: &str) -> String {
     format!("Could not parse file “{file_name}”: {error}")
@@ -107,6 +123,39 @@ impl MultiNmlParseResult {
     /// `UploadedVolumeLayer.getDataZipFrom`.
     pub fn data_zip_for(&self, layer: &UploadedVolumeLayer) -> Option<&Bytes> {
         self.other_files.get(&layer.data_zip_location)
+    }
+
+    /// `missingVolumeDataWarnings`: volume layers whose NML references a data
+    /// zip that was not part of the upload are created without volume data.
+    /// That is not an error (NML-only uploads relying on a fallback layer are
+    /// valid), but the user is told.
+    pub fn missing_volume_data_warnings(&self) -> Vec<String> {
+        self.parse_results
+            .iter()
+            .filter_map(|result| match result {
+                NmlParseResult::Success { file_name, success } => Some((file_name, success)),
+                _ => None,
+            })
+            .flat_map(|(file_name, success)| {
+                success
+                    .volume_layers
+                    .iter()
+                    .filter(|layer| self.is_data_zip_missing(layer))
+                    .map(move |layer| {
+                        msg_volume_data_zip_missing(
+                            file_name,
+                            layer.name.as_deref(),
+                            &layer.data_zip_location,
+                        )
+                    })
+            })
+            .collect()
+    }
+
+    /// `UploadedVolumeLayer.isDataZipMissingIn`.
+    fn is_data_zip_missing(&self, layer: &UploadedVolumeLayer) -> bool {
+        !layer.data_zip_location.is_empty()
+            && !self.other_files.contains_key(&layer.data_zip_location)
     }
 
     /// `UploadedVolumeLayer.getEditableMappingEdgesZipFrom`.

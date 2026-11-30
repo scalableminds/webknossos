@@ -314,6 +314,8 @@ pub(crate) struct ArtifactEntry {
     /// `[workflowHash, runId]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub foreign_workflow: Option<(String, ObjectId)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artifacts_storage_path: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -819,7 +821,8 @@ pub(crate) async fn find_artifacts(
           a.metadata,
           t.name AS taskName,
           o.workflow_hash AS other_workflow_hash,
-          o._run AS other_run
+          o._run AS other_run,
+          a.artifactsStoragePath
         FROM webknossos.voxelytics_artifacts a
         JOIN latest_complete_tasks t ON t._id = a._task
         LEFT JOIN ( -- when the task is skipped, the artifact from the producing task run is joined for linking
@@ -858,6 +861,7 @@ pub(crate) async fn find_artifacts(
                     .unwrap_or_else(|| json!({})),
                 task_name: row.try_get(8)?,
                 foreign_workflow: other_hash.zip(other_run),
+                artifacts_storage_path: row.try_get(11)?,
             })
         })
         .collect::<sqlx::Result<_>>()
@@ -1207,6 +1211,7 @@ pub(crate) struct ArtifactValues<'a> {
     pub inode_count: i64,
     pub version: &'a str,
     pub metadata: Value,
+    pub artifacts_storage_path: Option<&'a str>,
 }
 
 pub(crate) async fn upsert_artifact(
@@ -1216,15 +1221,16 @@ pub(crate) async fn upsert_artifact(
     artifact: &ArtifactValues<'_>,
 ) -> sqlx::Result<()> {
     sqlx::query(
-        r#"INSERT INTO webknossos.voxelytics_artifacts (_id, _task, name, path, fileSize, inodeCount, version, metadata)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        r#"INSERT INTO webknossos.voxelytics_artifacts (_id, _task, name, path, fileSize, inodeCount, version, metadata, artifactsStoragePath)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
         ON CONFLICT (_task, name)
           DO UPDATE SET
             path = EXCLUDED.path,
             fileSize = EXCLUDED.fileSize,
             inodeCount = EXCLUDED.inodeCount,
             version = EXCLUDED.version,
-            metadata = EXCLUDED.metadata"#,
+            metadata = EXCLUDED.metadata,
+            artifactsStoragePath = EXCLUDED.artifactsStoragePath"#,
     )
     .bind(ObjectId::new())
     .bind(task_id)
@@ -1234,13 +1240,15 @@ pub(crate) async fn upsert_artifact(
     .bind(artifact.inode_count)
     .bind(artifact.version)
     .bind(&artifact.metadata)
+    .bind(artifact.artifacts_storage_path)
     .execute(conn)
     .await?;
     Ok(())
 }
 
 /// upsertArtifacts (from task state events): rows are JSON objects with
-/// task_name, artifact_name, path, file_size, inode_count, version, metadata.
+/// task_name, artifact_name, path, file_size, inode_count, version, metadata,
+/// artifacts_storage_path.
 pub(crate) async fn upsert_artifacts(
     conn: &mut PgConnection,
     run_id: &ObjectId,
@@ -1255,9 +1263,9 @@ pub(crate) async fn upsert_artifacts(
         })
         .collect();
     sqlx::query(
-        r#"INSERT INTO webknossos.voxelytics_artifacts (_id, _task, name, path, fileSize, inodeCount, version, metadata)
-        SELECT iv.id, t._id, iv.artifact_name, iv.path, iv.file_size, iv.inode_count, iv.version, iv.metadata
-        FROM jsonb_to_recordset($2::JSONB) AS iv(id TEXT, task_name TEXT, artifact_name TEXT, path TEXT, file_size BIGINT, inode_count BIGINT, version TEXT, metadata JSONB)
+        r#"INSERT INTO webknossos.voxelytics_artifacts (_id, _task, name, path, fileSize, inodeCount, version, metadata, artifactsStoragePath)
+        SELECT iv.id, t._id, iv.artifact_name, iv.path, iv.file_size, iv.inode_count, iv.version, iv.metadata, iv.artifacts_storage_path
+        FROM jsonb_to_recordset($2::JSONB) AS iv(id TEXT, task_name TEXT, artifact_name TEXT, path TEXT, file_size BIGINT, inode_count BIGINT, version TEXT, metadata JSONB, artifacts_storage_path TEXT)
         JOIN webknossos.voxelytics_tasks t ON t._run = $1 AND t.name = iv.task_name
         ON CONFLICT (_task, name)
           DO UPDATE SET
@@ -1265,7 +1273,8 @@ pub(crate) async fn upsert_artifacts(
             fileSize = EXCLUDED.fileSize,
             inodeCount = EXCLUDED.inodeCount,
             version = EXCLUDED.version,
-            metadata = EXCLUDED.metadata"#,
+            metadata = EXCLUDED.metadata,
+            artifactsStoragePath = EXCLUDED.artifactsStoragePath"#,
     )
     .bind(run_id)
     .bind(Value::Array(rows))

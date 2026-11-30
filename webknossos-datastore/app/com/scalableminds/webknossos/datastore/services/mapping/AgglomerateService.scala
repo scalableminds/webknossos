@@ -238,6 +238,15 @@ class AgglomerateService @Inject() (
     } yield diff
   }
 
+  // Root ids retired and created since a time. Only a CAVE graph changes outside WEBKNOSSOS.
+  def rootChangesSince(agglomerateFileKey: AgglomerateFileKey, sinceMillis: Long)(using
+      ec: ExecutionContext
+  ): Fox[PcgRootChanges] =
+    agglomerateFileKey.attachment.dataFormat match {
+      case LayerAttachmentDataformat.pcg => pcgAgglomerateService.rootChangesSince(agglomerateFileKey, sinceMillis)
+      case _                             => Fox.failure(Msg.AgglomerateFile.Pcg.editOnlyOnPcg)
+    }
+
   // Changes the agglomeration itself, which only a CAVE graph supports. Agglomerate files are read-only.
   def editAgglomerates(agglomerateFileKey: AgglomerateFileKey, edit: PcgEdit, merge: Boolean, editorToken: String)(
       using ec: ExecutionContext

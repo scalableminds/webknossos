@@ -32,10 +32,12 @@ import play.api.libs.json.{JsArray, JsValue, Json}
 import com.scalableminds.util.box.{Failure, Full}
 
 import com.scalableminds.util.objectid.ObjectId
+import com.scalableminds.util.time.Instant
 
 import javax.inject.Inject
 import scala.collection.compat.immutable.ArraySeq
 import scala.concurrent.ExecutionContext
+import scala.concurrent.duration.DurationInt
 
 /** Serves agglomerate mappings from a PyChunkedGraph (PCG) instance over HTTP, as a third `LayerAttachmentDataformat`
   * next to hdf5 and zarr3. A PCG instance works as a tree hierarchy. Supervoxels are leafs and roots are agglomerate
@@ -563,6 +565,37 @@ class PcgAgglomerateService @Inject() (
       _ = forgetRootsOf(agglomerateFileKey)
     } yield PcgEditResult(response.operationId, oldRootIds.toSeq.distinct, response.newRootIds)
 
+  /** The root ids that edits retired or created since `sinceMillis`, by anyone, including people outside WEBKNOSSOS.
+    * Viewers poll this to find agglomerates they show that no longer exist. CAVE is asked at most once per graph and
+    * 10-second slot of `since` every 10 seconds, so many open viewers cost it few requests; answers may overlap
+    * the previous one. Looking back is capped at an hour, so a viewer that was away longer has to reload.
+    *
+    * Any retired root drops the graph's cached supervoxel -> root lookups. That is blunt (spike): a busy graph
+    * would need a reverse index from root to cached supervoxels instead.
+    */
+  def rootChangesSince(agglomerateFileKey: AgglomerateFileKey, sinceMillis: Long)(using
+      ec: ExecutionContext
+  ): Fox[PcgRootChanges] = {
+    val now = Instant.now.epochMillis
+    val clampedSince = Math.max(sinceMillis, now - rootChangesMaxLookBack.toMillis)
+    val slot = clampedSince - clampedSince % rootChangesSlot.toMillis
+    rootChangesCache.getOrLoad(
+      (agglomerateFileKey, slot),
+      _ =>
+        for {
+          until <- Fox.successful(Instant.now.epochMillis)
+          delta <- pcgClient.getDeltaRoots(agglomerateFileKey, slot / 1000.0)
+          _ = if (delta.oldRoots.nonEmpty) forgetRootsOf(agglomerateFileKey)
+        } yield PcgRootChanges(delta.oldRoots, delta.newRoots, until)
+    )
+  }
+
+  private val rootChangesSlot = 10.seconds
+  private val rootChangesMaxLookBack = 1.hour
+
+  private lazy val rootChangesCache: AlfuCache[(AgglomerateFileKey, Long), PcgRootChanges] =
+    AlfuCache(maxCapacity = 1000, timeToLive = rootChangesSlot)
+
   def forgetRootsOf(agglomerateFileKey: AgglomerateFileKey): Unit = {
     supervoxelToAgglomerateFallbackCache.clear { case (key, _) => key == agglomerateFileKey }
     chunkToAgglomerateMappingsCache.clear { case (key, _) => key == agglomerateFileKey }
@@ -582,6 +615,12 @@ class PcgAgglomerateService @Inject() (
 
 /** A merge or split between two supervoxels, each with a mag-1 position it occupies. */
 case class PcgEdit(segmentId1: Long, position1: Vec3Int, segmentId2: Long, position2: Vec3Int) derives JsonAutoFormat
+
+/** Root ids retired and created since a time, and the time the answer covers up to (unix millis), which is the
+  * `since` of the next poll.
+  */
+case class PcgRootChanges(expiredAgglomerateIds: Seq[Long], newAgglomerateIds: Seq[Long], until: Long)
+    derives JsonAutoFormat
 
 /** What a merge or split did. `oldRootIds` no longer exist after it; `newRootIds` are the agglomerates that do. */
 case class PcgEditResult(operationId: Long, oldRootIds: Seq[Long], newRootIds: Seq[Long]) derives JsonAutoFormat

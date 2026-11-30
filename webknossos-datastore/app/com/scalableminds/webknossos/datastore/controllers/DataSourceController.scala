@@ -220,6 +220,22 @@ class DataSourceController @Inject() (
     }
   }
 
+  // The agglomerates of a CAVE graph that edits by anyone retired or created since `since` (unix millis).
+  def agglomerateRootChanges(
+      datasetId: ObjectId,
+      dataLayerName: String,
+      mappingName: String,
+      since: Long
+  ): Action[AnyContent] = Action.fox { implicit request =>
+    accessTokenService.validateAccessFromTokenContext(UserAccessRequest.readDataset(datasetId)) {
+      for {
+        (dataSource, dataLayer) <- datasetCache.getWithLayer(datasetId, dataLayerName) ~> NOT_FOUND
+        agglomerateFileKey <- agglomerateService.lookUpAgglomerateFileKey(dataSource.id, dataLayer, mappingName)
+        changes <- agglomerateService.rootChangesSince(agglomerateFileKey, since)
+      } yield Ok(Json.toJson(changes))
+    }
+  }
+
   /** Proofreading against a CAVE graph: the edit goes to the graph, which everyone reads, and the answer names the root
     * ids the edit retired and the ones it created. The edit is sent with the editor's own CAVE token.
     *

@@ -110,6 +110,20 @@ object PcgMeshInfo {
 // Field named after the wire key of the meshing service so that the format can be derived.
 case class PcgMeshManifest(fragments: Seq[String]) derives JsonAutoFormat
 
+/** Root ids that edits retired (`old_roots`) or created (`new_roots`) in a time range, as PCG's `delta_roots` lists
+  * them.
+  */
+case class PcgDeltaRoots(oldRoots: Seq[Long], newRoots: Seq[Long])
+
+object PcgDeltaRoots {
+  implicit val reads: Reads[PcgDeltaRoots] = Reads(json =>
+    for {
+      oldRoots <- (json \ "old_roots").validate[Seq[Long]]
+      newRoots <- (json \ "new_roots").validate[Seq[Long]]
+    } yield PcgDeltaRoots(oldRoots, newRoots)
+  )
+}
+
 /** What a merge or split did, as PCG reports it: the operation id (CAVE's change log and undo use it) and the root ids
   * that now exist. The root ids the edit retired are not part of PCG's answer; the caller reads them before the edit.
   */
@@ -190,6 +204,17 @@ class PcgClient @Inject() (rpc: RPC, remoteWebknossosClient: DSRemoteWebknossosC
       .addHttpHeader("Authorization", s"Bearer $editorToken")
       .silentEvenOnFailure
       .postJsonWithJsonResponse[JsValue, PcgEditResponse](body)
+
+  // Edits of the whole graph since `sinceSeconds` (unix time), by anyone. Read with the attachment's credential.
+  def getDeltaRoots(agglomerateFileKey: AgglomerateFileKey, sinceSeconds: Double)(using
+      ec: ExecutionContext
+  ): Fox[PcgDeltaRoots] =
+    for {
+      deltaRequest <- request(agglomerateFileKey, s"${baseUrl(agglomerateFileKey)}/delta_roots")
+      delta <- deltaRequest.silent
+        .addQueryParam("timestamp_past", sinceSeconds)
+        .getWithJsonResponse[PcgDeltaRoots]
+    } yield delta
 
   def getGraphInfo(agglomerateFileKey: AgglomerateFileKey)(using ec: ExecutionContext): Fox[PcgGraphInfo] =
     request(agglomerateFileKey, infoUrl(agglomerateFileKey.attachment))

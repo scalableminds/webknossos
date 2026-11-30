@@ -71,7 +71,7 @@ services:
 
   # FossilDB
   fossildb:
-    image: scalableminds/fossildb:master__529
+    image: scalableminds/fossildb:master__566
     command:
       - fossildb
       - -c

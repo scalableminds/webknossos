@@ -10,6 +10,7 @@ import DashboardTaskListView from "dashboard/task_list/dashboard_task_list_view"
 import features from "features";
 import { useMinScreenWidth } from "libs/react_hooks";
 import Request from "libs/request";
+import Toast from "libs/toast";
 import UserLocalStorage from "libs/user_local_storage";
 import { getUrlParamsObjectFromString } from "libs/utils";
 import { type RouteComponentProps, withRouter } from "libs/with_router_hoc";
@@ -163,6 +164,10 @@ class DashboardView extends PureComponent<PropsWithRouter, State> {
         createGroupForEachFile,
       },
     });
+    // E.g., volume layers whose data ZIP was not part of the upload.
+    for (const warning of response.warnings ?? []) {
+      Toast.warning(warning, { sticky: true });
+    }
     this.props.navigate(`/annotations/${response.annotation.id}`);
   };
 
@@ -322,6 +327,13 @@ class DashboardView extends PureComponent<PropsWithRouter, State> {
 
           <ActiveTabContext.Provider value={this.state.activeTabKey}>
             <DashboardTabs
+              // The list tabs cap their width and are centered (see .dashboard-list-with-sidebar).
+              // Let the tab bar follow, except for tabs whose content uses the full width.
+              className={
+                this.state.activeTabKey === "datasets" || this.state.activeTabKey === "annotations"
+                  ? "dashboard-tabs-fit-list"
+                  : undefined
+              }
               activeKey={this.state.activeTabKey}
               onChange={onTabChange}
               items={this.getTabs(user)}

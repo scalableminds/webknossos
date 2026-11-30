@@ -731,6 +731,10 @@ object Msg {
   }
   object Nml {
     val uploadSuccess: String = "Successfully uploaded annotation file."
+    def volumeDataZipMissing(fileName: String, layerName: Option[String], dataZipLocation: String): String =
+      s"The volume layer${layerName.map(n => s" “$n”").getOrElse("")} in “$fileName” references the volume data “$dataZipLocation”, " +
+        "which was not part of the upload. The layer was created without that volume data. " +
+        "To include it, upload the ZIP file that was downloaded together with the NML."
     val zipFileNotFound: String = "Could not extract zipped data from upload request."
     val differentDatasets: String =
       "Cannot upload annotations that belong to different datasets at once."

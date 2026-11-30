@@ -78,6 +78,10 @@ class PcgMeshFileService @Inject() (pcgClient: PcgClient, dataVaultService: Data
         } yield (vaultPath, meshInfo)
     )
 
+  // Unsharded fragments are read while listing. Reading them in batches keeps a mesh of hundreds of fragments from
+  // opening hundreds of connections at once.
+  private val unshardedReadBatchSize = 64
+
   private def fragments(meshFileKey: MeshFileKey, agglomerateId: Long)(using
       tc: TokenContext
   ): Fox[Seq[PcgMeshFragment]] =
@@ -87,26 +91,45 @@ class PcgMeshFileService @Inject() (pcgClient: PcgClient, dataVaultService: Data
         for {
           (directory, meshInfo) <- meshDirectory(meshFileKey)
           fragmentNames <- pcgClient.getMeshManifest(meshFileKey.attachment, agglomerateId)
-          fragments <- Fox.combined(fragmentNames.sorted.map(loadFragment(directory, meshInfo, _)))
-        } yield fragments
+          batches <- Fox.serialCombined(fragmentNames.sorted.grouped(unshardedReadBatchSize).toList)(batch =>
+            Fox.combined(batch.map(loadFragment(directory, meshInfo, agglomerateId, _)))
+          )
+        } yield batches.flatten
     )
 
-  /** Parses a fragment as the meshing service lists it, `~<node id>:<location>`. The location is either
-    * `~<layer>/<shard file>:<byte offset>:<byte size>` below `initial`, or the name of a file in the unsharded
-    * directory.
+  /** Parses a fragment as the meshing service lists it. Newer meshing services prefix it with `~<node id>:`, older ones
+    * (e.g. FlyWire's) ignore `prepend_seg_ids`. The rest is either `~<layer>/<shard file>:<byte offset>:<byte size>`
+    * below `initial`, or the name of an unsharded file, which starts with the node id (`<node id>:0:<bounding box>`).
+    * A sharded fragment without the prefix names no node, so it is attributed to the agglomerate.
     */
-  private def loadFragment(directory: VaultPath, meshInfo: PcgMeshInfo, fragment: String)(using
+  private def loadFragment(directory: VaultPath, meshInfo: PcgMeshInfo, agglomerateId: Long, fragment: String)(using
       tc: TokenContext
-  ): Fox[PcgMeshFragment] =
-    fragment.stripPrefix("~").split(":", 2) match {
-      case Array(nodeIdLiteral, location) =>
-        for {
-          nodeId <- tryo(java.lang.Long.parseUnsignedLong(nodeIdLiteral)).toFox
-          fragmentLocation <-
-            if (location.startsWith("~")) parseShardedLocation(directory, location.drop(1)).toFox
-            else (directory / meshInfo.unshardedMeshDirectory / location).readBytes().map(UnshardedPcgMeshFragment(_))
-        } yield PcgMeshFragment(nodeId, fragmentLocation)
-      case _ => Fox.failure(Msg.Mesh.File.Pcg.invalidFragment(fragment))
+  ): Fox[PcgMeshFragment] = {
+    val (nodeIdLiteral, location) = splitNodeId(fragment)
+    for {
+      nodeId <- nodeIdLiteral match {
+        case Some(literal) =>
+          tryo(java.lang.Long.parseUnsignedLong(literal)).toFox ?~> Msg.Mesh.File.Pcg.invalidFragment(fragment)
+        case None => Fox.successful(agglomerateId)
+      }
+      fragmentLocation <-
+        if (location.startsWith("~")) parseShardedLocation(directory, location.drop(1)).toFox
+        else {
+          val unshardedDirectory = meshInfo.unshardedMeshDirectory.map(directory / _).getOrElse(directory)
+          (unshardedDirectory / location).readBytes().map(UnshardedPcgMeshFragment(_))
+        }
+    } yield PcgMeshFragment(nodeId, fragmentLocation)
+  }
+
+  private val prefixedFragment = """~(\d+):(.+)""".r
+  private val unshardedFragment = """(\d+):.+""".r
+
+  // Returns the node id, if the fragment names one, and the fragment without the `~<node id>:` prefix.
+  private def splitNodeId(fragment: String): (Option[String], String) =
+    fragment match {
+      case prefixedFragment(nodeId, location) => (Some(nodeId), location)
+      case unshardedFragment(nodeId)          => (Some(nodeId), fragment)
+      case _                                  => (None, fragment)
     }
 
   private def parseShardedLocation(directory: VaultPath, location: String): Box[ShardedPcgMeshFragment] =

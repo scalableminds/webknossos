@@ -87,9 +87,11 @@ object PcgGraphInfo {
 case class PcgLeaves(leaf_ids: Seq[Long]) derives JsonAutoFormat
 
 /** The part of PCG's `info` that says where the graph's precomputed meshes are stored: the directory `mesh` below
-  * `data_dir`. Meshes of nodes that edits created are stored unsharded, in `unshardedMeshDirectory` below it.
+  * `data_dir`. Unsharded meshes (on newer graphs those of nodes that edits created) are stored in
+  * `unshardedMeshDirectory` below it, or in the mesh directory itself if the info names none (older graphs, e.g.
+  * FlyWire's, store all meshes unsharded there).
   */
-case class PcgMeshInfo(dataDirectory: String, meshDirectory: String, unshardedMeshDirectory: String)
+case class PcgMeshInfo(dataDirectory: String, meshDirectory: String, unshardedMeshDirectory: Option[String])
 
 object PcgMeshInfo {
   implicit val reads: Reads[PcgMeshInfo] = Reads(json =>
@@ -97,7 +99,7 @@ object PcgMeshInfo {
       dataDirectory <- (json \ "data_dir").validate[String]
       meshDirectory <- (json \ "mesh").validate[String]
       unshardedMeshDirectory <- (json \ "mesh_metadata" \ "unsharded_mesh_dir").validateOpt[String]
-    } yield PcgMeshInfo(dataDirectory, meshDirectory, unshardedMeshDirectory.getOrElse("dynamic"))
+    } yield PcgMeshInfo(dataDirectory, meshDirectory, unshardedMeshDirectory)
   )
 }
 

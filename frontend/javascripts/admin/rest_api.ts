@@ -3,7 +3,7 @@ import type { ApiResult, RetryOptions } from "admin/api/api_result";
 import { requestResult } from "admin/api/api_result";
 import dayjs from "dayjs";
 import update from "immutability-helper";
-import { toBigInt } from "libs/bigint_helpers";
+import { toBigInt, unsignedBigIntReplacer } from "libs/bigint_helpers";
 import type { RequestOptions, RequestOptionsWithData } from "libs/request";
 import Request from "libs/request";
 import ResumableUpload from "libs/resumable_upload/resumable_upload";
@@ -74,6 +74,7 @@ import {
   type ExperienceDomainList,
   type LayerLink,
   type MaintenanceInfo,
+  type MetadataEntryProto,
   type SegmentCovarianceMatrix,
   type SegmentStatisticsFileInfo,
   type ServerEditableMapping,
@@ -102,6 +103,7 @@ import type {
   Mapping,
   PartialDatasetConfiguration,
   SaveQueueEntry,
+  SegmentGroup,
   StoreAnnotation,
   UserConfiguration,
   VolumeTracing,
@@ -906,7 +908,7 @@ export function releaseAnnotationMutexWithBeacon(annotationId: string, sessionId
 }
 
 export async function getTracingForAnnotationType(
-  annotation: APIAnnotation,
+  annotation: Pick<APIAnnotation, "id" | "tracingStore">,
   annotationLayerDescriptor: AnnotationLayerDescriptor,
   version?: number | null | undefined,
 ): Promise<ServerTracing> {
@@ -1291,24 +1293,49 @@ export function getSegmentCovarianceMatrices(
   );
 }
 
+// The segment list and segment groups that are imported along with volume data. The segment ids
+// refer to the ids in the imported volume data. The server remaps them together with the volume
+// data (if remapSegmentIds is set) and merges the segment items into the existing ones.
+export type ImportedSegmentItems = {
+  segments: Array<{
+    id: bigint;
+    name: string | null | undefined;
+    anchorPosition: Vector3 | null | undefined;
+    additionalCoordinates: AdditionalCoordinate[] | null | undefined;
+    color: Vector3 | null | undefined;
+    groupId: number | null | undefined;
+    creationTime: number | null | undefined;
+    metadata: MetadataEntryProto[];
+    isVisible: boolean;
+  }>;
+  segmentGroups: Array<SegmentGroup>;
+};
+
 export async function importVolumeTracing(
   annotation: StoreAnnotation,
   volumeTracing: VolumeTracing,
   dataFile: File,
   version: number,
-): Promise<bigint> {
-  const largestSegmentId: bigint = await doWithToken((token) =>
+  remapSegmentIds: boolean,
+  segmentItems: ImportedSegmentItems | null,
+): Promise<void> {
+  // The response contains the new largest segment id, but callers fetch the whole updated
+  // tracing instead (see adoptServerStateOfImportedVolumes).
+  await doWithToken((token) =>
     Request.sendMultipartFormReceiveJSON(
       `${annotation.tracingStore.url}/tracings/volume/${volumeTracing.tracingId}/importVolumeData?token=${token}`,
       {
         data: {
           dataFile,
           currentVersion: version,
+          remapSegmentIds,
+          ...(segmentItems != null
+            ? { segmentItems: JSON.stringify(segmentItems, unsignedBigIntReplacer) }
+            : {}),
         },
       },
     ),
   );
-  return largestSegmentId;
 }
 
 export async function downloadWithFilename(downloadUrl: string) {

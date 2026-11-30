@@ -37,12 +37,12 @@ import {
   type BatchUpdateGroupsAndSegmentsAction,
   cancelQuickSelectAction,
   type FinishAnnotationStrokeAction,
-  type ImportVolumeTracingAction,
   type RemoveSegmentAction,
   type SetSegmentGroupsAction,
   setSegmentGroupsAction,
   setSegmentsAction,
   type UpdateSegmentAction,
+  type VolumeDataImportedAction,
 } from "viewer/model/actions/volumetracing_actions";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select } from "viewer/model/sagas/effect_generators";
@@ -110,7 +110,7 @@ type RelevantActionsForUndoRedo = {
   bookmarkVersionAction?:
     | SetBookmarkCreatedAtVersionAction
     | SetBookmarkThumbnailSavedAtVersionAction;
-  importVolumeTracingAction?: ImportVolumeTracingAction;
+  volumeDataImportedAction?: VolumeDataImportedAction;
   undo?: UndoAction;
   redo?: RedoAction;
   updateSegment?: UpdateSegmentAction;
@@ -139,9 +139,9 @@ function unpackRelevantActionForUndo(action: Action): RelevantActionsForUndoRedo
     return {
       bookmarkVersionAction: action,
     };
-  } else if (action.type === "IMPORT_VOLUMETRACING") {
+  } else if (action.type === "VOLUME_DATA_IMPORTED") {
     return {
-      importVolumeTracingAction: action,
+      volumeDataImportedAction: action,
     };
   } else if (action.type === "UNDO") {
     return {
@@ -272,7 +272,7 @@ function* manageUndoStates(): Saga<never> {
     "ADD_BUCKET_TO_UNDO",
     "SET_SEGMENT_GROUPS",
     "FINISH_ANNOTATION_STROKE",
-    "IMPORT_VOLUMETRACING",
+    "VOLUME_DATA_IMPORTED",
     "UPDATE_SEGMENT",
     "REMOVE_SEGMENT",
     "UNDO",
@@ -303,7 +303,7 @@ function* manageUndoStates(): Saga<never> {
       userBoundingBoxAction,
       bookmarkAction,
       bookmarkVersionAction,
-      importVolumeTracingAction,
+      volumeDataImportedAction,
       undo,
       redo,
       updateSegment,
@@ -332,13 +332,15 @@ function* manageUndoStates(): Saga<never> {
           undoState.data = applyBookmarkVersionAction(undoState.data, bookmarkVersionAction);
         }
       }
-    } else if (importVolumeTracingAction) {
+    } else if (volumeDataImportedAction) {
       redoStack.splice(0);
       undoStack.splice(0);
       undoStack.push({
         type: "warning",
         reason: messages["undo.import_volume_tracing"],
       } as WarnUndoState);
+      // The import may have changed the segment lists (they are merged on the server).
+      yield* call(setPrevSegmentsAndGroupsToCurrent);
     } else if (undo) {
       if (!(yield* call(areCurrentBucketSnapshotsEmpty))) {
         yield* call([Toast, Toast.warning], "Cannot undo at the moment. Please try again.");

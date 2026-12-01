@@ -74,6 +74,7 @@ To show or hide the other layer, press ++x++ in that view, or use the eye button
 The **View** button at the bottom of the side panel on the right has the same switches for both views.
 If both layers are color layers, a view that shows both layers draws the primary layer in green and the secondary layer in magenta.
 Where the layers match, they add up to gray. Structures that don't match show green or magenta edges.
+The layer label in the top left corner of the view then names both layers with their colors.
 This is especially helpful for grayscale layers.
 To keep the original layer colors, switch off **Green / magenta** there. WEBKNOSSOS remembers this choice.
 

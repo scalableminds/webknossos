@@ -79,6 +79,7 @@ export function useViewSettings({
     () => getOverlayLayerColors(dataset, { fixed: fixedLayerName, moving: movingLayerName }),
     [dataset, fixedLayerName, movingLayerName],
   );
+  const canColorOverlay = overlayColors != null;
   const movingToFixedTransform =
     "errorMessage" in estimation ? null : estimation.movingToFixedTransform;
   const isTransformAvailable = movingToFixedTransform != null;
@@ -118,6 +119,9 @@ export function useViewSettings({
         isOtherLayerVisible: isOtherLayerVisible[side],
         isTransformShown: isTransformShown[side],
         isTransformAvailable,
+        // The same condition as in the effect that sends the overlay colors below.
+        areOverlayColorsShown:
+          canColorOverlay && isColorOverlayEnabled && isOtherLayerVisible[side],
         isLandmarkPanelOpen,
       };
       sendMessage(side, "setLayerRegistrationViewState", viewState);
@@ -129,6 +133,8 @@ export function useViewSettings({
     isOtherLayerVisible,
     isTransformShown,
     isTransformAvailable,
+    canColorOverlay,
+    isColorOverlayEnabled,
     isLandmarkPanelOpen,
   ]);
 
@@ -185,7 +191,7 @@ export function useViewSettings({
   return {
     isOtherLayerVisible,
     isTransformShown,
-    canColorOverlay: overlayColors != null,
+    canColorOverlay,
     isColorOverlayEnabled,
     toggleOtherLayer: (side) => setOtherLayerVisibility(side, !isOtherLayerVisible[side]),
     toggleTransform,

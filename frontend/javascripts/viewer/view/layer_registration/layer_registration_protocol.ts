@@ -220,6 +220,9 @@ export type LayerRegistrationViewState = {
   isTransformShown: boolean;
   // Whether there are enough landmark pairs to estimate a transform.
   isTransformAvailable: boolean;
+  // Whether the landmark iframe shows both layers in the overlay colors (see
+  // getOverlayLayerColors). Its layer label then explains the colors.
+  areOverlayColorsShown: boolean;
   // Only needed for the moving iframe, which has the button that toggles the panel.
   isLandmarkPanelOpen: boolean;
 };

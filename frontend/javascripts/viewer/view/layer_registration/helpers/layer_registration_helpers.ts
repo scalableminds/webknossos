@@ -276,8 +276,7 @@ export function getLandmarkGroupPath(layerNames: LayerNames, side: Side): string
   return [layerNames.moving, `${layerNames[side]} landmarks`];
 }
 
-const FIXED_LAYER_OVERLAY_COLOR: Vector3 = [0, 255, 0];
-const MOVING_LAYER_OVERLAY_COLOR: Vector3 = [255, 0, 255];
+export const OVERLAY_COLORS: Record<Side, Vector3> = { fixed: [0, 255, 0], moving: [255, 0, 255] };
 
 // The colors of the two layers while a landmark iframe shows both: the fixed layer in green and the
 // moving layer in magenta, as in BigWarp. Where the layers match, they add up to gray, and
@@ -294,8 +293,8 @@ export function getOverlayLayerColors(
   );
   return areColorLayers
     ? {
-        [layerNames.fixed]: FIXED_LAYER_OVERLAY_COLOR,
-        [layerNames.moving]: MOVING_LAYER_OVERLAY_COLOR,
+        [layerNames.fixed]: OVERLAY_COLORS.fixed,
+        [layerNames.moving]: OVERLAY_COLORS.moving,
       }
     : null;
 }

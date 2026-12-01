@@ -116,9 +116,25 @@
     color: rgba(255, 255, 255, 0.55);
   }
 
+  // One name, or two (own layer first) while the view shows both layers in the overlay colors.
+  .landmark-iframe-layer-label-names {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
   .landmark-iframe-layer-label-name {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  // The overlay color of the layer, see getOverlayLayerColors.
+  .landmark-iframe-layer-label-color {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 6px;
+    border-radius: 50%;
   }
 }

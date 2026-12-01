@@ -18,7 +18,12 @@ import com.scalableminds.webknossos.datastore.SkeletonTracing.{
   TreeTypeProto
 }
 import com.scalableminds.webknossos.datastore.geometry.Vec3IntProto
-import com.scalableminds.webknossos.datastore.helpers.{NativeBucketScanner, NodeDefaults, SkeletonTracingDefaults}
+import com.scalableminds.webknossos.datastore.helpers.{
+  NativeBucketScanner,
+  NodeDefaults,
+  SkeletonTracingDefaults,
+  UnsignedLong
+}
 import com.scalableminds.webknossos.datastore.models.VoxelPosition
 import com.scalableminds.webknossos.datastore.models.datasource.{DataLayer, ElementClass}
 import com.scalableminds.webknossos.datastore.models.requests.{
@@ -522,7 +527,10 @@ class PcgAgglomerateService @Inject() (
   )(using ec: ExecutionContext): Fox[PcgEditResult] =
     for {
       info <- graphInfo(agglomerateFileKey)
-      body = Json.arr(editNode(info, edit.segmentId1, edit.position1), editNode(info, edit.segmentId2, edit.position2))
+      body = Json.arr(
+        editNode(info, edit.segmentId1.toLong, edit.position1),
+        editNode(info, edit.segmentId2.toLong, edit.position2)
+      )
       result <- postEdit(agglomerateFileKey, "merge", body, edit, editorToken)
     } yield result
 
@@ -535,8 +543,8 @@ class PcgAgglomerateService @Inject() (
     for {
       info <- graphInfo(agglomerateFileKey)
       body = Json.obj(
-        "sources" -> Json.arr(editNode(info, edit.segmentId1, edit.position1)),
-        "sinks" -> Json.arr(editNode(info, edit.segmentId2, edit.position2))
+        "sources" -> Json.arr(editNode(info, edit.segmentId1.toLong, edit.position1)),
+        "sinks" -> Json.arr(editNode(info, edit.segmentId2.toLong, edit.position2))
       )
       result <- postEdit(agglomerateFileKey, "split", body, edit, editorToken)
     } yield result
@@ -559,11 +567,15 @@ class PcgAgglomerateService @Inject() (
   )(using ec: ExecutionContext): Fox[PcgEditResult] =
     for {
       // Asked right before the edit, past the cache, so that they are the ids the edit retires.
-      oldRootIds <- pcgClient.postRootsBinary(agglomerateFileKey, Array(edit.segmentId1, edit.segmentId2))
+      oldRootIds <- pcgClient.postRootsBinary(agglomerateFileKey, Array(edit.segmentId1.toLong, edit.segmentId2.toLong))
       response <- pcgClient.postEdit(agglomerateFileKey, operation, body, editorToken) ?~>
         Msg.AgglomerateFile.Pcg.editFailed(operation)
       _ = forgetRootsOf(agglomerateFileKey)
-    } yield PcgEditResult(response.operationId, oldRootIds.toSeq.distinct, response.newRootIds)
+    } yield PcgEditResult(
+      response.operationId,
+      oldRootIds.toSeq.distinct.map(UnsignedLong(_)),
+      response.newRootIds.map(UnsignedLong(_))
+    )
 
   /** The root ids that edits retired or created since `sinceMillis`, by anyone, including people outside WEBKNOSSOS.
     * Viewers poll this to find agglomerates they show that no longer exist. CAVE is asked at most once per graph and
@@ -586,7 +598,7 @@ class PcgAgglomerateService @Inject() (
           until <- Fox.successful(Instant.now.epochMillis)
           delta <- pcgClient.getDeltaRoots(agglomerateFileKey, slot / 1000.0)
           _ = if (delta.oldRoots.nonEmpty) forgetRootsOf(agglomerateFileKey)
-        } yield PcgRootChanges(delta.oldRoots, delta.newRoots, until)
+        } yield PcgRootChanges(delta.oldRoots.map(UnsignedLong(_)), delta.newRoots.map(UnsignedLong(_)), until)
     )
   }
 
@@ -614,13 +626,15 @@ class PcgAgglomerateService @Inject() (
 }
 
 /** A merge or split between two supervoxels, each with a mag-1 position it occupies. */
-case class PcgEdit(segmentId1: Long, position1: Vec3Int, segmentId2: Long, position2: Vec3Int) derives JsonAutoFormat
+case class PcgEdit(segmentId1: UnsignedLong, position1: Vec3Int, segmentId2: UnsignedLong, position2: Vec3Int)
+    derives JsonAutoFormat
 
 /** Root ids retired and created since a time, and the time the answer covers up to (unix millis), which is the
   * `since` of the next poll.
   */
-case class PcgRootChanges(expiredAgglomerateIds: Seq[Long], newAgglomerateIds: Seq[Long], until: Long)
+case class PcgRootChanges(expiredAgglomerateIds: Seq[UnsignedLong], newAgglomerateIds: Seq[UnsignedLong], until: Long)
     derives JsonAutoFormat
 
 /** What a merge or split did. `oldRootIds` no longer exist after it; `newRootIds` are the agglomerates that do. */
-case class PcgEditResult(operationId: Long, oldRootIds: Seq[Long], newRootIds: Seq[Long]) derives JsonAutoFormat
+case class PcgEditResult(operationId: Long, oldRootIds: Seq[UnsignedLong], newRootIds: Seq[UnsignedLong])
+    derives JsonAutoFormat

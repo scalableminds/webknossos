@@ -2589,6 +2589,44 @@ export function getAgglomeratesForSegmentsFromDatastore<T extends number | bigin
   );
 }
 
+export type CaveEdit = {
+  segmentId1: bigint;
+  position1: Vector3;
+  segmentId2: bigint;
+  position2: Vector3;
+};
+
+export type CaveEditResult = {
+  operationId: number;
+  // The agglomerate ids the edit retired. They don't exist anymore, for anyone.
+  oldRootIds: bigint[];
+  // The agglomerate ids the edit created (one for a merge, two for a split).
+  newRootIds: bigint[];
+};
+
+/*
+ * Merges or splits two segments in a CAVE graph (an agglomerate mapping with the data format "pcg").
+ * The graph is changed for everyone who reads it, and no update action is stored in the annotation.
+ * Every edit retires the involved agglomerate ids and creates new ones. Rejects with the server's
+ * error messages if CAVE refuses the edit.
+ */
+export function editCaveAgglomerates(
+  dataStoreUrl: string,
+  datasetId: string,
+  layerName: string,
+  mappingName: string,
+  operation: "merge" | "split",
+  edit: CaveEdit,
+  annotationId: string,
+): Promise<CaveEditResult> {
+  return doWithToken((token) =>
+    Request.sendJSONReceiveJSON(
+      `${dataStoreUrl}/data/datasets/${datasetId}/layers/${layerName}/agglomerates/${mappingName}/${operation}?token=${token}`,
+      { data: { edit, annotationId }, showErrorToast: false },
+    ),
+  );
+}
+
 export function getAgglomeratesForSegmentsFromTracingstore<T extends number | bigint>(
   tracingStoreUrl: string,
   tracingId: string,

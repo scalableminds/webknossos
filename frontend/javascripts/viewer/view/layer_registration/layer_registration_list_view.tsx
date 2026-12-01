@@ -338,20 +338,22 @@ function LayerRegistrationList({ dataset }: { dataset: APIDataset }) {
 
   return (
     <div className="container">
-      <Typography.Title level={3}>Register layers of “{dataset.name}”</Typography.Title>
-      <Typography.Paragraph style={{ maxWidth: 720 }}>
-        A layer registration holds the landmarks of all layers that are registered to one primary
-        ("fixed") layer. {APPLY_EXPLANATION} Usually, one layer registration per dataset is enough.{" "}
-        <a
-          href="https://docs.webknossos.org/webknossos/datasets/registering_layers.html"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Learn more
-        </a>
-      </Typography.Paragraph>
       <div className="dashboard-list-with-sidebar">
+        {/* The intro is in the list column so that it has the same width as the list. */}
         <div>
+          <Typography.Title level={3}>Register layers of “{dataset.name}”</Typography.Title>
+          <Typography.Paragraph>
+            A layer registration holds the landmarks of all layers that are registered to one
+            primary ("fixed") layer. {APPLY_EXPLANATION} Usually, one layer registration per dataset
+            is enough.{" "}
+            <a
+              href="https://docs.webknossos.org/webknossos/datasets/registering_layers.html"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Learn more
+            </a>
+          </Typography.Paragraph>
           <Flex justify="space-between" align="center" gap={16} style={{ marginBottom: 8 }}>
             <Typography.Title level={4} style={{ margin: 0 }}>
               Layer registrations

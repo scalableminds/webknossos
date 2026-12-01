@@ -64,8 +64,8 @@ function ApplyTransformsDialogContent({
   return (
     <>
       <p>
-        Applying transforms the secondary layers to match the primary layer "{fixedLayerName}". The
-        primary layer keeps its position.
+        Applying the transforms aligns the secondary layers to the primary layer "{fixedLayerName}".
+        The primary layer keeps its position.
       </p>
       <ul>
         {Array.from(estimations, ([layerName, estimation]) => (

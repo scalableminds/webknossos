@@ -3,7 +3,7 @@
 If the layers of a dataset don't line up, you can register them to one of them (the *primary* layer) by placing matching landmarks.
 The layers that get registered are called *secondary* layers.
 WEBKNOSSOS fits an affine transform to the landmark pairs of each secondary layer, shows the result right away and can apply it to the dataset.
-Applying transforms the secondary layers to match the primary layer. The primary layer keeps its position.
+Applying the transforms aligns the secondary layers to the primary layer. The primary layer keeps its position.
 Tools like elastix and BigWarp call the primary layer *fixed* and the secondary layers *moving*.
 The workflow is similar to the [BigWarp](https://imagej.net/plugins/bigwarp) plugin of Fiji.
 
@@ -72,10 +72,10 @@ If the other layer is hidden, it is shown again when you switch to the transform
 To show or hide the other layer, press ++x++ in that view, or use the eye button in its toolbar.
 
 The **View** button at the bottom of the side panel on the right has the same switches for both views.
-If both layers are color layers, you can also switch on **Green / magenta** there.
-In a view that shows both layers, the primary layer is then shown in green and the secondary layer in magenta.
+If both layers are color layers, a view that shows both layers draws the primary layer in green and the secondary layer in magenta.
 Where the layers match, they add up to gray. Structures that don't match show green or magenta edges.
 This is especially helpful for grayscale layers.
+To keep the original layer colors, switch off **Green / magenta** there. WEBKNOSSOS remembers this choice.
 
 A transform needs at least four landmark pairs that don't all lie in one plane.
 If all landmarks of a view lie in a single slice (e.g., a single z slice, because you placed them all in the XY viewport), three pairs are enough, as long as they do not lie on one line.

@@ -1,4 +1,5 @@
 import Toast from "libs/toast";
+import UserLocalStorage from "libs/user_local_storage";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { APIDataset } from "types/api_types";
 import { Identity4x4 } from "viewer/constants";
@@ -13,6 +14,10 @@ import type { InactivePairs } from "../../helpers/layer_registration_moving_laye
 import type { TransformEstimation } from "../../helpers/layer_registration_transform_estimation";
 import type { LayerRegistrationViewState } from "../../layer_registration_protocol";
 import type { SendMessage } from "../layer_registration_iframe_bridge";
+
+// The color overlay is a preference of the user. It is stored so that it survives switching the
+// moving layer (which remounts the workspace) and reloading the page.
+const COLOR_OVERLAY_STORAGE_KEY = "isLayerRegistrationColorOverlayEnabled";
 
 // What the landmark iframes show besides their own layer. The panel footer and the toolbars of the
 // landmark iframes offer the same switches.
@@ -61,7 +66,10 @@ export function useViewSettings({
     fixed: true,
     moving: true,
   });
-  const [isColorOverlayEnabled, setIsColorOverlayEnabled] = useState(false);
+  // Enabled by default, because two grayscale layers can hardly be told apart without colors.
+  const [isColorOverlayEnabled, setIsColorOverlayEnabledState] = useState(
+    () => UserLocalStorage.getItem(COLOR_OVERLAY_STORAGE_KEY) !== "false",
+  );
   // Whether the landmark iframes showed the other layer for a transform yet, see the effect below.
   const hasShownTransformRef = useRef(false);
   // The effects below depend on the names, not on the object, which is created anew on every
@@ -135,6 +143,11 @@ export function useViewSettings({
       sendMessage(side, "setOverlayLayerColors", colors);
     }
   }, [sendMessage, overlayColors, isColorOverlayEnabled, isOtherLayerVisible]);
+
+  const setIsColorOverlayEnabled = (isEnabled: boolean) => {
+    setIsColorOverlayEnabledState(isEnabled);
+    UserLocalStorage.setItem(COLOR_OVERLAY_STORAGE_KEY, String(isEnabled));
+  };
 
   const setOtherLayerVisibility = (side: Side, isVisible: boolean) => {
     setIsOtherLayerVisible((previous) => ({ ...previous, [side]: isVisible }));

@@ -168,3 +168,18 @@ The new owner of a transferred annotation is notified by email.
 /// caption
 Transfer a task instance to a new user and additional task administration actions.
 ///
+
+## Reopening a Finished Task
+
+A finished task instance can be reopened so that its annotator can continue working on it.
+
+Right after finishing a task, annotators can undo this themselves: the viewer shows an `Undo Finish` button next to `Finish and Get Next Task` for a short time (30 seconds by default). Clicking it reopens the previous task. The newly assigned task is not finished or cancelled; it stays open in the dashboard.
+
+After that, an admin or team manager has to reopen the task instance:
+
+1. Navigate to the task list
+2. Search for your task by setting the appropriate filters
+3. Expand the list entry for selected task - plus icon - and locate the finished task instance
+4. From the `Actions` menu on the right-hand side, select "Reopen"
+
+The task instance becomes active again and reappears in the annotator's task dashboard.

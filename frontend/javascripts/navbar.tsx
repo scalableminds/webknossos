@@ -16,6 +16,8 @@ import LoginForm from "admin/auth/login_form";
 import { useLogout } from "admin/auth/use_logout";
 import {
   areJobsAllowedByPricingPlan,
+  formatPricingPlanName,
+  getPricingPlanColor,
   PricingPlanEnum,
 } from "admin/organization/pricing_plan_utils";
 import { getBuildInfo, sendAnalyticsEvent, updateNovelUserExperienceInfos } from "admin/rest_api";
@@ -65,7 +67,7 @@ import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import { Link, useLocation } from "react-router";
-import { getAntdTheme } from "theme";
+import { ColorHairlineOnInk, getAntdTheme } from "theme";
 import type {
   APIOrganization,
   APIOrganizationCompact,
@@ -363,19 +365,40 @@ function getTimeTrackingMenu(collapse: boolean): MenuItemType {
   };
 }
 
+function getVersionMenuLabel(
+  version: string | null,
+  polledVersion: string | null,
+  organization: APIOrganization | null,
+) {
+  const pricingPlan = organization?.pricingPlan;
+  const editionName =
+    pricingPlan != null ? `WEBKNOSSOS ${formatPricingPlanName(pricingPlan)}` : "WEBKNOSSOS";
+  const details = [`${version}`];
+  if (pricingPlan === PricingPlanEnum.OpenSource) details.push("AGPL-3.0");
+  if (pricingPlan === PricingPlanEnum.Enterprise) details.push("supported by scalable minds");
+
+  return (
+    <>
+      <div className="navbar-edition-name" style={{ color: getPricingPlanColor(pricingPlan) }}>
+        {editionName}
+      </div>
+      <div className="navbar-edition-details">{details.join(" · ")}</div>
+      {polledVersion != null && polledVersion !== version ? (
+        <div className="navbar-edition-details">Server is currently at {polledVersion}!</div>
+      ) : null}
+    </>
+  );
+}
+
 function getHelpSubMenu(
   version: string | null,
   polledVersion: string | null,
+  activeOrganization: APIOrganization | null,
   isAuthenticated: boolean,
   isAdminOrManager: boolean,
   collapse: boolean,
   openHelpModal: MenuProps["onClick"],
 ) {
-  const polledVersionString =
-    polledVersion != null && polledVersion !== version
-      ? `(Server is currently at ${polledVersion}!)`
-      : "";
-
   const { discussionBoardRequiresAdmin, discussionBoard, isWkorgInstance } = features();
 
   const helpSubMenuItems: ItemType[] = [
@@ -466,12 +489,16 @@ function getHelpSubMenu(
     ),
   });
 
-  if (version !== "")
-    helpSubMenuItems.push({
-      key: "version",
-      disabled: true,
-      label: `Version: ${version} ${polledVersionString}`,
-    });
+  if (version)
+    helpSubMenuItems.push(
+      { type: "divider" },
+      {
+        key: "version",
+        disabled: true,
+        className: "navbar-edition-info",
+        label: getVersionMenuLabel(version, polledVersion, activeOrganization),
+      },
+    );
 
   return {
     key: HELP_MENU_KEY,
@@ -582,6 +609,10 @@ function LoggedInAvatar({
   const switchableOrganizations = usersOrganizations.filter((org) => org.id !== organizationId);
   const orgName =
     activeOrganization != null ? activeOrganization.name || activeOrganization.id : organizationId;
+  // The compact organizations from getUsersOrganizations don't include the pricing plan.
+  const storedOrganization = useWkSelector((state) => state.activeOrganization);
+  const pricingPlan =
+    storedOrganization?.id === organizationId ? storedOrganization.pricingPlan : null;
   const [organizationFilter, onChangeOrganizationFilter] = useState("");
   const [openKeys, setOpenKeys] = useState<string[]>([]);
   const releaseNotesReadState = getReleaseNotesReadState(activeUser);
@@ -661,8 +692,21 @@ function LoggedInAvatar({
               },
               {
                 key: "organization",
-                label: orgName,
                 disabled: true,
+                className: "navbar-edition-info",
+                label: (
+                  <>
+                    <div>{orgName}</div>
+                    {pricingPlan != null ? (
+                      <div
+                        className="navbar-edition-plan"
+                        style={{ color: getPricingPlanColor(pricingPlan) }}
+                      >
+                        {formatPricingPlanName(pricingPlan)} plan
+                      </div>
+                    ) : null}
+                  </>
+                ),
               },
               { type: "divider" },
               getWhatsNewMenuEntry(unreadReleaseNotesCount, showWhatsNewModal),
@@ -1005,6 +1049,7 @@ function Navbar() {
       getHelpSubMenu(
         version,
         polledVersion,
+        activeOrganization,
         isAuthenticated,
         isAdminOrManager,
         collapseAllNavItems,
@@ -1030,22 +1075,26 @@ function Navbar() {
       <ConfigProvider theme={getAntdTheme("light")}>
         <UpgradeVersionBanner />
       </ConfigProvider>
-      <Menu
-        mode="horizontal"
-        selectedKeys={selectedKeys}
-        onOpenChange={(openKeys) => setIsHelpMenuOpen(openKeys.includes(HELP_MENU_KEY))}
-        style={{
-          paddingTop: bannerOffset,
-          lineHeight: `${constants.DEFAULT_NAVBAR_HEIGHT}px`,
-        }}
-        theme="dark"
-        subMenuCloseDelay={subMenuCloseDelay}
-        triggerSubMenuAction="click"
-        // There is a bug where the last menu entry disappears behind the overflow indicator
-        // although there is ample space available, see https://github.com/ant-design/ant-design/issues/32277
-        disabledOverflow
-        items={menuItems}
-      />
+      {/* theme="dark" only colors the menu items, while dividers use the global split color, which is
+          invisible on the dark submenu popups in the light theme. */}
+      <ConfigProvider theme={{ components: { Menu: { colorSplit: ColorHairlineOnInk } } }}>
+        <Menu
+          mode="horizontal"
+          selectedKeys={selectedKeys}
+          onOpenChange={(openKeys) => setIsHelpMenuOpen(openKeys.includes(HELP_MENU_KEY))}
+          style={{
+            paddingTop: bannerOffset,
+            lineHeight: `${constants.DEFAULT_NAVBAR_HEIGHT}px`,
+          }}
+          theme="dark"
+          subMenuCloseDelay={subMenuCloseDelay}
+          triggerSubMenuAction="click"
+          // There is a bug where the last menu entry disappears behind the overflow indicator
+          // although there is ample space available, see https://github.com/ant-design/ant-design/issues/32277
+          disabledOverflow
+          items={menuItems}
+        />
+      </ConfigProvider>
       {isInAnnotationView ? separator : null}
       <HelpModal isModalOpen={isHelpModalOpen} onCancel={() => setIsHelpModalOpen(false)} />
       <PortalTarget

@@ -2,6 +2,7 @@
 use axum::{
     Json, Router,
     extract::{Path, State, rejection::JsonRejection},
+    http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -16,9 +17,12 @@ use crate::{
     datareaders::RequestedAdditionalCoordinate,
     error::{DsError, DsResult},
     models::{
-        BUCKET_LENGTH, StaticLayer, UsableDataSource, Vec3Int,
+        BUCKET_LENGTH, StaticLayer, UsableDataSource, Vec3Double, Vec3Int,
         datasource::{read_unsigned_long, unsigned_long_envelope},
-        json::{Fields, JsError, JsResult, play_f32_value, read_i64, read_list, read_string},
+        json::{
+            Fields, JsError, JsResult, play_f32_value, play_f64_value, read_i64, read_list,
+            read_string,
+        },
     },
     services::segment::index::{
         SegmentIndexService, segment_ids_for_agglomerate_id_if_needed,
@@ -30,6 +34,7 @@ use crate::{
             ad_hoc::MappingType,
             file::MeshFileService,
             full::{FullMeshRequest, FullMeshService},
+            surface::{SegmentSurface, sphericity},
         },
         segment::index_statistics::IndexStatisticsService,
         segment::statistics_file::{
@@ -108,6 +113,7 @@ struct Parameters {
     mapping_name: Option<String>,
     editable_mapping_tracing_id: Option<String>,
     annotation_version: Option<i64>,
+    additional_coordinates: Option<Vec<RequestedAdditionalCoordinate>>,
 }
 
 fn read_parameters(json: &Value, multiple: bool) -> JsResult<Parameters> {
@@ -137,7 +143,7 @@ fn read_parameters_mode(
     } else {
         f.req("cubeSize", positive_vec)
     };
-    let _additional = f.opt("additionalCoordinates", |v| {
+    let additional = f.opt("additionalCoordinates", |v| {
         read_list(v, RequestedAdditionalCoordinate::from_json)
     });
     let mapping_name = f.opt("mappingName", read_string);
@@ -155,6 +161,7 @@ fn read_parameters_mode(
         mapping_name: mapping_name?,
         editable_mapping_tracing_id: editable?,
         annotation_version: annotation_version?,
+        additional_coordinates: additional?,
     })
 }
 
@@ -560,7 +567,6 @@ statistics_handler!(segment_bounding_box, BoundingBox);
 statistics_handler!(segment_covariance, Covariance);
 statistics_handler!(segment_max_distance, MaxDistance);
 statistics_handler!(segment_center, Center);
-statistics_handler!(segment_sphericity, Sphericity);
 
 struct SurfaceParameters {
     mag: Vec3Int,
@@ -614,48 +620,168 @@ async fn segment_surface_area(
         let rows = statistics_file
             .float_rows(&key, "surfaces", &ids, token)
             .await?;
-        Ok::<_, DsError>(rows.into_iter().map(|r| r[0]).collect::<Vec<_>>())
+        Ok::<_, DsError>(
+            rows.into_iter()
+                .map(|r| f64::from(r[0]))
+                .collect::<Vec<_>>(),
+        )
     }
     .await;
     let values = if let Ok(values) = from_file {
         values
     } else {
-        let mesh = if let Some(mesh) = p.mesh.as_deref() {
+        let mesh_file_mapping_matches = if let Some(mesh) = p.mesh.as_deref() {
             let key = MeshFileService::look_up(&source.id, &layer, mesh)?;
-            let mapping = mesh_files.mapping_name(&key, token).await?;
-            if mapping == p.mapping {
-                Some(mesh.to_owned())
-            } else {
-                None
-            }
+            mesh_files.mapping_name(&key, token).await? == p.mapping
         } else {
-            None
+            false
         };
         let mut values = Vec::new();
         for segment in p.ids {
-            let request = FullMeshRequest {
-                mesh_file_name: mesh.clone(),
-                lod: None,
-                segment_id: segment,
-                mapping_name: p.mapping.clone(),
-                mapping_type: p.mapping.as_ref().map(|_| MappingType::Agglomerate),
-                editable_mapping_tracing_id: None,
-                annotation_version: None,
-                mag: Some(p.mag),
-                seed_position: None,
-                additional_coordinates: p.coordinates.clone(),
-            };
-            values.push(
+            let request = surface_request(segment, p.mag, p.mapping.clone(), p.coordinates.clone());
+            values.push(if mesh_file_mapping_matches {
+                let request = FullMeshRequest {
+                    mesh_file_name: p.mesh.clone(),
+                    ..request
+                };
                 full_mesh
-                    .cached_surface_area(&id, &source, Arc::clone(&layer), &request, &tc)
-                    .await
-                    .map_err(|e| e.wrap("Could not load full segment mesh."))?,
-            );
+                    .cached_mesh_file_surface_area(&id, &source, Arc::clone(&layer), &request, &tc)
+                    .await?
+            } else {
+                ad_hoc_surface(&full_mesh, &id, &source, &layer, &request, &tc)
+                    .await?
+                    .area
+            });
         }
         values
     };
-    Ok(Json(Value::Array(
-        values.into_iter().map(play_f32_value).collect(),
+    Ok(doubles_json(&values))
+}
+
+/// Scala `getSegmentSphericity`: prefer the segment statistics file (if present and compatible
+/// with the request); otherwise compute the sphericities from the surface and voxel count of the
+/// segment's ad-hoc mesh (needs a segment index).
+async fn segment_sphericity(
+    State(layers): State<DatasetLayers>,
+    State(statistics_file): State<Arc<StatisticsFileService>>,
+    State(full_mesh): State<Arc<FullMeshService>>,
+    tc: TokenContext,
+    Path((id, name)): Path<(String, String)>,
+    body: Result<Json<Value>, JsonRejection>,
+) -> AccessResult<Response> {
+    let params = match validated_body(body, |v| read_parameters_mode(v, true, false)) {
+        Ok(p) => p,
+        Err(response) => return Ok(*response),
+    };
+    let (source, layer) = layers.readable(&tc, &id, &name).await?;
+    let from_file = async {
+        let key = StatisticsFileService::look_up(&source.id, &layer)?;
+        let token = tc.user_token.as_deref();
+        statistics_file
+            .check_compatible(
+                &key,
+                &layer,
+                params.mag,
+                params.mapping_name.as_deref(),
+                false,
+                token,
+            )
+            .await?;
+        let ids = params
+            .segment_ids
+            .iter()
+            .map(|id| *id as i64)
+            .collect::<Vec<_>>();
+        let rows = statistics_file
+            .float_rows(&key, Metric::Sphericity.name(), &ids, token)
+            .await?;
+        Ok::<_, DsError>(
+            rows.into_iter()
+                .map(|r| f64::from(r[0]))
+                .collect::<Vec<_>>(),
+        )
+    }
+    .await;
+    let values = if let Ok(values) = from_file {
+        values
+    } else {
+        let id = dataset_id(&id)?;
+        let mag = params.mag;
+        let factor = source.scale.factor;
+        let voxel_size = Vec3Double::new(
+            f64::from(mag.x) * factor.x,
+            f64::from(mag.y) * factor.y,
+            f64::from(mag.z) * factor.z,
+        );
+        let mut values = Vec::new();
+        for segment in &params.segment_ids {
+            let request = surface_request(
+                *segment,
+                mag,
+                params.mapping_name.clone(),
+                params.additional_coordinates.clone(),
+            );
+            let surface = ad_hoc_surface(&full_mesh, &id, &source, &layer, &request, &tc).await?;
+            values.push(sphericity(surface.area, surface.voxel_count, voxel_size));
+        }
+        values
+    };
+    Ok(doubles_json(&values))
+}
+
+/// Scala `adHocSurface`: the surface of the segment's ad-hoc mesh and its voxel count, shared by
+/// the surface area and sphericity requests. Only agglomerate mappings can be applied; other
+/// mapping names (e.g. JSON mappings, which only the frontend applies) are rejected rather than
+/// measuring the unmapped segment.
+async fn ad_hoc_surface(
+    full_mesh: &FullMeshService,
+    dataset: &str,
+    source: &UsableDataSource,
+    layer: &Arc<StaticLayer>,
+    request: &FullMeshRequest,
+    tc: &TokenContext,
+) -> DsResult<SegmentSurface> {
+    if let Some(name) = request.mapping_name.as_deref()
+        && !AgglomerateService::list_agglomerate_files(layer)
+            .iter()
+            .any(|file| file == name)
+    {
+        return Err(DsError::failure(format!(
+            "Measuring the surface of a segment supports only agglomerate mappings, but \
+             “{name}” is not an agglomerate file of the layer."
+        ))
+        .with_param_status(StatusCode::BAD_REQUEST));
+    }
+    full_mesh
+        .cached_surface(dataset, source, Arc::clone(layer), request, tc)
+        .await
+}
+
+/// Scala `surfaceFullMeshRequest`.
+fn surface_request(
+    segment_id: u64,
+    mag: Vec3Int,
+    mapping_name: Option<String>,
+    additional_coordinates: Option<Vec<RequestedAdditionalCoordinate>>,
+) -> FullMeshRequest {
+    FullMeshRequest {
+        mesh_file_name: None,
+        lod: None,
+        segment_id,
+        mapping_type: mapping_name.as_ref().map(|_| MappingType::Agglomerate),
+        mapping_name,
+        editable_mapping_tracing_id: None,
+        annotation_version: None,
+        mag: Some(mag),
+        seed_position: None,
+        additional_coordinates,
+    }
+}
+
+/// Play `Json.toJson(Seq[Double])`.
+fn doubles_json(values: &[f64]) -> Response {
+    Json(Value::Array(
+        values.iter().map(|v| play_f64_value(*v)).collect(),
     ))
-    .into_response())
+    .into_response()
 }

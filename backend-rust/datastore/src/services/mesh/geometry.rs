@@ -1,7 +1,7 @@
 //! Draco→raw STL and STL geometry, preserving the native converter's float arithmetic.
 use crate::{
     error::{DsError, DsResult},
-    services::mesh::marching_cubes::AdHocMesh,
+    services::mesh::{marching_cubes::AdHocMesh, surface::triangle_area as surface_triangle_area},
 };
 use draco_core::{
     DecodeLimits, DecoderBuffer, Mesh, MeshDecoder, draco_types::DataType,
@@ -13,6 +13,70 @@ pub fn draco_to_stl(
     scale: [f64; 3],
     quantization_bits: i32,
 ) -> DsResult<Vec<u8>> {
+    let mut output = Vec::new();
+    let out = &mut output;
+    decode_draco_faces(bytes, quantization_bits, false, move |faces| {
+        let len = faces
+            .checked_mul(50)
+            .filter(|n| *n <= i32::MAX as usize)
+            .ok_or_else(|| DsError::failure("Single mesh chunk is too large to encode as STL."))?;
+        out.try_reserve_exact(len)
+            .map_err(DsError::from_exception)?;
+        Ok(move |vertices: [[f32; 3]; 3]| {
+            let mut normal = cross(vertices);
+            let magnitude =
+                (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+            if magnitude != 0. {
+                for coordinate in &mut normal {
+                    *coordinate /= magnitude;
+                }
+            }
+            for coordinate in normal {
+                out.extend(coordinate.to_le_bytes());
+            }
+            // Normal is computed before offset/anisotropic scale, exactly as native JNI.
+            for vertex in vertices {
+                for dimension in 0..3 {
+                    let translated = vertex[dimension] + offset[dimension];
+                    let coordinate = (f64::from(translated) * scale[dimension]) as f32;
+                    out.extend(coordinate.to_le_bytes());
+                }
+            }
+            out.extend([0, 0]);
+        })
+    })?;
+    Ok(output)
+}
+/// Native `dracoSurfaceArea`: the total area of the decoded faces with the positions
+/// requantized, offset and scaled as by [`draco_to_stl`], but without rounding the scaled
+/// positions to f32, and computed and summed in f64.
+pub fn draco_surface_area(
+    bytes: &[u8],
+    offset: [f32; 3],
+    scale: [f64; 3],
+    quantization_bits: i32,
+) -> DsResult<f64> {
+    let mut area = 0.0;
+    let sum = &mut area;
+    decode_draco_faces(bytes, quantization_bits, true, move |_| {
+        Ok(move |vertices: [[f32; 3]; 3]| {
+            let [a, b, c] = vertices.map(|vertex| {
+                [0, 1, 2].map(|axis| f64::from(vertex[axis] + offset[axis]) * scale[axis])
+            });
+            *sum += surface_triangle_area(a, b, c);
+        })
+    })?;
+    Ok(area)
+}
+/// Decodes a Draco mesh, passes the number of faces to `prepare`, and calls the face callback
+/// it returns with the (requantized) positions of each face. With `empty_ok`, a mesh without
+/// faces needs no position attribute (native `dracoSurfaceArea`).
+fn decode_draco_faces<F: FnMut([[f32; 3]; 3])>(
+    bytes: &[u8],
+    quantization_bits: i32,
+    empty_ok: bool,
+    prepare: impl FnOnce(usize) -> DsResult<F>,
+) -> DsResult<()> {
     let mut buffer = DecoderBuffer::new(bytes)
         .with_limits(DecodeLimits::default().with_max_faces((i32::MAX as u64) / 50));
     let mut mesh = Mesh::new();
@@ -21,6 +85,9 @@ pub fn draco_to_stl(
         .map_err(|e| {
             DsError::failure(format!("Invalid DRACO Encoding in Mesh Byte Array: {e:?}"))
         })?;
+    if empty_ok && mesh.num_faces() == 0 {
+        return Ok(());
+    }
     let position = mesh
         .named_attribute(GeometryAttributeType::Position)
         .ok_or_else(|| DsError::failure("DRACO mesh has no POSITION attribute."))?;
@@ -32,15 +99,7 @@ pub fn draco_to_stl(
     {
         return Err(DsError::failure("Unsupported DRACO POSITION storage."));
     }
-    let len = mesh
-        .num_faces()
-        .checked_mul(50)
-        .filter(|n| *n <= i32::MAX as usize)
-        .ok_or_else(|| DsError::failure("Single mesh chunk is too large to encode as STL."))?;
-    let mut output = Vec::new();
-    output
-        .try_reserve_exact(len)
-        .map_err(DsError::from_exception)?;
+    let mut on_face = prepare(mesh.num_faces())?;
     let stride = usize::try_from(position.byte_stride())
         .map_err(|_| DsError::failure("Invalid DRACO position stride."))?;
     let quantization = 1. / (2f64.powf(f64::from(quantization_bits)) - 1.);
@@ -69,28 +128,9 @@ pub fn draco_to_stl(
                 };
             }
         }
-        let mut normal = cross(vertices);
-        let magnitude =
-            (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
-        if magnitude != 0. {
-            for coordinate in &mut normal {
-                *coordinate /= magnitude;
-            }
-        }
-        for coordinate in normal {
-            output.extend(coordinate.to_le_bytes());
-        }
-        // Normal is computed before offset/anisotropic scale, exactly as native JNI.
-        for vertex in vertices {
-            for dimension in 0..3 {
-                let translated = vertex[dimension] + offset[dimension];
-                let coordinate = (f64::from(translated) * scale[dimension]) as f32;
-                output.extend(coordinate.to_le_bytes());
-            }
-        }
-        output.extend([0, 0]);
+        on_face(vertices);
     }
-    Ok(output)
+    Ok(())
 }
 fn cross(vertices: [[f32; 3]; 3]) -> [f32; 3] {
     let a = std::array::from_fn::<_, 3, _>(|d| vertices[1][d] - vertices[0][d]);
@@ -173,17 +213,6 @@ fn triangle_area(vertices: [[f32; 3]; 3]) -> f32 {
     let [x, y, z] = cross(vertices);
     // Scala computes squared length in Float, sqrt in Double, then narrows before /2.
     (f64::from(x * x + y * y + z * z).sqrt() as f32) / 2.
-}
-/// FullMeshHelper.surfaceArea: the area of an ad-hoc mesh chunk, equal to
-/// `surface_area(&ad_hoc_to_stl(mesh)?)` without encoding the STL.
-pub fn ad_hoc_surface_area(mesh: &AdHocMesh) -> DsResult<f32> {
-    mesh.indices
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .try_fold(0f32, |sum, face| {
-            Ok(sum + triangle_area(face_vertices(mesh, face)?))
-        })
 }
 pub fn surface_area(raw: &[u8]) -> DsResult<f32> {
     if !raw.len().is_multiple_of(50) {

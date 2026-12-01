@@ -50,8 +50,7 @@ fn malformed_draco_is_rejected_and_stl_headers_count_actual_faces() {
 #[test]
 fn stl_normals_and_areas_match_actual_compiled_scala() {
     use webknossos_datastore::services::mesh::{
-        geometry::{ad_hoc_surface_area, ad_hoc_to_stl},
-        marching_cubes::AdHocMesh,
+        geometry::ad_hoc_to_stl, marching_cubes::AdHocMesh,
     };
     let mesh = |vertices: Vec<f32>, indices: Vec<u32>| AdHocMesh {
         vertices,
@@ -74,10 +73,6 @@ fn stl_normals_and_areas_match_actual_compiled_scala() {
         vec![1, 3, 4, 0, 2, 5],
     );
     assert_eq!(ad_hoc_to_stl(&indexed).unwrap(), expected);
-    assert_eq!(
-        ad_hoc_surface_area(&indexed).unwrap().to_bits(),
-        surface_area(&expected).unwrap().to_bits()
-    );
     assert!(ad_hoc_to_stl(&mesh(vec![0.; 9], vec![0, 1, 3])).is_err());
     let areas: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root().join("areas.json")).unwrap()).unwrap();
@@ -227,4 +222,14 @@ fn indexed_mesh_bytes_switch_to_u32_indices_above_65535_vertices() {
         at_limit.to_bytes().len(),
         12 * MAX_VERTEX_COUNT_FOR_SHORT_INDICES + 3 * 2
     );
+}
+#[test]
+fn buckets_to_mesh_add_the_lower_neighbors_once_and_stay_non_negative() {
+    use webknossos_datastore::{models::Vec3Int, services::mesh::full::buckets_to_mesh};
+    let v = Vec3Int::new;
+    // The cubes just below a bucket have their origin in the lower buckets (Scala #10445).
+    let mut buckets = buckets_to_mesh(&[v(1, 1, 0), v(1, 0, 0)]);
+    buckets.sort_by_key(|b| (b.x, b.y, b.z));
+    assert_eq!(buckets, [v(0, 0, 0), v(0, 1, 0), v(1, 0, 0), v(1, 1, 0)]);
+    assert_eq!(buckets_to_mesh(&[v(3, 3, 3)]).len(), 8);
 }

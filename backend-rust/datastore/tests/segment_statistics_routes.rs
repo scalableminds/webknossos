@@ -361,11 +361,40 @@ async fn exact_agglomerate_center_covariance_and_volume_combination() {
         call(&app, "covarianceMatrix", &[1], [2, 1, 1], Some("agg")).await,
         (StatusCode::OK, json!([[[4, 0, 0], [0, 1, 0], [0, 0, 1]]]))
     );
-    assert_eq!(
-        call(&app, "sphericity", &[1], [2, 1, 1], Some("agg"))
-            .await
-            .0,
-        StatusCode::BAD_REQUEST
+    // Without a compatible statistics file, the sphericity falls back to the ad-hoc surface of the
+    // agglomerate (six isolated voxels: 6·√3 area, 6 voxels).
+    let (status, value) = call_token(
+        &app,
+        "sphericity",
+        Some(json!({"mag":[1,1,1],"segmentIds":[1],"mappingName":"agg"})),
+        "t",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    let expected = std::f64::consts::PI.cbrt() * 36f64.powf(2.0 / 3.0) / (6.0 * 3f64.sqrt());
+    assert!(
+        (value[0].as_f64().unwrap() - expected).abs() < 1e-12,
+        "{value}"
+    );
+    let (status, value) = call_token(
+        &app,
+        "surfaceArea",
+        Some(json!({"mag":[1,1,1],"segmentIds":[1,2]})),
+        "t",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{value}");
+    for (i, voxels) in [4.0, 2.0].into_iter().enumerate() {
+        let area = value[i].as_f64().unwrap();
+        assert!((area - voxels * 3f64.sqrt()).abs() < 1e-12, "{value}");
+    }
+    // Only agglomerate mappings can be applied to the surface.
+    let (status, value) = call(&app, "sphericity", &[1], [1, 1, 1], Some("json")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{value}");
+    assert!(
+        value
+            .to_string()
+            .contains("supports only agglomerate mappings")
     );
     let (status, error) = call(&app, "centerOfMass", &[0], [2, 1, 1], Some("agg")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -708,7 +737,7 @@ async fn surface_statistics_file_precedes_mesh_lookup_and_does_not_remap() {
     let body = json!({"mag":[2,2,2],"segmentIds":[2,1,3],"meshFileName":"not-present","annotationVersion":99});
     let (status, value) = call_token(&app, "surfaceArea", Some(body), "t").await;
     assert_eq!(status, StatusCode::OK, "{value}");
-    // Play writes whole floats without `.0` (Scala `Seq[Float]`, differential 2026-10-17).
+    // Play writes whole doubles without `.0` (file floats widened to `Seq[Double]`).
     assert_eq!(value, json!([12, 4, 0]));
     let (status, value) = call_token(
         &app,
@@ -717,5 +746,6 @@ async fn surface_statistics_file_precedes_mesh_lookup_and_does_not_remap() {
         "t",
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{value}");
+    // Scala `adHocSurface` rejects mappings that are not agglomerate files of the layer.
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{value}");
 }

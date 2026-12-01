@@ -34,3 +34,11 @@ Temporary JNI library /tmp/wk-draco-stl-oracle.dylib; encoder /tmp/wk-draco-fixt
 ## Next
 
 Connectome5 routes/readers first. Source inspection: services/connectome/{ConnectomeFileService,ConnectomeFileUtils,Hdf5ConnectomeFileService,ZarrConnectomeFileService}. Read DataSourceController320–411. HDF5 cache30, Zarr arrays/attrs default1000; root string attr metadata/mapping_name; legacy hard-coded type legend. CSR/CSC offsets → contiguous synapse ranges. Single agglomerate includes all external/self connections; multiple IDs enumerate distinct directed pairs excluding self and return results in requested order (duplicates repeat). Scala .toSet.toSeq order affects list ordering for larger sets; obtain an actual compiled Scala ordering oracle. No local real connectome binary fixture discovered (repository datasource references remote storage); generate native HDF5/Zarr oracle tables and replay actual compiled Scala service where possible. Preserve current-token cache behavior and join caches to reload. Then Compresso integration/native oracles, managed-S3/legacy gaps and DS6 differential/performance/config/cutover.
+
+## #10445 (2026-12-01): native surface area and sphericity
+
+- `services/mesh/surface.rs` ports `webknossos-native/src/segment_surface.rs` and `SurfaceChunk`: the area is a histogram of cube configurations times per-voxel-size case areas (f64), measured per segment-index bucket (or 2×2×2 group with ≥4 buckets) with a one-voxel border; border cubes count by owned-voxel fraction, so chunk sums are exact and the surface is closed (no missing faces at lower bucket borders). Unit tests check chunk sums against meshing the whole volume.
+- Surface area: statistics file (floats widened to doubles) → matching mesh file (Draco faces summed in f64, own cache) → ad-hoc surface (needs a segment index; only agglomerate mappings, else 400). Responses are `Seq[Double]`.
+- Sphericity: statistics file, else `π^(1/3)·(6V)^(2/3)/A` from the same cached ad-hoc surface (`voxelSize = mag · scale`).
+- Indexed full meshes also mesh the buckets below the segment's buckets (`buckets_to_mesh`, limit 50000), which fixes the STL holes.
+- Not ported: Scala `BucketProvider.loadForCuboid` (one request per cuboid for the tracingstore's remote fallback layer; datastore behavior unchanged) and the tracingstore surface route (tracingstore stays Scala).

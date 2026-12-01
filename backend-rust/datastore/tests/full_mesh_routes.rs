@@ -410,15 +410,21 @@ async fn full_mesh_and_surface_from_all_file_formats_match_jni_goldens() {
             "{file}: {}",
             String::from_utf8_lossy(&bytes)
         );
-        let values: Vec<f32> = serde_json::from_slice(&bytes).unwrap();
-        let expected = if file == "real" {
+        // Summed in f64 from the decoded faces (native `dracoSurfaceArea`), so within f32 rounding
+        // of the area of the STL faces.
+        let values: Vec<f64> = serde_json::from_slice(&bytes).unwrap();
+        let expected = f64::from(if file == "real" {
             webknossos_datastore::services::mesh::geometry::surface_area(&raw).unwrap()
         } else if file == "pc" {
             webknossos_datastore::services::mesh::geometry::surface_area(&raw[..100]).unwrap() * 2.
         } else {
             509.66205 * 2.
-        };
-        assert_eq!(values, [expected], "{file}");
+        });
+        assert_eq!(values.len(), 1, "{file}");
+        assert!(
+            (values[0] - expected).abs() / expected < 1e-5,
+            "{file}: {values:?} vs {expected}"
+        );
     }
 }
 #[tokio::test]
@@ -453,15 +459,12 @@ async fn full_ad_hoc_index_and_bfs_order_match_actual_scala_stl() {
                 "{}",
                 String::from_utf8_lossy(&bytes)
             );
-            let values: Vec<f32> = serde_json::from_slice(&bytes).unwrap();
-            let oracle: Value = serde_json::from_slice(
-                &std::fs::read(fixtures().join("draco/areas.json")).unwrap(),
-            )
-            .unwrap();
-            assert_eq!(
-                values[0],
-                oracle[format!("{fixture}.stlraw")].as_f64().unwrap() as f32
-            );
+            // Segment 17 is a single voxel at the origin. The STL (like Scala's) only has the face
+            // of the one cube inside the dataset, but the surface is the closed one, including
+            // the faces at the dataset border: eight corner triangles (Scala #10445).
+            let values: Vec<f64> = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(values.len(), 1);
+            assert!((values[0] - 3f64.sqrt()).abs() < 1e-12, "{values:?}");
         }
     }
 }

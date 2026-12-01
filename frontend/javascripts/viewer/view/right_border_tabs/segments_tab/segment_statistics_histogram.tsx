@@ -42,7 +42,6 @@ export function StatisticHistogram({
                 (range[1] == null || binStart <= range[1])));
           return (
             <div
-              // biome-ignore lint/suspicious/noArrayIndexKey: the bins have a fixed order
               key={index}
               style={{
                 flex: 1,

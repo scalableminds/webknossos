@@ -1,9 +1,9 @@
-import { Card, Empty, Flex, Progress, Tag, Typography, theme } from "antd";
+import { Card, Empty, Flex, Progress, Spin, Tag, Typography, theme } from "antd";
 import { useWkSelector } from "libs/react_hooks";
-import { useMemo } from "react";
+import { Fragment, type ReactNode, useMemo } from "react";
 import type { Vector3 } from "viewer/constants";
 import { getSegmentColorAsRGBA } from "viewer/model/accessors/volumetracing_accessor";
-import type { SegmentStatisticsRow } from "./segment_statistics_helpers";
+import type { SegmentStatisticsRow, StatisticCategory } from "./segment_statistics_helpers";
 import { StatisticHistogram } from "./segment_statistics_histogram";
 import type { GroupTableRow } from "./segment_statistics_tree";
 import {
@@ -24,6 +24,7 @@ const PERCENTILE_WIDTH = 70;
 const DISTRIBUTION_WIDTH = 200;
 // Below this width, the bars are too short to be compared and the card wraps instead.
 const MIN_BARS_WIDTH = 420;
+const VECTOR_CATEGORIES: StatisticCategory[] = ["Size", "Shape", "Location"];
 
 // A segment or a group that takes part in the comparison.
 type ComparedEntity = {
@@ -33,6 +34,7 @@ type ComparedEntity = {
   isGroup: boolean;
   getNumber: (spec: ColumnSpec) => number | undefined;
   getVector: (spec: ColumnSpec) => Vector3 | undefined;
+  getPosition: (spec: ColumnSpec) => Vector3 | undefined;
 };
 
 function useComparedEntities(
@@ -42,7 +44,12 @@ function useComparedEntities(
   layerName: string,
 ): ComparedEntity[] {
   const { token } = theme.useToken();
-  const groupColor = token.colorTextSecondary;
+  // Each compared group gets its own color, so that the groups can be told apart. As at most
+  // MAX_COMPARED_COUNT entities are compared, there are enough colors for all of them.
+  const groupColors = useMemo(
+    () => [token.purple6, token.cyan6, token.gold6, token.magenta6, token.lime6, token.geekblue6],
+    [token],
+  );
   // Joined to a string within the selector, so that the result is stable across store updates.
   const segmentColors = useWkSelector((state) =>
     comparedKeys
@@ -57,6 +64,7 @@ function useComparedEntities(
 
   return useMemo(() => {
     const colors = segmentColors.split("|");
+    let groupIndex = 0;
     return comparedKeys.flatMap((key, index): ComparedEntity[] => {
       const group = groupRows.find((candidate) => candidate.key === key);
       if (group != null) {
@@ -64,10 +72,11 @@ function useComparedEntities(
           {
             key,
             name: `${group.name} · ${group.segmentCount}`,
-            color: groupColor,
+            color: groupColors[groupIndex++ % groupColors.length],
             isGroup: true,
             getNumber: (spec) => group.aggregates[spec.key],
             getVector: () => undefined,
+            getPosition: () => undefined,
           },
         ];
       }
@@ -90,10 +99,12 @@ function useComparedEntities(
             const vector = spec.value.get(row);
             return typeof vector === "number" ? undefined : vector;
           },
+          getPosition: (spec) =>
+            spec.value.kind === "vector" ? spec.value.getPosition?.(row) : undefined,
         },
       ];
     });
-  }, [comparedKeys, rows, groupRows, segmentColors, groupColor]);
+  }, [comparedKeys, rows, groupRows, segmentColors, groupColors]);
 }
 
 function EntityDot({ entity }: { entity: ComparedEntity }) {
@@ -186,13 +197,21 @@ function NumberComparison({
                     fontVariantNumeric: "tabular-nums",
                   }}
                 >
-                  {number != null ? formatStatisticNumber(number, value, unit) : "–"}
+                  {spec.isLoading ? (
+                    <Spin size="small" />
+                  ) : spec.isError ? (
+                    "n/a"
+                  ) : number != null ? (
+                    formatStatisticNumber(number, value, unit)
+                  ) : (
+                    "–"
+                  )}
                 </Typography.Text>
                 <Typography.Text
                   type="secondary"
                   style={{ flex: "none", width: PERCENTILE_WIDTH, fontSize: 12 }}
                 >
-                  {number == null
+                  {number == null || spec.isLoading || spec.isError
                     ? ""
                     : isOnSegmentScale(entity)
                       ? `p${Math.min(99, getPercentile(number, numbers))}`
@@ -202,7 +221,7 @@ function NumberComparison({
             );
           })}
         </Flex>
-        {histogram != null ? (
+        {histogram != null && !spec.isLoading && !spec.isError ? (
           <Flex vertical gap={4} style={{ flex: "none", width: DISTRIBUTION_WIDTH }}>
             <StatisticHistogram
               histogram={histogram}
@@ -232,11 +251,45 @@ function NumberComparison({
   );
 }
 
+function VectorRow({
+  label,
+  entities,
+  format,
+}: {
+  label: string;
+  entities: ComparedEntity[];
+  format: (entity: ComparedEntity) => ReactNode;
+}) {
+  return (
+    <Flex align="center" gap="small">
+      <Typography.Text type="secondary" style={{ flex: "none", width: LABEL_WIDTH }}>
+        {label}
+      </Typography.Text>
+      {entities.map((entity) => (
+        <Typography.Text
+          key={entity.key}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            paddingInlineStart: 6,
+            borderInlineStart: `3px solid ${entity.color}`,
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {format(entity)}
+        </Typography.Text>
+      ))}
+    </Flex>
+  );
+}
+
 function VectorComparison({
+  category,
   specs,
   units,
   entities,
 }: {
+  category: StatisticCategory;
   specs: ColumnSpec[];
   units: Record<string, ResolvedUnit>;
   entities: ComparedEntity[];
@@ -244,37 +297,50 @@ function VectorComparison({
   return (
     <Card size="small">
       <Flex vertical gap={6}>
-        <Typography.Text strong>Location</Typography.Text>
-        {specs.map((spec) => (
-          <Flex key={spec.key} align="center" gap="small">
-            <Typography.Text type="secondary" style={{ flex: "none", width: LABEL_WIDTH }}>
-              {spec.title} ({units[spec.key].label})
-            </Typography.Text>
-            {entities.map((entity) => {
-              const vector = entity.getVector(spec);
-              return (
-                <Typography.Text
-                  key={entity.key}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    paddingInlineStart: 6,
-                    borderInlineStart: `3px solid ${entity.color}`,
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                >
-                  {vector != null
-                    ? vector
-                        .map((component) =>
-                          formatStatisticNumber(component, spec.value, units[spec.key]),
-                        )
-                        .join(", ")
-                    : "–"}
-                </Typography.Text>
-              );
-            })}
-          </Flex>
-        ))}
+        <Typography.Text strong>{category}</Typography.Text>
+        {specs.map((spec) => {
+          const unit = units[spec.key];
+          const formatVector = (entity: ComparedEntity) => {
+            if (spec.isLoading) return <Spin size="small" />;
+            if (spec.isError) return "n/a";
+            const vector = entity.getVector(spec);
+            return vector != null
+              ? vector
+                  .map((component) => formatStatisticNumber(component, spec.value, unit))
+                  .join(", ")
+              : "–";
+          };
+          const hasPosition = spec.value.kind === "vector" && spec.value.getPosition != null;
+          if (!hasPosition) {
+            return (
+              <VectorRow
+                key={spec.key}
+                label={`${spec.title} (${unit.label})`}
+                entities={entities}
+                format={formatVector}
+              />
+            );
+          }
+          // E.g. a bounding box: its vector is the size, and its position the top-left corner.
+          return (
+            <Fragment key={spec.key}>
+              <VectorRow
+                label={`${spec.title} top-left (vx)`}
+                entities={entities}
+                format={(entity) => {
+                  if (spec.isLoading) return <Spin size="small" />;
+                  if (spec.isError) return "n/a";
+                  return entity.getPosition(spec)?.join(", ") ?? "–";
+                }}
+              />
+              <VectorRow
+                label={`${spec.title} size (${unit.label})`}
+                entities={entities}
+                format={formatVector}
+              />
+            </Fragment>
+          );
+        })}
       </Flex>
     </Card>
   );
@@ -321,6 +387,10 @@ export function SegmentStatisticsCompare({
 
   const numberSpecs = columnSpecs.filter((spec) => spec.value.kind === "number");
   const vectorSpecs = columnSpecs.filter((spec) => spec.value.kind === "vector");
+  const vectorSpecsByCategory = VECTOR_CATEGORIES.flatMap((category) => {
+    const specs = vectorSpecs.filter((spec) => spec.category === category);
+    return specs.length > 0 ? [{ category, specs }] : [];
+  });
 
   return (
     <Flex vertical gap="small" style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
@@ -346,9 +416,15 @@ export function SegmentStatisticsCompare({
           rows={allRows}
         />
       ))}
-      {vectorSpecs.length > 0 ? (
-        <VectorComparison specs={vectorSpecs} units={units} entities={entities} />
-      ) : null}
+      {vectorSpecsByCategory.map(({ category, specs }) => (
+        <VectorComparison
+          key={category}
+          category={category}
+          specs={specs}
+          units={units}
+          entities={entities}
+        />
+      ))}
     </Flex>
   );
 }

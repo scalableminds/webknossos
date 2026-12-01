@@ -182,6 +182,16 @@ function SegmentStatisticsTabContent({ layer }: { layer: APISegmentationLayer })
     [filteredRows, rootGroups, statisticSpecs],
   );
   const groupRows = useMemo(() => getAllGroupRows(groupedTableRows), [groupedTableRows]);
+  // Compared keys that don't resolve anymore (e.g. after changing the scope, deleting a segment or
+  // while being filtered out) are left out, so that they neither count towards the limit nor
+  // linger invisibly in the comparison.
+  const comparedKeys = useMemo(() => {
+    const availableKeys = new Set([
+      ...filteredRows.map((row) => row.key),
+      ...groupRows.map((group) => group.key),
+    ]);
+    return view.comparedKeys.filter((key) => availableKeys.has(key));
+  }, [view.comparedKeys, filteredRows, groupRows]);
   const tableRows = useMemo(
     () => (view.groupBy === "group" ? groupedTableRows : toSegmentTableRows(filteredRows)),
     [view.groupBy, groupedTableRows, filteredRows],
@@ -243,8 +253,7 @@ function SegmentStatisticsTabContent({ layer }: { layer: APISegmentationLayer })
             { value: "table", label: `Table · ${filteredRows.length}` },
             {
               value: "compare",
-              label:
-                view.comparedKeys.length > 0 ? `Compare · ${view.comparedKeys.length}` : "Compare",
+              label: comparedKeys.length > 0 ? `Compare · ${comparedKeys.length}` : "Compare",
             },
           ]}
         />
@@ -346,13 +355,13 @@ function SegmentStatisticsTabContent({ layer }: { layer: APISegmentationLayer })
                 units={units}
                 sort={view.sort}
                 onSortChange={view.setSort}
-                comparedKeys={view.comparedKeys}
+                comparedKeys={comparedKeys}
                 onComparedKeysChange={view.setComparedKeys}
                 layerName={layer.name}
               />
             ) : (
               <SegmentStatisticsCompare
-                comparedKeys={view.comparedKeys}
+                comparedKeys={comparedKeys}
                 onComparedKeysChange={view.setComparedKeys}
                 rows={filteredRows}
                 groupRows={groupRows}

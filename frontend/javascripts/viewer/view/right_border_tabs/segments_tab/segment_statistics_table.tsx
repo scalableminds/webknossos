@@ -370,8 +370,14 @@ export function SegmentStatisticsTable({
     [groupRows, collapsedKeys],
   );
 
-  const baseColumns = useMemo((): TableColumnType<StatisticsTableRow>[] => {
-    const segmentColumn: TableColumnType<StatisticsTableRow> = {
+  // Memoized separately from the segment column, so that selecting a segment (which makes its
+  // name bold) doesn't rescan all rows for the min/max bars.
+  const statisticColumns = useMemo(
+    () => columnSpecs.map((spec) => getStatisticColumn(spec, units[spec.key], rows, layerName)),
+    [columnSpecs, units, rows, layerName],
+  );
+  const segmentColumn = useMemo(
+    (): TableColumnType<StatisticsTableRow> => ({
       key: SEGMENT_COLUMN_KEY,
       title: <ColumnTitle title="Segment" unit="name · ID" align="start" />,
       width: SEGMENT_COLUMN_WIDTH,
@@ -393,12 +399,13 @@ export function SegmentStatisticsTable({
             isSelected={selectedKeys.has(tableRow.key)}
           />
         ),
-    };
-    const statisticColumns = columnSpecs.map((spec) =>
-      getStatisticColumn(spec, units[spec.key], rows, layerName),
-    );
-    return [segmentColumn, ...statisticColumns];
-  }, [columnSpecs, units, rows, layerName, selectedKeys]);
+    }),
+    [layerName, selectedKeys],
+  );
+  const baseColumns = useMemo(
+    () => [segmentColumn, ...statisticColumns],
+    [segmentColumn, statisticColumns],
+  );
 
   // The sorting is controlled, so that it can also be changed from outside of the table.
   // Applied separately from baseColumns so sort clicks don't rescan all rows for min/max bars.
@@ -446,6 +453,9 @@ export function SegmentStatisticsTable({
         }}
         rowSelection={{
           selectedRowKeys: comparedKeys,
+          // Otherwise, antd drops the compared keys that are not part of the table, e.g. the
+          // compared groups while the table is not grouped.
+          preserveSelectedRowKeys: true,
           // Groups and their segments are picked independently of each other.
           checkStrictly: true,
           hideSelectAll: true,

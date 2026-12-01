@@ -2,6 +2,7 @@ import { Flex, theme } from "antd";
 import { type Histogram, isRangeInverted, type ValueRange } from "./segment_statistics_view";
 
 const DEFAULT_HEIGHT = 36;
+const MARKER_WIDTH = 2;
 
 type Props = {
   histogram: Histogram;
@@ -59,19 +60,24 @@ export function StatisticHistogram({
           );
         })}
       </Flex>
-      {markers.map((marker) => (
-        <div
-          key={marker.key}
-          style={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            width: 2,
-            left: `${max > min ? Math.min(100, Math.max(0, ((marker.value - min) / (max - min)) * 100)) : 0}%`,
-            background: marker.color,
-          }}
-        />
-      ))}
+      {markers.map((marker) => {
+        const percent =
+          max > min ? Math.min(100, Math.max(0, ((marker.value - min) / (max - min)) * 100)) : 0;
+        return (
+          <div
+            key={marker.key}
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              width: MARKER_WIDTH,
+              // Shifted by its own width at the maximum, so that the marker stays within the bins.
+              left: `calc(${percent}% - ${(percent / 100) * MARKER_WIDTH}px)`,
+              background: marker.color,
+            }}
+          />
+        );
+      })}
     </div>
   );
 }

@@ -266,7 +266,10 @@ export const useTracingViewMenuGroups = (
         ),
       });
     }
-    shareAndExportItems.push(screenshotMenuItem, renderAnimationMenuItem, openInMenu);
+    shareAndExportItems.push(screenshotMenuItem, renderAnimationMenuItem);
+    if (showShareAndCopyActions) {
+      shareAndExportItems.push(openInMenu);
+    }
 
     if (layoutMenu != null) customizeItems.push(layoutMenu);
     customizeItems.push(keyboardShortcutsConfigMenuItem, {

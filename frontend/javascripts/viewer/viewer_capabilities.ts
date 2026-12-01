@@ -14,8 +14,8 @@ export type ViewerCapabilities = {
   hasScene: boolean;
   // Whether changed user settings, dataset settings and layouts are stored.
   shouldPersistSettings: boolean;
-  // The share button, the menu entries "Share", "Zarr Links" and "Duplicate", and "Copy to my
-  // account" of sandboxes.
+  // The share button, the menu entries "Share", "Zarr Links", "Open in" and "Duplicate", and
+  // "Copy to my account" of sandboxes.
   showShareAndCopyActions: boolean;
   // Null if the user can switch between the toolkits. Otherwise, the viewer always uses this
   // toolkit, and the tools outside of it are disabled, also for their shortcuts.

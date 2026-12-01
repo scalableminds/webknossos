@@ -182,3 +182,8 @@ fn sphericity_of_a_ball_like_shape() {
     assert!((s - 1.0).abs() < 1e-12, "{s}");
     assert_eq!(sphericity(0.0, 10, Vec3Double::new(1.0, 1.0, 1.0)), 0.0);
 }
+
+#[test]
+fn negative_buckets_are_rejected() {
+    assert!(SurfaceChunk::for_segment_buckets(&[Vec3Int::new(-1, 0, 0)]).is_err());
+}

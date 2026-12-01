@@ -94,10 +94,13 @@ impl SurfaceChunk {
     /// The chunk whose interior is the cube of `buckets_per_axis`³ buckets at `first_bucket`. Its
     /// cuboid adds one voxel on each side, except below 0, where the dataset has no voxels.
     fn for_buckets(first_bucket: Vec3Int, buckets_per_axis: i32) -> DsResult<Self> {
-        let overflow = || DsError::failure("Surface chunk coordinate overflow.");
+        let overflow = || DsError::failure("Invalid surface chunk bucket position.");
         let length = BUCKET_LENGTH * buckets_per_axis;
         let axis = |bucket: i32| -> DsResult<(i32, usize)> {
-            let interior_top_left = bucket.checked_mul(BUCKET_LENGTH).ok_or_else(overflow)?;
+            let interior_top_left = bucket
+                .checked_mul(BUCKET_LENGTH)
+                .filter(|p| *p >= 0)
+                .ok_or_else(overflow)?;
             let top_left = (interior_top_left - 1).max(0);
             Ok((top_left, (interior_top_left - top_left) as usize))
         };

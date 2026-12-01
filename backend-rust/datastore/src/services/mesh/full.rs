@@ -313,7 +313,8 @@ impl FullMeshService {
             self.ad_hoc_mesh
                 .measure_surface(mesh_request, interior, tc.user_token.as_deref())
         }))
-        .buffer_unordered(self.ad_hoc_concurrency)
+        // In chunk order, so the f64 sum does not depend on which chunk finishes first.
+        .buffered(self.ad_hoc_concurrency)
         .try_fold(SegmentSurface::default(), |sum, surface| async move {
             Ok(sum + surface)
         })

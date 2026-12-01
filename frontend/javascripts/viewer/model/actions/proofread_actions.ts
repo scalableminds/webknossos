@@ -16,6 +16,9 @@ export type CutAgglomerateFromNeighborsAction = ReturnType<
 type ResetMultiCutToolPartitionsAction = ReturnType<typeof resetMultiCutToolPartitionsAction>;
 export type MinCutPartitionsAction = ReturnType<typeof minCutPartitionsAction>;
 export type SetMultiCutAgglomerateIdAction = ReturnType<typeof setMultiCutAgglomerateIdAction>;
+export type RefreshExpiredCaveAgglomeratesAction = ReturnType<
+  typeof refreshExpiredCaveAgglomeratesAction
+>;
 
 export type ProofreadAction =
   | ProofreadAtPositionAction
@@ -27,7 +30,8 @@ export type ProofreadAction =
   | ToggleSegmentInPartitionAction
   | ResetMultiCutToolPartitionsAction
   | MinCutPartitionsAction
-  | SetMultiCutAgglomerateIdAction;
+  | SetMultiCutAgglomerateIdAction
+  | RefreshExpiredCaveAgglomeratesAction;
 
 export const proofreadAtPosition = (
   position: Vector3,
@@ -123,4 +127,16 @@ export const setMultiCutAgglomerateIdAction = (agglomerateId: bigint) =>
   ({
     type: "SET_MULTI_CUT_AGGLOMERATE_ID",
     agglomerateId,
+  }) as const;
+
+// Agglomerate ids of a CAVE graph that edits by anyone retired since the last check. The ones shown
+// in the annotation are replaced by their new ids (see cave_root_changes_saga).
+export const refreshExpiredCaveAgglomeratesAction = (
+  volumeTracingId: string,
+  expiredAgglomerateIds: bigint[],
+) =>
+  ({
+    type: "REFRESH_EXPIRED_CAVE_AGGLOMERATES",
+    volumeTracingId,
+    expiredAgglomerateIds,
   }) as const;

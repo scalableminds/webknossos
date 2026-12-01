@@ -2627,6 +2627,29 @@ export function editCaveAgglomerates(
   );
 }
 
+export type CaveRootChanges = {
+  expiredAgglomerateIds: bigint[];
+  newAgglomerateIds: bigint[];
+  // The time (unix millis) the answer covers up to, to be passed as `since` of the next request.
+  until: number;
+};
+
+// The agglomerate ids of a CAVE graph that edits by anyone retired or created since `since` (unix millis).
+export function getCaveRootChanges(
+  dataStoreUrl: string,
+  datasetId: string,
+  layerName: string,
+  mappingName: string,
+  since: number,
+): Promise<CaveRootChanges> {
+  return doWithToken((token) =>
+    Request.receiveJSON(
+      `${dataStoreUrl}/data/datasets/${datasetId}/layers/${layerName}/agglomerates/${mappingName}/rootChanges?since=${since}&token=${token}`,
+      { showErrorToast: false },
+    ),
+  );
+}
+
 export function getAgglomeratesForSegmentsFromTracingstore<T extends number | bigint>(
   tracingStoreUrl: string,
   tracingId: string,

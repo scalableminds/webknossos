@@ -42,6 +42,7 @@ import { select } from "viewer/model/sagas/effect_generators";
 import { getAdditionalCoordinatesAsString } from "../../../accessors/flycam_accessor";
 import { ensureWkInitialized } from "../../ready_sagas";
 import { takeEveryInOperationContext, takeWithBatchActionSupport } from "../../saga_helpers";
+import { refreshExpiredCaveAgglomerates, watchCaveRootChanges } from "./cave_root_changes_saga";
 import { ensureHdf5MappingIsEnabled } from "./preparation_sagas";
 import {
   handleMinCutAgglomerate,
@@ -111,6 +112,12 @@ export default function* proofreadRootSaga(): Saga<void> {
     runSagaAndCatchSoftError(handleProofreadCutFromNeighbors),
     proofreadingOptions,
   );
+  yield* takeEveryInOperationContext(
+    "REFRESH_EXPIRED_CAVE_AGGLOMERATES",
+    runSagaAndCatchSoftError(refreshExpiredCaveAgglomerates),
+    proofreadingOptions,
+  );
+  yield* fork(watchCaveRootChanges);
 
   yield* takeEvery(
     ["CREATE_NODE", "DELETE_NODE", "DELETE_NODE_AND_RECONNECT_NEIGHBORS", "SET_NODE_POSITION"],

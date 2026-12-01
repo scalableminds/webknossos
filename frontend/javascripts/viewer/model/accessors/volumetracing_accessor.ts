@@ -1114,7 +1114,11 @@ export function needsLocalHdf5Mapping(state: WebknossosState, layerName: string)
     // An annotation that has an editable mapping is likely proofread a lot.
     // Switching between tools should not require a reload which is why
     // needsLocalHdf5Mapping() will always return true in that case.
-    volumeTracing.hasEditableMapping || state.uiInformation.activeTool === AnnotationTool.PROOFREAD
+    volumeTracing.hasEditableMapping ||
+    state.uiInformation.activeTool === AnnotationTool.PROOFREAD ||
+    // A CAVE graph changes through edits by anyone. With a local mapping, such a change only needs
+    // a mapping update instead of reloading the buckets (see cave_root_changes_saga).
+    isCaveMappingOfVolumeTracing(state, volumeTracing)
   );
 }
 

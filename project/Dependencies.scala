@@ -7,7 +7,7 @@ object Dependencies {
     Seq(
       Resolver.typesafeRepo("releases"),
       "Unidata UCAR" at "https://artifacts.unidata.ucar.edu/content/repositories/unidata-releases/", // ucar deps
-      // "SciJava Public" at "https://maven.scijava.org/content/repositories/public/", // cisd deps
+      "SciJava Public" at "https://maven.scijava.org/content/repositories/public/", // cisd deps
       "webknossos-maven" at "https://static.webknossos.org/maven/" // backup to fetch cisd deps in case SciJava is down
     )
 
@@ -131,7 +131,10 @@ object Dependencies {
     /// WebAuthn for passkey authentication. import com.webauthn4j
     "com.webauthn4j" % "webauthn4j-core" % webauthn4jVersion exclude ("com.fasterxml.jackson.core", "jackson-databind"),
     // Emulated passkey authenticator for backend tests. import com.webauthn4j.test
-    "com.webauthn4j" % "webauthn4j-test" % webauthn4jVersion % Test exclude ("com.fasterxml.jackson.core", "jackson-databind")
+    "com.webauthn4j" % "webauthn4j-test" % webauthn4jVersion % Test exclude (
+      "com.fasterxml.jackson.core",
+      "jackson-databind"
+    )
   )
 
   val dependencyOverrides: Seq[ModuleID] = Seq(

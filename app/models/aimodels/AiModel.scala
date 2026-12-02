@@ -138,7 +138,7 @@ class AiModelService @Inject() (
             voxelSize <- dataStoreClient.getEffectiveAiModelVoxelSize(modelPath)
           } yield voxelSize
       targetMag <- findBestMatchingMag(modelVoxelSize, datasetVoxelSize, layer)
-      targetMagBoundingBox = mag1BoundingBox / targetMag
+      targetMagBoundingBox <- mag1BoundingBox.toMagWithValidation(targetMag).toFox
     } yield targetMagBoundingBox
 
   private def findBestMatchingMag(modelVoxelSize: VoxelSize, datasetVoxelSize: VoxelSize, layer: StaticLayer)(implicit

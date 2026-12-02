@@ -1,5 +1,7 @@
 package com.scalableminds.util.geometry
 
+import com.scalableminds.util.Msg
+import com.scalableminds.util.box.Box
 import com.scalableminds.util.tools.JsonAutoFormat
 import com.scalableminds.util.tools.MathUtils.ceilDiv
 import play.api.libs.json.{JsObject, Json}
@@ -73,8 +75,26 @@ case class BoundingBox(topLeft: Vec3Int, width: Int, height: Int, depth: Int) de
   def toSql: List[Int] =
     List(topLeft.x, topLeft.y, topLeft.z, width, height, depth)
 
-  def volume: Long =
-    width.toLong * height.toLong * depth.toLong
+  // Voxel count without overflow, also for boxes whose volume does not fit into a Long.
+  def volume: BigInt =
+    BigInt(width) * BigInt(height) * BigInt(depth)
+
+  // Converts this mag-1 box to the given mag like / (top left divided, size rounded up), but fails for empty boxes,
+  // non-positive mags and boxes whose far corner leaves the Int range,
+  // so that a non-empty box never becomes an empty (and, for jobs, free) box in the target mag.
+  def toMagWithValidation(mag: Vec3Int): Box[BoundingBox] = {
+    def farCornerFitsInInt(start: Int, length: Int): Boolean = start.toLong + length.toLong <= Int.MaxValue
+    def sizeInMag(length: Int, magFactor: Int): Int = ((length.toLong + magFactor - 1) / magFactor).toInt
+    for {
+      _ <- Box.fromBool(!isEmpty) ?~> Msg.BoundingBox.empty
+      _ <- Box.fromBool(!mag.hasNonPositiveComponent) ?~> Msg.BoundingBox.nonPositiveMag(mag)
+      _ <- Box.fromBool(
+        farCornerFitsInInt(topLeft.x, width) &&
+          farCornerFitsInInt(topLeft.y, height) &&
+          farCornerFitsInInt(topLeft.z, depth)
+      ) ?~> Msg.BoundingBox.exceedsCoordinateRange
+    } yield BoundingBox(topLeft / mag, sizeInMag(width, mag.x), sizeInMag(height, mag.y), sizeInMag(depth, mag.z))
+  }
 
   def size: Vec3Int =
     Vec3Int(width, height, depth)
@@ -119,12 +139,6 @@ object BoundingBox {
       Some(BoundingBox(Vec3Int(ints(0), ints(1), ints(2)), ints(3), ints(4), ints(5)))
     else
       None
-
-  def fromLiteralWithMagOpt(boundingBox: String, mag: Option[String]): Option[BoundingBox] =
-    for {
-      parsedBoundingBox <- BoundingBox.fromLiteral(boundingBox)
-      parsedMag <- Vec3Int.fromMagLiteral(mag.getOrElse("1-1-1"), allowScalar = true)
-    } yield parsedBoundingBox / parsedMag
 
   def union(bbs: List[BoundingBox]): BoundingBox =
     bbs match {

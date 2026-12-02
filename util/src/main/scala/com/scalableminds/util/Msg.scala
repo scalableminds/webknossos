@@ -1,5 +1,6 @@
 package com.scalableminds.util
 
+import com.scalableminds.util.geometry.Vec3Int
 import com.scalableminds.util.objectid.ObjectId
 
 import scala.concurrent.duration.FiniteDuration
@@ -316,6 +317,12 @@ object Msg {
       val deleteSuccess: String = "Annotation private link was successfully deleted."
       val publicWritesFailed: String = "Could not convert annotation private link to json."
     }
+  }
+  object BoundingBox {
+    val empty: String = "The bounding box is empty."
+    def nonPositiveMag(mag: Vec3Int): String =
+      s"Cannot convert the bounding box to mag “${mag.toMagLiteral(allowScalar = false)}”, all mag factors must be positive."
+    val exceedsCoordinateRange: String = "The bounding box exceeds the supported coordinate range."
   }
   object Passkeys {
     val notEnabled: String = "Passkeys are not enabled for this WEBKNOSSOS instance."

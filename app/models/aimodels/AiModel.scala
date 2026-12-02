@@ -278,6 +278,22 @@ class AiModelDAO @Inject() (sqlClient: SqlClient)(implicit ec: ExecutionContext)
         )
      """
 
+  // Unlike reading, deleting is limited to the model's owner and the admins of its organization.
+  // Organizations the model is shared with may not delete it. Pretrained models may not be deleted.
+  override protected def deleteAccessQ(requestingUserId: ObjectId): SqlToken =
+    q"""
+       NOT isPretrained
+       AND (
+         _user = $requestingUserId
+         OR _organization IN (
+           SELECT _organization
+           FROM webknossos.users_
+           WHERE _id = $requestingUserId
+           AND isAdmin
+         )
+       )
+     """
+
   def countByNameAndOrganization(aiModelName: String, organizationId: String): Fox[Int] =
     for {
       countList <- run(

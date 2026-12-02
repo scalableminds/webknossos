@@ -42,6 +42,8 @@ object Msg {
     }
     object Delete {
       val referencedByInferences: String = "Cannot delete AI models that are referenced by existing inferences."
+      val pretrained: String = "Pretrained AI models cannot be deleted."
+      val notAllowed: String = "Only the owner of the AI model or an administrator of its organization can delete it."
     }
     object Reserve {
       val notPending: String = "Cannot reserve upload to path for AI model that is not currently marked as pending."

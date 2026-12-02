@@ -436,11 +436,7 @@ type MeshSceneParams = {
   opacity: number | undefined;
 };
 
-function* addGeometryToScene(
-  sceneParams: MeshSceneParams,
-  geometry: BufferGeometry,
-  isMerged: boolean,
-): Saga<void> {
+function* addGeometryToScene(sceneParams: MeshSceneParams, geometry: BufferGeometry): Saga<void> {
   const { segmentMeshController } = getSceneController();
   const { segmentId, scale, lod, layerName, additionalCoordinates, opacity } = sceneParams;
   yield* call(
@@ -455,7 +451,6 @@ function* addGeometryToScene(
     layerName,
     additionalCoordinates,
     opacity,
-    isMerged,
   );
 }
 
@@ -520,7 +515,8 @@ function* mergeChunkGeometries(
   try {
     mergedGeometry = mergeGeometries(sortedGeometries, false) as BufferGeometryWithInfo | null;
     if (mergedGeometry != null) {
-      mergedGeometry.vertexSegmentMapping = new VertexSegmentMapping(sortedGeometries);
+      mergedGeometry.vertexSegmentMapping =
+        VertexSegmentMapping.fromSortedGeometries(sortedGeometries);
       mergedGeometry.boundsTree = yield* call(computeBvhAsync, mergedGeometry);
     }
   } catch (exception) {
@@ -614,7 +610,7 @@ function* loadPrecomputedMeshesInChunksForLod(
     }
     const geometry = mergeGeometriesOrNull(geometries);
     if (geometry != null) {
-      yield* call(addGeometryToScene, sceneParams, geometry, false);
+      yield* call(addGeometryToScene, sceneParams, geometry);
     } else {
       chunkGeometriesWithoutIntermediateMesh.push(...geometries);
     }
@@ -690,7 +686,7 @@ function* loadPrecomputedMeshesInChunksForLod(
     // separate meshes so that the mesh is still rendered.
     warnAboutUnmergedMesh(segmentId, allChunkGeometries.length > 0);
     for (const geometry of chunkGeometriesWithoutIntermediateMesh) {
-      yield* call(addGeometryToScene, sceneParams, geometry, false);
+      yield* call(addGeometryToScene, sceneParams, geometry);
     }
     return;
   }
@@ -706,7 +702,7 @@ function* loadPrecomputedMeshesInChunksForLod(
     layerName,
     { lod },
   );
-  yield* call(addGeometryToScene, sceneParams, mergedGeometry, true);
+  yield* call(addGeometryToScene, sceneParams, mergedGeometry);
 }
 
 export default function* precomputedMeshSaga(): Saga<void> {

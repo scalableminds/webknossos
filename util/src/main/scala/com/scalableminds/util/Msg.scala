@@ -858,6 +858,9 @@ object Msg {
     val magNeededForAdHoc: String = "A mag needs to be provided for ad-hoc mesh computation."
     val seedPosNeededForAdHoc: String = "A seed position needs to be provided for ad-hoc mesh computation."
     val segmentIdZeroForAdHoc: String = "Cannot compute an ad-hoc mesh for segment id 0."
+    def elementClassUnsupportedForAdHoc(elementClass: String): String =
+      s"Ad-hoc meshing is not supported for element class $elementClass."
+    val mappingNotAllowedForAdHocSplit: String = "An ad-hoc mesh split by unmapped segment can't apply a mapping."
     def tooManyAdHocMeshRequests(max: Int): String =
       s"Segment is too large for ad-hoc full mesh computation (more than $max meshing requests). Consider computing a mesh file."
     val segmentIndexNeededForSurface: String =

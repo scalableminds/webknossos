@@ -700,6 +700,11 @@ type BaseMeshInformation = {
 export type AdHocMeshInformation = BaseMeshInformation & {
   readonly isPrecomputed: false;
   readonly mappingType: MappingType | null | undefined;
+  // The index of the mag the mesh was computed in.
+  readonly magIndex: number;
+  // Whether the mesh was meshed per unmapped segment (supervoxel), so that its supervoxels can be
+  // selected in the 3D viewport. Only meshes computed with an editable mapping are.
+  readonly isSplitByUnmappedSegment: boolean;
 };
 export type PrecomputedMeshInformation = BaseMeshInformation & {
   readonly isPrecomputed: true;

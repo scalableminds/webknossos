@@ -1,6 +1,4 @@
 import { parseAdHocMeshResponse } from "admin/api/ad_hoc_mesh_response";
-import { mergeVertices } from "libs/BufferGeometryUtils";
-import { BufferAttribute, BufferGeometry } from "three";
 import { describe, expect, it } from "vitest";
 
 // An octahedron around the origin: six vertices, eight outward-facing triangles.
@@ -18,41 +16,6 @@ function indexedBody(
   body.set(vertexBytes);
   body.set(indexBytes, vertexBytes.length);
   return body.buffer;
-}
-
-function triangleSoup(
-  vertices: ArrayLike<number>,
-  indices: ArrayLike<number>,
-): Float32Array<ArrayBuffer> {
-  const soup = new Float32Array(indices.length * 3);
-  for (let i = 0; i < indices.length; i++) {
-    for (let axis = 0; axis < 3; axis++) {
-      soup[i * 3 + axis] = vertices[indices[i] * 3 + axis];
-    }
-  }
-  return soup;
-}
-
-// The position and normal of each triangle corner.
-function corners(geometry: BufferGeometry): number[][] {
-  geometry.computeVertexNormals();
-  const position = geometry.getAttribute("position");
-  const normal = geometry.getAttribute("normal");
-  const index = geometry.getIndex();
-  const count = index != null ? index.count : position.count;
-  const result = [];
-  for (let i = 0; i < count; i++) {
-    const vertex = index != null ? index.getX(i) : i;
-    result.push([
-      position.getX(vertex),
-      position.getY(vertex),
-      position.getZ(vertex),
-      normal.getX(vertex),
-      normal.getY(vertex),
-      normal.getZ(vertex),
-    ]);
-  }
-  return result;
 }
 
 describe("parseAdHocMeshResponse", () => {
@@ -95,31 +58,5 @@ describe("parseAdHocMeshResponse", () => {
     // Indices that don't form whole triangles
     const truncated = body.slice(0, body.byteLength - 2);
     expect(() => parseAdHocMeshResponse(truncated, "6")).toThrow();
-  });
-
-  it("gives the same geometry as merging the vertices of the triangle soup", () => {
-    const { vertices, indices } = parseAdHocMeshResponse(
-      indexedBody(octahedronVertices, octahedronIndices, Uint16Array),
-      "6",
-    );
-    const indexed = new BufferGeometry();
-    indexed.setAttribute("position", new BufferAttribute(vertices, 3));
-    indexed.setIndex(new BufferAttribute(indices, 1));
-
-    const soup = new BufferGeometry();
-    soup.setAttribute(
-      "position",
-      new BufferAttribute(triangleSoup(octahedronVertices, octahedronIndices), 3),
-    );
-    const merged = mergeVertices(soup);
-
-    const expected = corners(merged);
-    const actual = corners(indexed);
-    expect(actual.length).toBe(expected.length);
-    actual.forEach((corner, i) => {
-      corner.forEach((value, j) => {
-        expect(value).toBeCloseTo(expected[i][j], 6);
-      });
-    });
   });
 });

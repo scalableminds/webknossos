@@ -17,6 +17,7 @@ import { useLogout } from "admin/auth/use_logout";
 import {
   areJobsAllowedByPricingPlan,
   formatPricingPlanName,
+  getNavbarLogoPlanLabel,
   getPricingPlanColor,
   PricingPlanEnum,
 } from "admin/organization/pricing_plan_utils";
@@ -947,6 +948,7 @@ function Navbar() {
   const isBelowXL = !useMinScreenWidth("xl");
   const collapseAllNavItems = isInAnnotationView || isPhone;
   const hideNavbarLogin = features().hideNavbarLogin || !hasOrganizations;
+  const logoPlanLabel = getNavbarLogoPlanLabel(activeOrganization?.pricingPlan);
   const menuItems: ItemType[] = [
     {
       key: "0",
@@ -968,7 +970,17 @@ function Navbar() {
             ) : (
               <>
                 <Icon component={WkLogoIcon} className="logo" />
-                <span className="logo-wordmark">WEBKNOSSOS</span>
+                <span className="logo-wordmark">
+                  WEBKNOSSOS
+                  {logoPlanLabel != null ? (
+                    <span
+                      className="logo-plan-label"
+                      style={{ color: getPricingPlanColor(activeOrganization?.pricingPlan) }}
+                    >
+                      {logoPlanLabel}
+                    </span>
+                  ) : null}
+                </span>
               </>
             )}
           </Link>

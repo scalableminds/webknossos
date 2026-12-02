@@ -136,6 +136,16 @@
   font-display: block;
 }
 
+// Plan label above the navbar wordmark: Nunito ExtraBold, subset to A-Z (the label is uppercased in
+// CSS) and autohinted, like the wordmark font.
+@font-face {
+  font-family: "Nunito Plan Label";
+  src: url("fonts/nunito-plan-label.woff2") format("woff2");
+  font-weight: 800;
+  font-style: normal;
+  font-display: block;
+}
+
 // ----------------------- MAIN STYLES
 /** Global body styles: sets typography, smoothing and enforces full-height layout with navbar padding. */
 body {
@@ -265,6 +275,24 @@ body {
     @media @smartphones {
       display: none;
     }
+  }
+
+  // Sits in the empty band above the wordmark, top aligned with the logo icon and right aligned with
+  // the wordmark's last letter.
+  .logo-plan-label {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    font-family: "Nunito Plan Label", @font-family;
+    font-size: 8px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: 0.16em;
+    // Letter spacing also trails the last letter; pull it back so the label ends flush with the S.
+    margin-right: -0.16em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    pointer-events: none;
   }
 
   @media @smartphones {

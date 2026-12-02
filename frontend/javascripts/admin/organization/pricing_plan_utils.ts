@@ -130,6 +130,24 @@ export function getPricingPlanColor(
   }
 }
 
+// Plan label next to the navbar logo. Only the paid plans get one; trials show the plan they try.
+export function getNavbarLogoPlanLabel(
+  pricingPlan: PricingPlanEnum | null | undefined,
+): string | undefined {
+  switch (pricingPlan) {
+    case PricingPlanEnum.Team:
+    case PricingPlanEnum.TeamTrial:
+      return "Team";
+    case PricingPlanEnum.Power:
+    case PricingPlanEnum.PowerTrial:
+      return "Power";
+    case PricingPlanEnum.Enterprise:
+      return "Enterprise";
+    default:
+      return undefined;
+  }
+}
+
 export function getActiveUserCount(users: APIUser[]): number {
   return users.filter((user) => user.isActive && !user.isUnlisted && !user.isGuest).length;
 }

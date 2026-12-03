@@ -2,6 +2,8 @@ import {
   CopyOutlined,
   EllipsisOutlined,
   EyeOutlined,
+  NodeIndexOutlined,
+  PlayCircleOutlined,
   PlusOutlined,
   ReloadOutlined,
   SettingOutlined,
@@ -17,10 +19,26 @@ import Toast from "libs/toast";
 import window from "libs/window";
 import messages from "messages";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, type NavigateFunction } from "react-router";
 import type { APIDatasetCompact } from "types/api_types";
 import { getReadableURLPart, getViewDatasetURL } from "viewer/model/accessors/dataset_accessor";
 import { getNoActionsAvailableMenu } from "viewer/view/context_menu/generic_context_menu_helpers";
+import {
+  canRegisterLayers,
+  getLayerRegistrationListUrl,
+} from "viewer/view/layer_registration/layer_registration_protocol";
+
+function ResumeAnnotationLink({ latestOwnAnnotationId }: { latestOwnAnnotationId: string }) {
+  return (
+    <Link
+      to={`/annotations/${latestOwnAnnotationId}`}
+      title="Resume Your Most Recently Modified Annotation of this Dataset"
+    >
+      <PlayCircleOutlined className="icon-margin-right" />
+      Resume Last Annotation
+    </Link>
+  );
+}
 
 function NewAnnotationLink({
   dataset,
@@ -40,10 +58,10 @@ function NewAnnotationLink({
         style={{
           display: "inline-block",
         }}
-        title="New Annotation (Skeleton + Volume)"
+        title="Start a New Annotation (Skeleton + Volume)"
       >
         <PlusOutlined className="icon-margin-right" />
-        New Annotation
+        Start New Annotation
       </Link>
       <span
         style={{
@@ -55,7 +73,7 @@ function NewAnnotationLink({
         |
       </span>
       <a
-        title="New Annotation With Custom Properties"
+        title="Start a New Annotation With Custom Properties"
         className="ant-dropdown-link"
         onClick={onShowCreateAnnotationModal}
       >
@@ -148,6 +166,9 @@ function DatasetActionView(props: Props) {
   const activeDatasetActions = (
     <>
       {" "}
+      {dataset.latestOwnAnnotationId != null ? (
+        <ResumeAnnotationLink latestOwnAnnotationId={dataset.latestOwnAnnotationId} />
+      ) : null}
       <NewAnnotationLink
         dataset={dataset}
         isCreateAnnotationModalVisible={isCreateAnnotationModalVisible}
@@ -155,9 +176,9 @@ function DatasetActionView(props: Props) {
         onCloseCreateAnnotationModal={() => setIsCreateAnnotationModalVisible(false)}
       />
       {isCompact ? null : (
-        <Link to={getViewDatasetURL(dataset)} title="View Dataset">
+        <Link to={getViewDatasetURL(dataset)} title="Open Dataset in Viewer (Read-only)">
           <EyeOutlined className="icon-margin-right" />
-          View
+          Open in Viewer
         </Link>
       )}
       {dataset.isEditable ? datasetSettingsLink : null}
@@ -189,11 +210,13 @@ export function getDatasetActionContextMenu({
   datasets,
   hideContextMenu,
   modal,
+  navigate,
 }: {
   clearCacheAndReloadDataset: (arg0: string) => Promise<void>;
   datasets: APIDatasetCompact[];
   hideContextMenu: () => void;
   modal: useAppProps["modal"];
+  navigate: NavigateFunction;
 }): MenuProps {
   if (datasets.length !== 1) {
     return getNoActionsAvailableMenu(hideContextMenu);
@@ -212,11 +235,21 @@ export function getDatasetActionContextMenu({
         type: "group",
         label: "This Dataset",
         children: [
+          dataset.isActive && dataset.latestOwnAnnotationId != null
+            ? {
+                key: "resume-annotation",
+                icon: <PlayCircleOutlined className="icon-margin-right" />,
+                label: "Resume Last Annotation",
+                onClick: () => {
+                  window.location.href = `/annotations/${dataset.latestOwnAnnotationId}`;
+                },
+              }
+            : null,
           dataset.isActive
             ? {
                 key: "view",
                 icon: <EyeOutlined className="icon-margin-right" />,
-                label: "View",
+                label: "Open in Viewer",
                 onClick: () => {
                   window.location.href = getViewDatasetURL(dataset);
                 },
@@ -230,6 +263,14 @@ export function getDatasetActionContextMenu({
                 onClick: () => {
                   window.location.href = `/datasets/${getReadableURLPart(dataset)}/edit`;
                 },
+              }
+            : null,
+          canRegisterLayers(dataset)
+            ? {
+                key: "register-layers",
+                icon: <NodeIndexOutlined className="icon-margin-right" />,
+                label: "Register Layers…",
+                onClick: () => navigate(getLayerRegistrationListUrl(dataset)),
               }
             : null,
           {

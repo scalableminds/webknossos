@@ -1,10 +1,14 @@
 package com.scalableminds.webknossos.datastore.services.mesh
 
+import com.scalableminds.util.Msg
 import com.scalableminds.util.accesscontext.TokenContext
 import com.scalableminds.util.box.{Box, Failure}
-import com.scalableminds.util.geometry.{BoundingBox, Vec3Double, Vec3Float, Vec3Int}
+import com.scalableminds.util.box.Box.tryo
+import com.scalableminds.util.geometry.{Vec3Double, Vec3Float, Vec3Int}
 import com.scalableminds.util.objectid.ObjectId
 import com.scalableminds.util.tools.Fox
+import com.scalableminds.util.tools.Fox.toFox
+import com.scalableminds.webknossos.datastore.helpers.NativeBucketScanner
 import com.scalableminds.webknossos.datastore.models.AdditionalCoordinate
 import com.scalableminds.webknossos.datastore.models.datasource.{DataSourceId, ElementClass, SegmentationLayer}
 import com.scalableminds.webknossos.datastore.models.requests.{
@@ -13,20 +17,16 @@ import com.scalableminds.webknossos.datastore.models.requests.{
   DataServiceMappingRequest,
   DataServiceRequestSettings
 }
-import com.scalableminds.webknossos.datastore.services.mcubes.MarchingCubes
 import com.scalableminds.webknossos.datastore.services.BinaryDataService
 import com.typesafe.scalalogging.LazyLogging
-import com.scalableminds.webknossos.datastore.services.mapping.MappingService
+import com.scalableminds.webknossos.datastore.services.mapping.{JsonMapping, MappingService}
 import org.apache.pekko.actor.{Actor, ActorRef, ActorSystem, Props}
 import org.apache.pekko.pattern.ask
 import org.apache.pekko.routing.RoundRobinPool
 import org.apache.pekko.util.Timeout
 
-import java.nio.*
-import scala.collection.mutable
 import scala.concurrent.duration.*
 import scala.concurrent.{Await, ExecutionContext}
-import scala.reflect.ClassTag
 
 case class AdHocMeshRequest(
     datasetId: Option[ObjectId],
@@ -43,17 +43,37 @@ case class AdHocMeshRequest(
     findNeighbors: Boolean = true
 )
 
-case class DataTypeFunctors[T, B](
-    getTypedBufferFn: ByteBuffer => B,
-    copyDataFn: (B, Array[T]) => Unit,
-    fromLong: Long => T
+/** Meshes the agglomerate request.segmentId split by unmapped segment (see [[AdHocMesh.unmappedSegmentParts]]).
+  * request.dataLayer must deliver unmapped data, and request.mapping must not be set.
+  *
+  * @param agglomerateIdsForSegmentIds
+  *   maps the segment ids found in the unmapped data to their agglomerate ids
+  */
+case class AdHocMeshSplitByUnmappedSegmentRequest(
+    request: AdHocMeshRequest,
+    agglomerateIdsForSegmentIds: Set[Long] => Fox[Map[Long, Long]]
 )
+
+/** Measures the surface of a segment in the interior of the cuboid of `meshRequest`, see [[NativeSegmentSurface]]. The
+  * interior is given in voxels of the cuboid, from interiorStart (inclusive) to interiorEnd (exclusive).
+  */
+case class SegmentSurfaceRequest(meshRequest: AdHocMeshRequest, interiorStart: Vec3Int, interiorEnd: Vec3Int)
 
 class AdHocMeshActor(val service: AdHocMeshService, val timeout: FiniteDuration) extends Actor {
 
   def receive: Receive = {
     case request: AdHocMeshRequest =>
       sender() ! Await.result(service.requestAdHocMesh(request)(using request.tokenContext).futureBox, timeout)
+    case splitRequest: AdHocMeshSplitByUnmappedSegmentRequest =>
+      sender() ! Await.result(
+        service.requestAdHocMeshSplitByUnmappedSegment(splitRequest)(using splitRequest.request.tokenContext).futureBox,
+        timeout
+      )
+    case request: SegmentSurfaceRequest =>
+      sender() ! Await.result(
+        service.measureSurface(request)(using request.meshRequest.tokenContext).futureBox,
+        timeout
+      )
     case _ =>
       sender() ! Failure("Unexpected message sent to AdHocMeshActor.")
   }
@@ -71,183 +91,199 @@ class AdHocMeshService(
 
   implicit private val timeout: Timeout = Timeout(adHocMeshTimeout)
 
-  private val marchingCubesChunkSize = 32
-
   private val actor: ActorRef =
     actorSystem.actorOf(RoundRobinPool(adHocMeshActorPoolSize).props(Props(new AdHocMeshActor(this, timeout.duration))))
 
-  def requestAdHocMeshViaActor(request: AdHocMeshRequest): Fox[(Array[Float], List[Int])] =
+  def requestAdHocMeshViaActor(request: AdHocMeshRequest): Fox[AdHocMesh] = askActor[AdHocMesh](request)
+
+  def requestAdHocMeshSplitByUnmappedSegmentViaActor(
+      splitRequest: AdHocMeshSplitByUnmappedSegmentRequest
+  ): Fox[AdHocMesh] = askActor[AdHocMesh](splitRequest)
+
+  def requestSurfaceViaActor(request: SegmentSurfaceRequest): Fox[SegmentSurfaceWithVolume] =
+    askActor[SegmentSurfaceWithVolume](request)
+
+  private def askActor[T](
+      request: AdHocMeshRequest | AdHocMeshSplitByUnmappedSegmentRequest | SegmentSurfaceRequest
+  ): Fox[T] =
     Fox.fromFutureBox {
-      actor.ask(request).mapTo[Box[(Array[Float], List[Int])]].recover { case e: Exception =>
+      actor.ask(request).mapTo[Box[T]].recover { case e: Exception =>
         Failure(e.getMessage)
       }
     }
 
-  def requestAdHocMesh(request: AdHocMeshRequest)(using tc: TokenContext): Fox[(Array[Float], List[Int])] =
-    request.dataLayer.elementClass match {
-      case ElementClass.uint8 | ElementClass.int8 =>
-        generateAdHocMeshImpl[Byte, ByteBuffer](
-          request,
-          DataTypeFunctors[Byte, ByteBuffer](identity, _.get(_), _.toByte)
+  private lazy val adHocMesher = new NativeAdHocMesher()
+  private lazy val bucketScanner = new NativeBucketScanner()
+  private lazy val segmentSurface = new NativeSegmentSurface()
+
+  def requestAdHocMesh(request: AdHocMeshRequest)(using tc: TokenContext): Fox[AdHocMesh] =
+    for {
+      (mappedData, mappedSegmentId) <- loadMappedCuboid(request)
+      mesh <- tryo(
+        adHocMesher.mesh(
+          mappedData,
+          ElementClass.bytesPerElement(request.dataLayer.elementClass),
+          dataDimensions(request.cuboid),
+          mappedSegmentId,
+          meshOffset(request.cuboid),
+          meshScale(request)
         )
+      ).toFox
+    } yield withRequestedNeighbors(request, mesh)
 
-      case ElementClass.uint16 | ElementClass.int16 =>
-        generateAdHocMeshImpl[Short, ShortBuffer](
-          request,
-          DataTypeFunctors[Short, ShortBuffer](_.asShortBuffer, _.get(_), _.toShort)
+  def requestAdHocMeshSplitByUnmappedSegment(splitRequest: AdHocMeshSplitByUnmappedSegmentRequest)(using
+      tc: TokenContext
+  ): Fox[AdHocMesh] = {
+    val request = splitRequest.request
+    for {
+      _ <- assertSegmentationElementClass(request)
+      _ <- Fox.fromBool(request.mapping.isEmpty) ?~> Msg.Mesh.mappingNotAllowedForAdHocSplit
+      unmappedData <- binaryDataService.handleDataRequest(dataRequestForCuboid(request))
+      mesh <- meshByUnmappedSegment(request, unmappedData, splitRequest.agglomerateIdsForSegmentIds)
+    } yield withRequestedNeighbors(request, mesh)
+  }
+
+  def measureSurface(request: SegmentSurfaceRequest)(using tc: TokenContext): Fox[SegmentSurfaceWithVolume] = {
+    val meshRequest = request.meshRequest
+    val cuboid = meshRequest.cuboid
+    for {
+      (mappedData, mappedSegmentId) <- loadMappedCuboid(meshRequest)
+      surface <- tryo(
+        segmentSurface.measureSurface(
+          mappedData,
+          ElementClass.bytesPerElement(meshRequest.dataLayer.elementClass),
+          dataDimensions(cuboid),
+          mappedSegmentId,
+          request.interiorStart,
+          request.interiorEnd,
+          Vec3Double(cuboid.topLeft.mag) * meshRequest.voxelSizeFactor
         )
+      ).toFox
+    } yield surface
+  }
 
-      case ElementClass.uint32 | ElementClass.int32 =>
-        generateAdHocMeshImpl[Int, IntBuffer](
-          request,
-          DataTypeFunctors[Int, IntBuffer](_.asIntBuffer, _.get(_), _.toInt)
-        )
-      case ElementClass.uint64 | ElementClass.int64 =>
-        generateAdHocMeshImpl[Long, LongBuffer](
-          request,
-          DataTypeFunctors[Long, LongBuffer](_.asLongBuffer, _.get(_), identity)
-        )
-    }
+  private def assertSegmentationElementClass(request: AdHocMeshRequest): Fox[Unit] = {
+    val elementClass = request.dataLayer.elementClass
+    Fox.fromBool(ElementClass.segmentationElementClasses.contains(elementClass)) ?~>
+      Msg.Mesh.elementClassUnsupportedForAdHoc(elementClass.toString)
+  }
 
-  private def generateAdHocMeshImpl[T: ClassTag, B <: Buffer](
-      request: AdHocMeshRequest,
-      dataTypeFunctors: DataTypeFunctors[T, B]
-  )(using tc: TokenContext): Fox[(Array[Float], List[Int])] = {
-
-    def applyJsonMappingIfNeeded(data: Array[T]): Fox[Array[T]] =
-      request.mapping match {
-        case Some(mappingName) =>
-          request.mappingType match {
-            case Some(MappingType.JSON) =>
-              mappingService.applyMapping(
-                DataServiceMappingRequest(request.dataSourceId, request.dataLayer, mappingName),
-                data,
-                dataTypeFunctors.fromLong
-              )
-            case _ => Fox.successful(data)
-          }
-        case _ =>
-          Fox.successful(data)
-      }
-
-    def applyAgglomerate(data: Array[Byte]): Fox[Array[Byte]] =
-      request.mapping match {
-        case Some(_) =>
-          request.mappingType match {
-            case Some(MappingType.AGGLOMERATE) =>
-              binaryDataService.agglomerateServiceOpt.map { agglomerateService =>
-                val dataRequest = DataServiceDataRequest(
-                  request.datasetId,
-                  request.dataSourceId,
-                  request.dataLayer,
-                  request.cuboid,
-                  DataServiceRequestSettings(halfByte = false, request.mapping, request.annotationVersion)
-                )
-                agglomerateService.applyAgglomerate(dataRequest)(data)
-              }.getOrElse(Fox.successful(data))
-            case _ =>
-              Fox.successful(data)
-          }
-        case _ =>
-          Fox.successful(data)
-      }
-
-    def convertData(data: Array[Byte]): Array[T] = {
-      val srcBuffer = dataTypeFunctors.getTypedBufferFn(ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN))
-      srcBuffer.rewind()
-      val dstArray = Array.ofDim[T](srcBuffer.remaining())
-      dataTypeFunctors.copyDataFn(srcBuffer, dstArray)
-      dstArray
-    }
-
-    def subVolumeContainsSegmentId[T](
-        data: Array[T],
-        dataDimensions: Vec3Int,
-        boundingBox: BoundingBox,
-        segmentId: T
-    ): Boolean =
-      boundingBox.topLeft.x until boundingBox.bottomRight.x exists { x =>
-        boundingBox.topLeft.y until boundingBox.bottomRight.y exists { y =>
-          boundingBox.topLeft.z until boundingBox.bottomRight.z exists { z =>
-            val voxelOffset = x + y * dataDimensions.x + z * dataDimensions.x * dataDimensions.y
-            data(voxelOffset) == segmentId
-          }
-        }
-      }
-
-    def findNeighbors[T](data: Array[T], dataDimensions: Vec3Int, segmentId: T): List[Int] = {
-      val x = dataDimensions.x - 1
-      val y = dataDimensions.y - 1
-      val z = dataDimensions.z - 1
-      val front_xy = BoundingBox(Vec3Int(0, 0, 0), x, y, 1)
-      val front_xz = BoundingBox(Vec3Int(0, 0, 0), x, 1, z)
-      val front_yz = BoundingBox(Vec3Int(0, 0, 0), 1, y, z)
-      val back_xy = BoundingBox(Vec3Int(0, 0, z), x, y, 1)
-      val back_xz = BoundingBox(Vec3Int(0, y, 0), x, 1, z)
-      val back_yz = BoundingBox(Vec3Int(x, 0, 0), 1, y, z)
-      val surfaceBoundingBoxes = List(front_xy, front_xz, front_yz, back_xy, back_xz, back_yz)
-      surfaceBoundingBoxes.zipWithIndex.filter { case (surfaceBoundingBox, _) =>
-        subVolumeContainsSegmentId(data, dataDimensions, surfaceBoundingBox, segmentId)
-      }.map { case (_, index) =>
-        index
-      }
-    }
-
-    val cuboid = request.cuboid
-
-    val dataRequest = DataServiceDataRequest(
+  // Requests the data of the cuboid as the data layer delivers it, without applying a mapping.
+  private def dataRequestForCuboid(request: AdHocMeshRequest): DataServiceDataRequest =
+    DataServiceDataRequest(
       request.datasetId,
       request.dataSourceId,
       request.dataLayer,
-      cuboid,
+      request.cuboid,
       DataServiceRequestSettings(
         additionalCoordinates = request.additionalCoordinates,
         version = request.annotationVersion
       )
     )
 
-    val dataDimensions = Vec3Int(cuboid.width, cuboid.height, cuboid.depth)
+  private def withRequestedNeighbors(request: AdHocMeshRequest, mesh: AdHocMesh): AdHocMesh =
+    if (request.findNeighbors) mesh else mesh.copy(neighbors = List())
 
-    val offset = Vec3Float(
+  /** Loads the cuboid of the request with the mapping applied, and returns it with the segment id to look for in it. */
+  private def loadMappedCuboid(request: AdHocMeshRequest)(using tc: TokenContext): Fox[(Array[Byte], Long)] = {
+    val elementClass = request.dataLayer.elementClass
+    val jsonMappingRequestOpt = (request.mapping, request.mappingType) match {
+      case (Some(mappingName), Some(MappingType.JSON)) =>
+        Some(DataServiceMappingRequest(request.dataSourceId, request.dataLayer, mappingName))
+      case _ => None
+    }
+    for {
+      _ <- assertSegmentationElementClass(request)
+      // Started before loading the data, so that loading the mapping runs concurrently with it.
+      jsonMappingOptFox = Fox.runOptional(jsonMappingRequestOpt)(mappingService.loadMapping)
+      data <- binaryDataService.handleDataRequest(dataRequestForCuboid(request))
+      agglomerateMappedData <- applyAgglomerate(request, data) ?~> "failed to apply agglomerate for ad-hoc meshing"
+      jsonMappingOpt <- jsonMappingOptFox ?~> "failed to load json mapping"
+      mappedData <- applyJsonMappingIfNeeded(jsonMappingOpt, agglomerateMappedData, elementClass) ?~>
+        "failed to apply json mapping"
+      mappedSegmentId = jsonMappingOpt.fold(request.segmentId)(
+        mappingService.mapSegmentId(_, request.segmentId, elementClass)
+      )
+    } yield (mappedData, mappedSegmentId)
+  }
+
+  private def meshByUnmappedSegment(
+      request: AdHocMeshRequest,
+      unmappedData: Array[Byte],
+      agglomerateIdsForSegmentIds: Set[Long] => Fox[Map[Long, Long]]
+  ): Fox[AdHocMesh] = {
+    val elementClass = request.dataLayer.elementClass
+    // The segment ids that occur in the cuboid are collected first, and only these few are looked up and passed to
+    // the mesher. Listing all unmapped segments of the agglomerate instead and letting the mesher search for them would
+    // be much slower.
+    for {
+      segmentIds <- tryo(
+        bucketScanner.collectSegmentIds(
+          unmappedData,
+          ElementClass.bytesPerElement(elementClass),
+          ElementClass.isSigned(elementClass),
+          skipZeroes = true
+        )
+      ).toFox ?~> "failed to collect segment ids for ad-hoc meshing"
+      agglomerateIds <- agglomerateIdsForSegmentIds(segmentIds.toSet) ?~>
+        "failed to look up agglomerate ids for ad-hoc meshing"
+      unmappedSegmentIds = segmentIds.filter(agglomerateIds.get(_).contains(request.segmentId))
+      mesh <- meshUnmappedSegments(request, unmappedData, unmappedSegmentIds.toSeq)
+    } yield mesh
+  }
+
+  // Meshes the given unmapped segments of the agglomerate request.segmentId separately.
+  private def meshUnmappedSegments(
+      request: AdHocMeshRequest,
+      unmappedData: Array[Byte],
+      unmappedSegmentIds: Seq[Long]
+  ): Fox[AdHocMesh] =
+    tryo(
+      adHocMesher.meshSegments(
+        unmappedData,
+        ElementClass.bytesPerElement(request.dataLayer.elementClass),
+        dataDimensions(request.cuboid),
+        unmappedSegmentIds,
+        meshOffset(request.cuboid),
+        meshScale(request)
+      )
+    ).toFox
+
+  private def dataDimensions(cuboid: Cuboid): Vec3Int = Vec3Int(cuboid.width, cuboid.height, cuboid.depth)
+
+  private def meshOffset(cuboid: Cuboid): Vec3Float =
+    Vec3Float(
       cuboid.topLeft.voxelXInMag.toFloat,
       cuboid.topLeft.voxelYInMag.toFloat,
       cuboid.topLeft.voxelZInMag.toFloat
     )
-    val scale = Vec3Float(cuboid.topLeft.mag) * Vec3Float(request.voxelSizeFactor)
-    val typedSegmentId = dataTypeFunctors.fromLong(request.segmentId)
 
-    val vertexBuffer = mutable.ArrayBuffer[Float]()
+  private def meshScale(request: AdHocMeshRequest): Vec3Float =
+    Vec3Float(request.cuboid.topLeft.mag) * Vec3Float(request.voxelSizeFactor)
 
-    for {
-      data <- binaryDataService.handleDataRequest(dataRequest)
-      agglomerateMappedData <- applyAgglomerate(data) ?~> "failed to apply agglomerate for ad-hoc meshing"
-      typedData = convertData(agglomerateMappedData)
-      mappedData <- applyJsonMappingIfNeeded(typedData)
-      mappedSegmentId <- applyJsonMappingIfNeeded(Array(typedSegmentId)).map(_.head)
-      neighbors =
-        if (request.findNeighbors) { findNeighbors(mappedData, dataDimensions, mappedSegmentId) }
-        else {
-          List()
-        }
-
-    } yield {
-      for {
-        x <- 0 until dataDimensions.x by marchingCubesChunkSize
-        y <- 0 until dataDimensions.y by marchingCubesChunkSize
-        z <- 0 until dataDimensions.z by marchingCubesChunkSize
-      } {
-        val boundingBox = BoundingBox(
-          Vec3Int(x, y, z),
-          math.min(dataDimensions.x - x, marchingCubesChunkSize + 1),
-          math.min(dataDimensions.y - y, marchingCubesChunkSize + 1),
-          math.min(dataDimensions.z - z, marchingCubesChunkSize + 1)
-        )
-        if (subVolumeContainsSegmentId(mappedData, dataDimensions, boundingBox, mappedSegmentId)) {
-          MarchingCubes
-            .marchingCubes[T](mappedData, dataDimensions, boundingBox, mappedSegmentId, offset, scale, vertexBuffer)
-        }
-      }
-      (vertexBuffer.toArray, neighbors)
+  private def applyAgglomerate(request: AdHocMeshRequest, data: Array[Byte])(using
+      tc: TokenContext
+  ): Fox[Array[Byte]] =
+    request.mappingType match {
+      case Some(MappingType.AGGLOMERATE) if request.mapping.isDefined =>
+        binaryDataService.agglomerateServiceOpt.map { agglomerateService =>
+          val dataRequest = DataServiceDataRequest(
+            request.datasetId,
+            request.dataSourceId,
+            request.dataLayer,
+            request.cuboid,
+            DataServiceRequestSettings(halfByte = false, request.mapping, request.annotationVersion)
+          )
+          agglomerateService.applyAgglomerate(dataRequest)(data)
+        }.getOrElse(Fox.successful(data))
+      case _ =>
+        Fox.successful(data)
     }
-  }
+
+  private def applyJsonMappingIfNeeded(
+      jsonMappingOpt: Option[JsonMapping],
+      data: Array[Byte],
+      elementClass: ElementClass.Value
+  ): Fox[Array[Byte]] =
+    jsonMappingOpt.map(mappingService.applyMapping(_, data, elementClass).toFox).getOrElse(Fox.successful(data))
 }

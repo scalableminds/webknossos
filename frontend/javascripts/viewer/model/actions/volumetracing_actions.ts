@@ -47,7 +47,7 @@ export type FinishAnnotationStrokeAction = ReturnType<typeof finishAnnotationStr
 type SetMousePositionAction = ReturnType<typeof setMousePositionAction>;
 type HideBrushAction = ReturnType<typeof hideBrushAction>;
 type SetContourTracingModeAction = ReturnType<typeof setContourTracingModeAction>;
-export type ImportVolumeTracingAction = ReturnType<typeof importVolumeTracingAction>;
+export type VolumeDataImportedAction = ReturnType<typeof volumeDataImportedAction>;
 export type SetLargestSegmentIdAction = ReturnType<typeof setLargestSegmentIdAction>;
 export type SetSelectedSegmentsOrGroupAction = ReturnType<typeof setSelectedSegmentsOrGroupAction>;
 export type SetSegmentsAction = ReturnType<typeof setSegmentsAction>;
@@ -119,7 +119,7 @@ export type VolumeTracingAction =
   | ToggleSegmentGroupAction
   | ToggleAllSegmentsAction
   | AddBucketToUndoAction
-  | ImportVolumeTracingAction
+  | VolumeDataImportedAction
   | SetLargestSegmentIdAction
   | SetSelectedSegmentsOrGroupAction
   | SetHasEditableMappingAction
@@ -466,15 +466,18 @@ export const addBucketToUndoAction = (bucketSnapshot: BucketSnapshot) =>
     bucketSnapshot,
   }) as const;
 
-export const importVolumeTracingAction = () =>
+// Informs (e.g., the undo saga) that volume data was imported into a volume tracing on the server.
+// It doesn't import anything itself (see importTracingFiles).
+export const volumeDataImportedAction = () =>
   ({
-    type: "IMPORT_VOLUMETRACING",
+    type: "VOLUME_DATA_IMPORTED",
   }) as const;
 
-export const setLargestSegmentIdAction = (segmentId: bigint) =>
+export const setLargestSegmentIdAction = (segmentId: bigint, tracingId: string) =>
   ({
     type: "SET_LARGEST_SEGMENT_ID",
     segmentId,
+    tracingId,
   }) as const;
 
 export const dispatchFloodfillAsync = async (

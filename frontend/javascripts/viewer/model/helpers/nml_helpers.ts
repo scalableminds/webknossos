@@ -23,6 +23,7 @@ import Constants, {
 import { getPosition, getRotationInDegrees } from "viewer/model/accessors/flycam_accessor";
 import EdgeCollection from "viewer/model/edge_collection";
 import {
+  forEachGroups,
   getMaximumGroupId,
   getMaximumTreeId,
 } from "viewer/model/reducers/skeletontracing_reducer_helpers";
@@ -35,6 +36,8 @@ import {
   type TreeGroup,
 } from "viewer/model/types/tree_types";
 import type {
+  Segment,
+  SegmentGroup,
   SkeletonTracing,
   StoreAnnotation,
   UserBoundingBox,
@@ -869,10 +872,64 @@ function parseMetadataEntry(attr: Record<any, any>): MetadataEntryProto {
   return compactProp;
 }
 
+// The segment list and segment groups of a <volume> tag in an NML.
+export type ParsedNmlVolume = {
+  name: string | null;
+  // The path of the volume data ZIP (relative to the NML), if the NML references one.
+  dataZipLocation: string | null;
+  // The path of the ZIP with the edited mapping edges (relative to the NML) for annotations of
+  // the proofreading tool. Such a ZIP doesn't contain volume data.
+  editedMappingEdgesLocation: string | null;
+  segments: Segment[];
+  segmentGroups: SegmentGroup[];
+};
+
+function parseSegment(attr: Record<string, string>): Segment {
+  let id: bigint;
+  try {
+    id = BigInt(_parseEntities<never>(attr, "id"));
+  } catch (_error) {
+    throw new NmlParseError(`${messages["nml.invalid_segment_id"]} ${attr.id}`);
+  }
+  const hasAnchorPosition =
+    attr.anchorPositionX != null && attr.anchorPositionY != null && attr.anchorPositionZ != null;
+  const hasColor = attr["color.r"] != null && attr["color.r"].length > 0;
+  const colorAlpha = _parseFloat(attr, "color.a", { defaultValue: 1 });
+  const groupId = _parseInt(attr, "groupId", { defaultValue: null });
+  return {
+    id,
+    name: _parseEntities(attr, "name", { defaultValue: null }),
+    anchorPosition: hasAnchorPosition
+      ? [
+          _parseInt<never>(attr, "anchorPositionX"),
+          _parseInt<never>(attr, "anchorPositionY"),
+          _parseInt<never>(attr, "anchorPositionZ"),
+        ]
+      : null,
+    additionalCoordinates: hasAnchorPosition ? parseAdditionalCoordinates(attr) : null,
+    creationTime: _parseInt(attr, "created", { defaultValue: null }),
+    color: hasColor ? _parseColor(attr, DEFAULT_COLOR) : null,
+    groupId: groupId != null && groupId >= 0 ? groupId : null,
+    isVisible: _parseBool(attr, "isVisible", { defaultValue: !hasColor || colorAlpha !== 0 }),
+    metadata: [],
+  };
+}
+
+function parseAdditionalCoordinates(attr: Record<string, string>): AdditionalCoordinate[] {
+  // Parse additional coordinates, like additionalCoordinate-t="10"
+  return Object.keys(attr)
+    .map((key) => [key, parseAdditionalCoordinateKey(key)])
+    .filter(([_key, name]) => name != null)
+    .map(([key, name]) => ({
+      name,
+      value: _parseFloat(attr, key, { defaultValue: 0 }),
+    })) as AdditionalCoordinate[];
+}
+
 export function parseNml(nmlString: string): Promise<{
   trees: MutableTreeMap;
   treeGroups: TreeGroup[];
-  containedVolumes: boolean;
+  volumes: ParsedNmlVolume[];
   userBoundingBoxes: UserBoundingBox[];
   datasetName: string | null | undefined; // Prefer datasetId instead.
   datasetId: string | null | undefined; // Legacy datasets won't have that property.
@@ -887,8 +944,12 @@ export function parseNml(nmlString: string): Promise<{
     let currentTree: MutableTree | null | undefined = null;
     let currentTreeGroup: TreeGroup | null | undefined = null;
     let currentNode: MutableNode | null | undefined = null;
-    let containedVolumes = false;
     let isParsingVolumeTag = false;
+    const volumes: ParsedNmlVolume[] = [];
+    let currentVolume: ParsedNmlVolume | null = null;
+    let currentSegment: Segment | null = null;
+    let currentSegmentGroup: SegmentGroup | null = null;
+    let segmentGroupIdToParent: Record<number, SegmentGroup | null> = {};
 
     const treeGroupIdToParent: Record<number, TreeGroup | null | undefined> = {};
     const nodeIdToTreeId: Record<number, number> = {};
@@ -946,13 +1007,7 @@ export function parseNml(nmlString: string): Promise<{
               Math.trunc(_parseFloat(attr, "z")),
             ] as Vector3,
             // Parse additional coordinates, like additionalCoordinate-t="10"
-            additionalCoordinates: Object.keys(attr)
-              .map((key) => [key, parseAdditionalCoordinateKey(key)])
-              .filter(([_key, name]) => name != null)
-              .map(([key, name]) => ({
-                name,
-                value: _parseFloat(attr, key, { defaultValue: 0 }),
-              })) as AdditionalCoordinate[],
+            additionalCoordinates: parseAdditionalCoordinates(attr),
             rotation: [
               _parseFloat(attr, "rotX", { defaultValue: DEFAULT_ROTATION[0] }),
               _parseFloat(attr, "rotY", { defaultValue: DEFAULT_ROTATION[1] }),
@@ -978,6 +1033,13 @@ export function parseNml(nmlString: string): Promise<{
         }
 
         case "metadataEntry": {
+          if (currentSegment != null) {
+            currentSegment = {
+              ...currentSegment,
+              metadata: [...currentSegment.metadata, parseMetadataEntry(attr)],
+            };
+            break;
+          }
           if (currentTree == null) {
             throw new NmlParseError(messages["nml.metadata_entry_outside_tree"]);
           }
@@ -1050,6 +1112,27 @@ export function parseNml(nmlString: string): Promise<{
 
         case "group": {
           if (isParsingVolumeTag) {
+            if (currentVolume == null) {
+              return;
+            }
+            const newSegmentGroup = {
+              groupId: _parseInt<never>(attr, "id"),
+              name: _parseEntities(attr, "name", { defaultValue: "" }),
+              isExpanded: _parseBool(attr, "isExpanded", { defaultValue: true }),
+              children: [],
+            };
+            if (newSegmentGroup.groupId in segmentGroupIdToParent) {
+              throw new NmlParseError(
+                `${messages["nml.duplicate_segment_group_id"]} ${newSegmentGroup.groupId}`,
+              );
+            }
+            if (currentSegmentGroup != null) {
+              (currentSegmentGroup.children as SegmentGroup[]).push(newSegmentGroup);
+            } else {
+              currentVolume.segmentGroups.push(newSegmentGroup);
+            }
+            segmentGroupIdToParent[newSegmentGroup.groupId] = currentSegmentGroup;
+            currentSegmentGroup = newSegmentGroup;
             return;
           }
           const newGroup = {
@@ -1115,7 +1198,23 @@ export function parseNml(nmlString: string): Promise<{
 
         case "volume": {
           isParsingVolumeTag = true;
-          containedVolumes = true;
+          currentVolume = {
+            name: _parseEntities(attr, "name", { defaultValue: null }),
+            dataZipLocation: _parseEntities(attr, "location", { defaultValue: "" }) || null,
+            editedMappingEdgesLocation:
+              _parseEntities(attr, "editedMappingEdgesLocation", { defaultValue: "" }) || null,
+            segments: [],
+            segmentGroups: [],
+          };
+          segmentGroupIdToParent = {};
+          currentSegmentGroup = null;
+          break;
+        }
+
+        case "segment": {
+          if (currentVolume != null) {
+            currentSegment = parseSegment(attr);
+          }
           break;
         }
 
@@ -1149,8 +1248,18 @@ export function parseNml(nmlString: string): Promise<{
             if (currentTreeGroup != null) {
               currentTreeGroup = treeGroupIdToParent[currentTreeGroup.groupId];
             }
+          } else if (currentSegmentGroup != null) {
+            currentSegmentGroup = segmentGroupIdToParent[currentSegmentGroup.groupId];
           }
 
+          break;
+        }
+
+        case "segment": {
+          if (currentVolume != null && currentSegment != null) {
+            currentVolume.segments.push(currentSegment);
+          }
+          currentSegment = null;
           break;
         }
 
@@ -1169,6 +1278,22 @@ export function parseNml(nmlString: string): Promise<{
         }
 
         case "volume": {
+          if (currentVolume != null) {
+            // Like the backend, tolerate segments that reference a non-existing group, but move them to the root
+            // group so that the segment list stays consistent.
+            const existingSegmentGroupIds = new Set<number>();
+            forEachGroups(currentVolume.segmentGroups, (group) =>
+              existingSegmentGroupIds.add(group.groupId),
+            );
+            const volume = currentVolume;
+            volume.segments = volume.segments.map((segment) =>
+              segment.groupId != null && !existingSegmentGroupIds.has(segment.groupId)
+                ? { ...segment, groupId: null }
+                : segment,
+            );
+            volumes.push(volume);
+          }
+          currentVolume = null;
           isParsingVolumeTag = false;
           break;
         }
@@ -1209,7 +1334,7 @@ export function parseNml(nmlString: string): Promise<{
         datasetName,
         datasetId,
         userBoundingBoxes,
-        containedVolumes,
+        volumes,
       });
     };
     parser.onerror = reject;

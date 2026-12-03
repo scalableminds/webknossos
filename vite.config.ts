@@ -52,7 +52,10 @@ const viteConfig = {
     }),
     assertCodeSplitting({
       entry: "frontend/javascripts/main.tsx",
-      lazyEntries: ["frontend/javascripts/viewer/viewer_entry.ts"],
+      lazyEntries: [
+        "frontend/javascripts/viewer/viewer_entry.ts",
+        "frontend/javascripts/viewer/view/layer_registration/layer_registration_entry.ts",
+      ],
       // Markers of the viewer that must only load with viewer_entry. Not exhaustive: the budget
       // below catches the rest, these name the culprit.
       forbiddenInInitialPayload: [
@@ -66,8 +69,9 @@ const viteConfig = {
         ["the controllers", /[\\/]viewer[\\/]controller(\.tsx$|[\\/])/],
         ["the geometries and shaders", /[\\/]viewer[\\/](geometries|shaders)[\\/]/],
       ],
-      // Gzipped JS + CSS loaded upfront by every page (1,057 kB as of #10224).
-      initialPayloadBudgetKb: 1100,
+      // Gzipped JS + CSS loaded upfront by every page (1,057 kB as of #10224, 1,102 kB as of
+      // #10207).
+      initialPayloadBudgetKb: 1120,
     }),
   ],
   devtools: {
@@ -128,7 +132,7 @@ const viteConfig = {
           "webknossos-tracingstore",
           "webknossos-datastore",
           "util",
-          "webknossos-jni",
+          "webknossos-native",
           "conf",
           "project",
           "docs",

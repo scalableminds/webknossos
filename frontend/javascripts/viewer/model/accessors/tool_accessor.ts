@@ -161,6 +161,9 @@ export const Toolkit = {
   VOLUME_TOOLS: "VOLUME_TOOLS",
   READ_ONLY_TOOLS: "READ_ONLY_TOOLS",
   SPLIT_SEGMENTS: "SPLIT_SEGMENTS",
+  // Only used by the layer registration landmark iframes (see
+  // layer_registration_landmark_iframe.ts). It is not offered in the toolkit switcher.
+  LANDMARKS: "LANDMARKS",
 } as const;
 export type Toolkit = (typeof Toolkit)[keyof typeof Toolkit];
 
@@ -189,6 +192,7 @@ export const Toolkits: Record<Toolkit, AnnotationTool[]> = {
     AnnotationTool.VOXEL_PIPETTE,
     AnnotationTool.BOUNDING_BOX,
   ] as AnnotationTool[],
+  LANDMARKS: [AnnotationTool.MOVE, AnnotationTool.SKELETON] as AnnotationTool[],
 };
 
 export const WRITE_TOOLS = without(Toolkits.ALL_TOOLS, ...Toolkits.READ_ONLY_TOOLS);
@@ -241,8 +245,8 @@ export function adaptActiveToolToShortcuts(
     activeTool === AnnotationTool.LINE_MEASUREMENT ||
     activeTool === AnnotationTool.AREA_MEASUREMENT
   ) {
-    // These tools do not have any modifier-related behavior currently (except for ALT
-    // which is already handled below)
+    // These tools are not switched by modifiers (except for ALT which is already handled
+    // below). Modifier behavior such as shift+click in QUICK_SELECT is handled by the tool itself.
   } else if (
     activeTool === AnnotationTool.ERASE_BRUSH ||
     activeTool === AnnotationTool.ERASE_TRACE

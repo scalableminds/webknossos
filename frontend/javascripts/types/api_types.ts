@@ -6,12 +6,14 @@ import type {
   AdditionalCoordinate,
   ColorObject,
   LOG_LEVELS,
+  MappingType,
   NestedMatrix4,
   Point3,
   TreeType,
   UnitLong,
   Vector3,
   Vector6,
+  ViewMode,
 } from "viewer/constants";
 import type {
   SkeletonTracingStats,
@@ -297,6 +299,8 @@ export type APIDatasetCompact = APIDatasetCompactWithoutStatusAndLayerNames & {
   segmentationLayerNames: Array<string>;
   // Active explorational annotations the user can list. Only present if requested.
   annotationCount?: number;
+  // Most recently modified of those annotations that are owned by the user. Only present if requested.
+  latestOwnAnnotationId?: string;
 };
 
 export function convertDatasetToCompact(dataset: APIMaybeUnimportedDataset): APIDatasetCompact {
@@ -338,6 +342,10 @@ export type APITeamMembership = {
 };
 export type ExperienceMap = Readonly<Record<string, number>>;
 export type ExperienceDomainList = Array<string>;
+export type TaskExperience = {
+  readonly domain: string;
+  readonly value: number;
+};
 
 export type APIUserCompact = {
   readonly firstName: string;
@@ -468,13 +476,11 @@ export type APIScript = APIScriptTypeBase & {
   readonly id: string;
   readonly owner: APIUserBase;
 };
-export type APIScriptUpdater = APIScriptTypeBase & {
-  readonly id: string;
-  readonly owner: string;
-};
+// Matches ScriptParameters in ScriptController.scala.
 export type APIScriptCreator = APIScriptTypeBase & {
   readonly owner: string;
 };
+export type APIScriptUpdater = APIScriptCreator;
 type APIProjectTypeBase = {
   readonly name: string;
   readonly team: string; // id
@@ -489,14 +495,16 @@ export type APIProject = APIProjectTypeBase & {
   readonly owner: APIUserBase;
   readonly created: number;
 };
-export type APIProjectUpdater = APIProjectTypeBase & {
-  readonly id: string;
+// Matches ProjectParameters in ProjectController.scala.
+export type APIProjectCreator = Pick<
+  APIProjectTypeBase,
+  "name" | "team" | "priority" | "expectedTime" | "isBlacklistedFromReport"
+> & {
   readonly owner: string;
-  readonly created: number;
+  // Defaults to false on creation and is ignored on update.
+  readonly paused?: boolean;
 };
-export type APIProjectCreator = APIProjectTypeBase & {
-  readonly owner: string;
-};
+export type APIProjectUpdater = APIProjectCreator;
 export type APIProjectWithStatus = APIProject & {
   readonly pendingInstances: number;
   readonly tracingTime: number;
@@ -511,10 +519,8 @@ export type APITask = {
   readonly editPosition: Vector3;
   readonly editRotation: Vector3;
   readonly id: string;
-  readonly neededExperience: {
-    readonly domain: string;
-    readonly value: number;
-  };
+  // null if any member of the project's team may get the task
+  readonly neededExperience: TaskExperience | null | undefined;
   readonly projectName: string;
   readonly projectId: string;
   readonly script: APIScript | null | undefined;
@@ -535,6 +541,12 @@ export type EditableLayerProperties = {
 };
 export type AnnotationCollaborationMode = "OwnerOnly" | "Exclusive" | "Concurrent";
 export const AnnotationCollaborationModes = ["OwnerOnly", "Exclusive", "Concurrent"] as const;
+
+// Set if the annotation is a layer registration: its landmarks map the other layers of the
+// dataset onto the fixed layer.
+export type APILayerRegistration = {
+  readonly fixedLayerName: string;
+};
 
 export type APIAnnotationInfo = {
   readonly annotationLayers: Array<AnnotationLayerDescriptor>;
@@ -558,6 +570,7 @@ export type APIAnnotationInfo = {
   readonly owner?: APIUserCompact;
   readonly teams: APITeam[];
   readonly collaborationMode: AnnotationCollaborationMode;
+  readonly layerRegistration: APILayerRegistration | null;
 };
 
 export function annotationToCompact(annotation: APIAnnotation): APIAnnotationInfo {
@@ -578,6 +591,7 @@ export function annotationToCompact(annotation: APIAnnotation): APIAnnotationInf
     collaborationMode,
     organization,
     annotationLayers,
+    layerRegistration,
   } = annotation;
 
   return {
@@ -597,6 +611,7 @@ export function annotationToCompact(annotation: APIAnnotation): APIAnnotationInf
     owner,
     teams,
     collaborationMode,
+    layerRegistration,
   };
 }
 
@@ -624,6 +639,12 @@ type APIAnnotationBase = APIAnnotationInfo & {
   readonly user?: APIUserBase;
   readonly contributors: APIUserBase[];
   readonly collaborationMode: AnnotationCollaborationMode;
+  // Only populated once the tracingstore's AnnotationProto has been fetched
+  // (see model_initialization.ts); not part of the plain /info JSON.
+  readonly bookmarks?: APIAnnotationBookmark[];
+  // The largest bookmark id the annotation ever had, also counting deleted bookmarks. Like bookmarks,
+  // only populated from the tracingstore's AnnotationProto. Absent for older annotations.
+  readonly largestBookmarkId?: number;
 };
 export type APIAnnotation = APIAnnotationBase & {
   readonly task: APITask | null | undefined;
@@ -655,12 +676,84 @@ export type APIAnnotationUserState = {
   zoomLevel: number;
 };
 
+// Mirrors AnnotationBookmarkStateProto. Optional fields are null or undefined when unset.
+export type APIAnnotationBookmarkMesh = {
+  segmentId: bigint;
+  seedPosition: Vector3;
+} & (
+  | { isPrecomputed: true; meshFileName: string }
+  | {
+      isPrecomputed: false;
+      mappingName: string | null | undefined;
+      mappingType: MappingType | null | undefined;
+    }
+);
+export type APIAnnotationBookmarkLayerState = {
+  layerName: string;
+  isDisabled?: boolean | null;
+  intensityRange?: readonly [number, number] | null;
+  color?: Vector3 | null;
+  isInverted?: boolean | null;
+  gammaCorrectionValue?: number | null;
+  mapping?: { mappingName: string; mappingType: MappingType } | null;
+  meshFileName?: string | null;
+  meshes: APIAnnotationBookmarkMesh[];
+};
+export type APIAnnotationBookmarkState = {
+  position: Vector3;
+  mode: ViewMode;
+  zoomStep: number;
+  rotation: Vector3;
+  activeNodeId?: number | null;
+  additionalCoordinates?: AdditionalCoordinate[] | null;
+  nativelyRenderedLayerName?: string | null;
+  clippingDistance: number;
+  clipSkeletonToCurrentSection: boolean;
+  tdCamera?: {
+    position: Vector3;
+    up: Vector3;
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+  } | null;
+  showSkeletons?: boolean | null;
+  layers: APIAnnotationBookmarkLayerState[];
+};
+// A viewport of the viewer, e.g. the one a bookmark thumbnail shows (ThumbnailViewportProto on the server).
+export type APIViewport = "XY" | "YZ" | "XZ" | "TD" | "FLIGHT";
+export type APIAnnotationBookmark = {
+  id: number;
+  created: number;
+  name: string | null;
+  // Markdown. null if there is none.
+  description: string | null;
+  state: APIAnnotationBookmarkState;
+  // The annotation version that added the bookmark. null until the bookmark was saved.
+  createdAtVersion: number | null;
+  // The annotation version that stored the current thumbnails. null until they were saved.
+  thumbnailSavedAtVersion: number | null;
+  // The viewport the current thumbnails show. null if there are none or it is unknown.
+  thumbnailViewport: APIViewport | null;
+  metadata: MetadataEntryProto[];
+  // Only set for thumbnails captured in this session. Otherwise, the thumbnail is loaded from
+  // the server. They are kept after saving, so that the saved thumbnail can be recognized when
+  // its thumbnailSavedAtVersion is set (see applyBookmarkVersionAction).
+  smallThumbnailDataBase64: string | null;
+  largeThumbnailDataBase64: string | null;
+  // Frontend-only. A new random id for every thumbnail that is captured, loaded or incorporated,
+  // which the diffing uses to detect a changed thumbnail. null if there is none.
+  thumbnailId: string | null;
+};
+
 export type APITracingStoreAnnotation = {
   readonly description: string;
   readonly version: number;
   readonly earliestAccessibleVersion: number;
   readonly annotationLayers: APITracingStoreAnnotationLayer[];
   readonly userStates: APIAnnotationUserState[];
+  readonly bookmarkIds: number[];
+  readonly largestBookmarkId?: number;
 };
 
 export type APITimeTrackingPerUser = {
@@ -1105,7 +1198,8 @@ export type AnnotationIdDomain =
   | "Tree"
   | "Node"
   | "TreeGroup"
-  | "BoundingBox";
+  | "BoundingBox"
+  | "Bookmark";
 
 export type APIMeshFileInfo = {
   name: string;
@@ -1170,6 +1264,7 @@ export type VoxelyticsArtifactConfig = {
   inodeCount: number;
   createdAt: number;
   path: string;
+  artifactsStoragePath?: string | null;
   version: string;
   metadata: {
     attributes: any;

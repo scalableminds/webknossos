@@ -25,7 +25,11 @@ export function showToastWarningForLargestSegmentIdMissing(volumeTracing: Volume
   const segmentationLayer = getSegmentationLayerForTracing(Store.getState(), volumeTracing);
   const openEnterLargestSegmentIdModal = () => {
     renderIndependently((destroy) => (
-      <EnterLargestSegmentIdModal segmentationLayer={segmentationLayer} destroy={destroy} />
+      <EnterLargestSegmentIdModal
+        segmentationLayer={segmentationLayer}
+        tracingId={volumeTracing.tracingId}
+        destroy={destroy}
+      />
     ));
   };
   Toast.warning(
@@ -47,9 +51,11 @@ export function showToastWarningForLargestSegmentIdMissing(volumeTracing: Volume
 
 function EnterLargestSegmentIdModal({
   segmentationLayer,
+  tracingId,
   destroy,
 }: {
   segmentationLayer: APISegmentationLayer;
+  tracingId: string;
   destroy: (...args: Array<any>) => any;
 }) {
   const [largestSegmentId, setLargestSegmentId] = useState<bigint | null>(0n);
@@ -67,7 +73,7 @@ function EnterLargestSegmentIdModal({
       Toast.warning("Please enter a segment id greater than 0.");
       return;
     }
-    dispatch(setLargestSegmentIdAction(largestSegmentId));
+    dispatch(setLargestSegmentIdAction(largestSegmentId, tracingId));
     dispatch(createCellAction(activeCellId, largestSegmentId));
     Toast.close(TOAST_KEY);
     destroy();

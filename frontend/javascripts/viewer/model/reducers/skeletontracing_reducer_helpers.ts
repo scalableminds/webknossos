@@ -263,6 +263,49 @@ export function deleteNodeAndReconnectNeighbors(
   return [newTrees, edgeToCreate.source, newMaxNodeId];
 }
 
+// Inserts a new node at the midpoint of the edge between the two given nodes. The edge is
+// replaced by two edges which keep its direction (A -> B becomes A -> N -> B), so that the
+// tree is not split. Returns null if the two nodes are not connected by an edge.
+export function insertNodeOnEdge(
+  state: WebknossosState,
+  skeletonTracing: SkeletonTracing,
+  tree: Tree,
+  nodeA: Node,
+  nodeB: Node,
+  timestamp: number,
+): [TreeMap, Node] | null {
+  const edgeToSplit = tree.edges
+    .getEdgesForNode(nodeA.id)
+    .find((edge) => edge.source === nodeB.id || edge.target === nodeB.id);
+  if (edgeToSplit == null) {
+    return null;
+  }
+
+  const sourceNode = edgeToSplit.source === nodeA.id ? nodeA : nodeB;
+  const sourcePosition = sourceNode.untransformedPosition;
+  const targetPosition = (sourceNode === nodeA ? nodeB : nodeA).untransformedPosition;
+  const newNode: Node = {
+    ...sourceNode,
+    id: skeletonTracing.cachedMaxNodeId + 1,
+    untransformedPosition: V3.trunc(V3.scale(V3.add(sourcePosition, targetPosition), 0.5)),
+    timestamp,
+    bitDepth: state.datasetConfiguration.fourBit ? 4 : 8,
+    interpolation: state.datasetConfiguration.interpolation,
+  };
+
+  const edges = tree.edges
+    .removeEdge(edgeToSplit)
+    .addEdge({ source: edgeToSplit.source, target: newNode.id })
+    .addEdge({ source: newNode.id, target: edgeToSplit.target });
+
+  const newTree: Tree = {
+    ...tree,
+    nodes: tree.nodes.set(newNode.id, newNode),
+    edges,
+  };
+  return [skeletonTracing.trees.set(tree.treeId, newTree), newNode];
+}
+
 export function deleteEdge(
   state: WebknossosState,
   sourceTree: Tree,
@@ -411,16 +454,12 @@ function splitTreeByNodes(
           };
         } else {
           // Create new tree
-          const immutableNewTree = createTree(
-            intermediateState,
-            timestamp,
-            true,
-            activeTree.name,
-            activeTree.type,
-            activeTree.edgesAreVisible,
-            [],
-            activeTree.agglomerateInfo,
-          );
+          const immutableNewTree = createTree(intermediateState, timestamp, {
+            name: activeTree.name,
+            type: activeTree.type,
+            edgesAreVisible: activeTree.edgesAreVisible,
+            agglomerateInfo: activeTree.agglomerateInfo,
+          });
 
           // Cast to mutable tree type since we want to mutably do the split
           // in this reducer for performance reasons.
@@ -526,15 +565,29 @@ export function deleteBranchPoint(
   return null;
 }
 
+type CreateTreeOptions = {
+  addToActiveGroup?: boolean;
+  // Without a name or color, they are generated from the tree id.
+  name?: string;
+  color?: Vector3;
+  type?: TreeType;
+  edgesAreVisible?: boolean;
+  metadata?: MetadataEntryProto[];
+  agglomerateInfo?: TreeAgglomerateInfo;
+};
+
 export function createTree(
   state: WebknossosState,
   timestamp: number,
-  addToActiveGroup: boolean = true,
-  name?: string,
-  type: TreeType = TreeTypeEnum.DEFAULT,
-  edgesAreVisible: boolean = true,
-  metadata: MetadataEntryProto[] = [],
-  agglomerateInfo?: TreeAgglomerateInfo | undefined,
+  {
+    addToActiveGroup = true,
+    name,
+    color,
+    type = TreeTypeEnum.DEFAULT,
+    edgesAreVisible = true,
+    metadata = [],
+    agglomerateInfo,
+  }: CreateTreeOptions = {},
 ): Tree | null {
   const skeletonTracing = getSkeletonTracing(state.annotation);
   if (skeletonTracing == null) {
@@ -557,7 +610,7 @@ export function createTree(
     treeId: newTreeId,
     nodes: new DiffableMap(),
     timestamp,
-    color: ColorGenerator.distinctColorForId(newTreeId),
+    color: color ?? ColorGenerator.distinctColorForId(newTreeId),
     branchPoints: [],
     edges: new EdgeCollection(),
     comments: [],
@@ -1010,12 +1063,9 @@ export function extractPathAsNewTree(
   sourceTree: Tree,
   pathOfNodeIds: number[],
 ): Tree | null {
-  const newTree = createTree(
-    state,
-    Date.now(),
-    true,
-    `Path from node ${pathOfNodeIds[0]} to ${pathOfNodeIds[pathOfNodeIds.length - 1]}`,
-  );
+  const newTree = createTree(state, Date.now(), {
+    name: `Path from node ${pathOfNodeIds[0]} to ${pathOfNodeIds[pathOfNodeIds.length - 1]}`,
+  });
 
   if (newTree == null) {
     return null;

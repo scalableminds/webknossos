@@ -5,8 +5,6 @@ import Toast from "libs/toast";
 import clamp from "lodash-es/clamp";
 import identity from "lodash-es/identity";
 import orderBy from "lodash-es/orderBy";
-import uniqBy from "lodash-es/uniqBy";
-import type { MetadataEntryProto } from "types/api_types";
 import { userSettings } from "types/schemas/user_settings.schema";
 import { TreeTypeEnum } from "viewer/constants";
 import { createEmptyAgglomerateDiffOverlay } from "viewer/model/accessors/agglomerate_diff_accessor";
@@ -27,6 +25,7 @@ import {
   type SkeletonTracingAction,
   skeletonActionPolicies,
 } from "viewer/model/actions/skeletontracing_actions";
+import { sanitizeMetadata } from "viewer/model/helpers/metadata_helpers";
 import {
   applyUserStateToGroups,
   convertServerAdditionalAxesToFrontEnd,
@@ -51,6 +50,7 @@ import {
   generateTreeName,
   getMaximumNodeId,
   getOrCreateTree,
+  insertNodeOnEdge,
   mergeTrees,
   removeMissingGroupsFromTrees,
   setExpandedTreeGroups,
@@ -638,6 +638,9 @@ function SkeletonTracingReducer(
             $set: action.tracing,
           },
         },
+        localSkeletonState: {
+          $merge: action.localSkeletonState ?? {},
+        },
       });
     }
 
@@ -967,6 +970,64 @@ function SkeletonTracingReducer(
       });
     }
 
+    case "INSERT_NODE_ON_EDGE": {
+      if (areGeometriesTransformed(state)) {
+        // Don't create nodes if the skeleton layer is rendered with transforms.
+        return state;
+      }
+      const { timestamp, sourceNodeId, targetNodeId } = action;
+      if (sourceNodeId === targetNodeId) {
+        // Guard explicitly: the edge lookup in insertNodeOnEdge would match any edge of the node.
+        return state;
+      }
+      const tree = findTreeByNodeId(skeletonTracing.trees, sourceNodeId);
+      if (tree == null || tree.type !== TreeTypeEnum.DEFAULT) {
+        return state;
+      }
+      const sourceNode = tree.nodes.getNullable(sourceNodeId);
+      const targetNode = tree.nodes.getNullable(targetNodeId);
+      if (sourceNode == null || targetNode == null) {
+        return state;
+      }
+
+      const insertResult = insertNodeOnEdge(
+        state,
+        skeletonTracing,
+        tree,
+        sourceNode,
+        targetNode,
+        timestamp,
+      );
+      if (insertResult == null) {
+        return state;
+      }
+
+      const [trees, newNode] = insertResult;
+      return update(state, {
+        annotation: {
+          skeleton: {
+            trees: {
+              $set: trees,
+            },
+            activeNodeId: {
+              $set: newNode.id,
+            },
+            cachedMaxNodeId: {
+              $set: newNode.id,
+            },
+          },
+        },
+        localSkeletonState: {
+          activeTreeId: {
+            $set: tree.treeId,
+          },
+          activeGroupId: {
+            $set: null,
+          },
+        },
+      });
+    }
+
     case "DELETE_EDGE": {
       const { timestamp, sourceNodeId, targetNodeId } = action;
 
@@ -1171,8 +1232,8 @@ function SkeletonTracingReducer(
     }
 
     case "CREATE_TREE": {
-      const { timestamp } = action;
-      const tree = createTree(state, timestamp);
+      const { timestamp, name, color } = action;
+      const tree = createTree(state, timestamp, { name, color });
       if (tree == null) {
         return state;
       }
@@ -1305,7 +1366,7 @@ function SkeletonTracingReducer(
     }
 
     case "RESET_SKELETON_TRACING": {
-      const newTree = createTree(state, Date.now(), false);
+      const newTree = createTree(state, Date.now(), { addToActiveGroup: false });
       if (newTree == null) {
         return state;
       }
@@ -1613,35 +1674,6 @@ function SkeletonTracingReducer(
     default:
       return state;
   }
-}
-
-export function sanitizeMetadata(metadata: MetadataEntryProto[]) {
-  // Workaround for stringList values that are [], even though they
-  // should be null. This workaround is necessary because protobuf cannot
-  // distinguish between an empty list and a not existent property.
-  // Therefore, we clean this up here.
-  // Additionally, we ensure uniqueness of the metadata keys just to be
-  // extra safe. Actually, duplicate keys should never be saved to the back-end,
-  // as duplicate keys will collapse during diffing and only one of the entries
-  // will survive.
-  return uniqBy(
-    metadata.map((prop) => {
-      // If stringList value is defined, but it's an empty array, it should
-      // be switched to undefined
-      const needsCorrection =
-        prop.stringListValue != null &&
-        prop.stringListValue.length === 0 &&
-        (prop.stringValue != null || prop.numberValue != null || prop.boolValue != null);
-      if (needsCorrection) {
-        return {
-          ...prop,
-          stringListValue: undefined,
-        };
-      }
-      return prop;
-    }),
-    (entry) => entry.key,
-  );
 }
 
 export default SkeletonTracingReducer;

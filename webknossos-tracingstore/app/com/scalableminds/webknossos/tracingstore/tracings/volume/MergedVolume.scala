@@ -22,6 +22,14 @@ case class MergedVolumeStats(
     (seenMags ++ other.map(vec3IntFromProto).toSet).toSeq.sortBy(_.maxDim).map(vec3IntToProto)
 }
 
+// Result of importing a data zip into an existing volume tracing: the imported segment items with their ids adapted
+// to the imported volume data (see ImportedSegmentItems.remapSegmentIds), and the new largest segment id, which also
+// covers the segment items.
+case class VolumeDataImportResult(
+    remappedSegmentItems: Option[ImportedSegmentItems],
+    largestSegmentId: Long
+)
+
 object MergedVolumeStats {
   def empty(createdSegmentIndex: Boolean): MergedVolumeStats =
     MergedVolumeStats(None, Set.empty, List.empty, createdSegmentIndex)
@@ -44,19 +52,20 @@ class MergedVolume(elementClass: ElementClassProto, remapSegmentIds: Boolean, in
       .bytesPerElement(ElementClass.fromProto(elementClass)) * scala.math.pow(DataLayer.bucketLength, 3).intValue
   private lazy val bucketScanner = new NativeBucketScanner()
 
-  def addIdSetFromDataZip(zipFile: File)(implicit ec: ExecutionContext): Fox[Unit] =
-    if (remapSegmentIds) {
-      val importIdSet: mutable.Set[Long] = scala.collection.mutable.Set()
-      val unzipResult = withBucketsFromZip(zipFile) { (_, bucketBytes) =>
-        val bucketSegmentIds =
-          bucketScanner.collectSegmentIds(bucketBytes, bytesPerElement, elementsAreSigned, skipZeroes = true)
-        Fox.successful(importIdSet ++= bucketSegmentIds)
-      }
-      for {
-        _ <- unzipResult
-        _ = addIdSet(importIdSet)
-      } yield ()
-    } else Fox.successful(())
+  // Unlike addIdSetFromBucketStream, this also collects the ids if remapSegmentIds is false, so that
+  // largestSegmentId accounts for the imported ids in that case, too (they are not remapped then).
+  def addIdSetFromDataZip(zipFile: File)(implicit ec: ExecutionContext): Fox[Unit] = {
+    val importIdSet: mutable.Set[Long] = scala.collection.mutable.Set()
+    val unzipResult = withBucketsFromZip(zipFile) { (_, bucketBytes) =>
+      val bucketSegmentIds =
+        bucketScanner.collectSegmentIds(bucketBytes, bytesPerElement, elementsAreSigned, skipZeroes = true)
+      Fox.successful(importIdSet ++= bucketSegmentIds)
+    }
+    for {
+      _ <- unzipResult
+      _ = addIdSet(importIdSet)
+    } yield ()
+  }
 
   def addIdSetFromBucketStream(
       bucketStream: FoxIterator[(BucketPosition, Array[Byte])],
@@ -169,6 +178,10 @@ class MergedVolume(elementClass: ElementClassProto, remapSegmentIds: Boolean, in
     mergedVolume.map { case (bucketPosition: BucketPosition, _) =>
       bucketPosition.mag
     }.toSet
+
+  // The id map (old id -> new id) of one source volume. Empty if its ids were not remapped.
+  def idMapOfSource(sourceVolumeIndex: Int): Map[Long, Long] =
+    idMaps.lift(sourceVolumeIndex).map(idMap => idMap._1.zip(idMap._2).toMap).getOrElse(Map.empty)
 
   def stats(createdSegmentIndex: Boolean): MergedVolumeStats =
     MergedVolumeStats(

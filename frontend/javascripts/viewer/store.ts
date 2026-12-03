@@ -7,6 +7,7 @@ import type {
   AdditionalAxis,
   AnnotationCollaborationMode,
   AnnotationLayerDescriptor,
+  APIAnnotationBookmark,
   APIAnnotationType,
   APIAnnotationVisibility,
   APIConnectomeFile,
@@ -65,6 +66,8 @@ import { eventEmitterMiddleware } from "./model/helpers/event_emitter_middleware
 import OrganizationReducer from "./model/reducers/organization_reducer";
 import type { TreeGroup, TreeMap } from "./model/types/tree_types";
 import type { StartAiJobDrawerState } from "./view/ai_jobs/constants";
+import type { LandmarkPairInfo } from "./view/layer_registration/helpers/layer_registration_helpers";
+import type { LayerRegistrationViewState } from "./view/layer_registration/layer_registration_protocol";
 
 export type UserBoundingBoxForServer = {
   boundingBox: BoundingBoxObject;
@@ -119,6 +122,10 @@ export type Annotation = {
   readonly restrictions: RestrictionsAndSettings;
   readonly visibility: AnnotationVisibility;
   readonly annotationLayers: Array<AnnotationLayerDescriptor>;
+  readonly bookmarks: Array<APIAnnotationBookmark>;
+  // The largest bookmark id the annotation ever had when it was loaded, also counting deleted
+  // bookmarks.
+  readonly largestBookmarkIdOnLoad: number;
   readonly tags: Array<string>;
   readonly stats: TracingStats | null | undefined;
   readonly description: string;
@@ -201,6 +208,12 @@ export type LocalSkeletonState = {
   readonly showSkeletons: boolean;
   readonly agglomerateDiffOverlay: AgglomerateDiffOverlay;
 };
+// The part of LocalSkeletonState that undo/redo saves and restores together
+// with the SkeletonTracing, so that the active tree always matches the active node.
+// navigationList and showSkeletons are excluded. navigationList auto recovers when
+// the active nodes does match and showSkeletons is a visual only change not creating
+// a new undo state -> thus should not be included in the snapshot.
+export type UndoableLocalSkeletonState = Pick<LocalSkeletonState, "activeTreeId" | "activeGroupId">;
 export type Segment = {
   readonly id: bigint;
   readonly name: string | null | undefined;
@@ -619,6 +632,12 @@ export type BorderOpenStatus = {
   right: boolean;
 };
 export type Theme = "light" | "dark";
+// Restricts the segment statistics tab to a subset of the visible segmentation layer. A group is
+// referenced by id so that the statistics always reflect the group's current contents. The scope
+// only applies to the layer it was chosen in, since ids are not unique across layers.
+export type SegmentStatisticsScope =
+  | { readonly kind: "group"; readonly layerName: string; readonly groupId: number }
+  | { readonly kind: "segments"; readonly layerName: string; readonly segmentIds: bigint[] };
 export type ContextMenuInfo = {
   readonly contextMenuPosition: Readonly<[number, number]> | null | undefined;
   readonly clickedNodeId: number | null | undefined;
@@ -646,11 +665,15 @@ type UiInformation = {
   readonly showRenderAnimationModal: boolean;
   readonly activeTool: AnnotationTool;
   readonly activeUserBoundingBoxId: number | null | undefined;
+  // Asks the bookmarks tab to jump to this bookmark and to start renaming it.
+  readonly bookmarkIdToFocus: number | null;
   readonly storedLayouts: Record<string, any>;
   readonly isImportingMesh: boolean;
   readonly isInAnnotationView: boolean;
   readonly hasOrganizations: boolean;
   readonly borderOpenStatus: BorderOpenStatus;
+  // Null means that the statistics of all segments of the visible segmentation layer are shown.
+  readonly segmentStatisticsScope: SegmentStatisticsScope | null;
   // The OS color scheme. Use getActiveTheme() for the theme that is actually in effect.
   readonly systemTheme: Theme;
   readonly isWkInitialized: boolean;
@@ -679,6 +702,11 @@ type BaseMeshInformation = {
 export type AdHocMeshInformation = BaseMeshInformation & {
   readonly isPrecomputed: false;
   readonly mappingType: MappingType | null | undefined;
+  // The index of the mag the mesh was computed in.
+  readonly magIndex: number;
+  // Whether the mesh was meshed per unmapped segment (supervoxel), so that its supervoxels can be
+  // selected in the 3D viewport. Only meshes computed with an editable mapping are.
+  readonly isSplitByUnmappedSegment: boolean;
 };
 export type PrecomputedMeshInformation = BaseMeshInformation & {
   readonly isPrecomputed: true;
@@ -766,6 +794,8 @@ export type LocalAnnotationState = {
   // updateUserBoundingBoxes in annotation_reducer.ts), so their id reservations are
   // tracked here on the annotation level instead of per segmentation layer.
   readonly idReservationsForBoundingBoxes: IdReservation[];
+  // Bookmarks belong to the annotation, see ANNOTATION_SCOPED_TRACING_ID.
+  readonly idReservationsForBookmarks: IdReservation[];
 };
 
 export type StoreDataset = APIDataset & {
@@ -795,6 +825,14 @@ export type OperationContextState = {
   }>;
 };
 
+// What the layer registration page tells a landmark iframe (see
+// layer_registration_landmark_iframe.ts). The page sends each part with the cross-origin command of
+// the same name. Null until it did, and always null outside of the landmark iframes.
+export type LayerRegistrationLandmarkIframeState = {
+  readonly viewState: LayerRegistrationViewState | null;
+  readonly landmarkPairInfo: LandmarkPairInfo | null;
+};
+
 export type WebknossosState = {
   readonly datasetConfiguration: DatasetConfiguration;
   readonly userConfiguration: UserConfiguration;
@@ -818,6 +856,7 @@ export type WebknossosState = {
   readonly localSkeletonState: LocalSkeletonState;
   readonly localAnnotationState: LocalAnnotationState;
   readonly operationContext: OperationContextState;
+  readonly layerRegistrationLandmarkIframe: LayerRegistrationLandmarkIframeState;
 };
 const sagaMiddleware = createSagaMiddleware();
 export type Reducer = (state: WebknossosState, action: Action) => WebknossosState;

@@ -19,8 +19,8 @@ import { getAllDefaultKeyboardShortcuts } from "viewer/view/keyboard_shortcuts/k
 const defaultViewportRect = {
   top: 0,
   left: 0,
-  width: Constants.VIEWPORT_WIDTH,
-  height: Constants.VIEWPORT_WIDTH,
+  width: Constants.DEFAULT_VIEWPORT_SIZE_IN_PX,
+  height: Constants.DEFAULT_VIEWPORT_SIZE_IN_PX,
 };
 const initialAnnotationInfo = {
   annotationId: "",
@@ -209,6 +209,8 @@ const defaultState: WebknossosState = {
     contributors: [],
     collaborationMode: "OwnerOnly",
     annotationLayers: [],
+    bookmarks: [],
+    largestBookmarkIdOnLoad: 0,
     version: 0,
     earliestAccessibleVersion: 0,
     stats: {},
@@ -279,6 +281,7 @@ const defaultState: WebknossosState = {
     globalProgress: 0,
     activeTool: AnnotationTool.MOVE,
     activeUserBoundingBoxId: null,
+    bookmarkIdToFocus: null,
     showDropzoneModal: false,
     showVersionRestore: false,
     isRestoringVersion: false,
@@ -300,6 +303,7 @@ const defaultState: WebknossosState = {
       right: false,
       left: false,
     },
+    segmentStatisticsScope: null,
     systemTheme: getSystemColorTheme(),
     isWkInitialized: false,
     isUiReady: false,
@@ -338,10 +342,15 @@ const defaultState: WebknossosState = {
   },
   localAnnotationState: {
     idReservationsForBoundingBoxes: [],
+    idReservationsForBookmarks: [],
   },
   operationContext: {
     activeOperations: [],
     childOperations: [],
+  },
+  layerRegistrationLandmarkIframe: {
+    viewState: null,
+    landmarkPairInfo: null,
   },
 };
 export default defaultState;

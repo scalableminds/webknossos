@@ -3,7 +3,6 @@ package com.scalableminds.util.geometry
 import com.scalableminds.util.Msg
 import com.scalableminds.util.box.Box
 import com.scalableminds.util.tools.JsonAutoFormat
-import com.scalableminds.util.tools.MathUtils.ceilDiv
 import play.api.libs.json.{JsObject, Json}
 
 case class BoundingBox(topLeft: Vec3Int, width: Int, height: Int, depth: Int) derives JsonAutoFormat {
@@ -65,9 +64,23 @@ case class BoundingBox(topLeft: Vec3Int, width: Int, height: Int, depth: Int) de
   def *(that: Vec3Int): BoundingBox =
     BoundingBox(topLeft * that, width * that.x, height * that.y, depth * that.z)
 
-  def /(that: Vec3Int): BoundingBox =
-    // Since floorDiv is used for topLeft, ceilDiv is used for the size to avoid voxels being lost at the border
-    BoundingBox(topLeft / that, ceilDiv(width, that.x), ceilDiv(height, that.y), ceilDiv(depth, that.z))
+  // Converts this mag-1 box to the smallest box in the given mag that covers all of its voxels:
+  // the top left is rounded down and the far corner is rounded up (also for negative coordinates).
+  // Empty dimensions stay empty.
+  def /(mag: Vec3Int): BoundingBox = {
+    def startAndLengthInMag(start: Int, length: Int, magFactor: Int): (Int, Int) = {
+      val startInMag = Math.floorDiv(start, magFactor)
+      if (length <= 0) (startInMag, 0)
+      else {
+        val endInMag = -Math.floorDiv(-(start.toLong + length.toLong), magFactor.toLong)
+        (startInMag, (endInMag - startInMag).toInt)
+      }
+    }
+    val (x, w) = startAndLengthInMag(topLeft.x, width, mag.x)
+    val (y, h) = startAndLengthInMag(topLeft.y, height, mag.y)
+    val (z, d) = startAndLengthInMag(topLeft.z, depth, mag.z)
+    BoundingBox(Vec3Int(x, y, z), w, h, d)
+  }
 
   def move(delta: Vec3Int): BoundingBox =
     this.copy(topLeft = this.topLeft + delta)
@@ -79,12 +92,11 @@ case class BoundingBox(topLeft: Vec3Int, width: Int, height: Int, depth: Int) de
   def volume: BigInt =
     BigInt(width) * BigInt(height) * BigInt(depth)
 
-  // Converts this mag-1 box to the given mag like / (top left divided, size rounded up), but fails for empty boxes,
+  // Converts this mag-1 box to the given mag like /, but fails for empty boxes,
   // non-positive mags and boxes whose far corner leaves the Int range,
   // so that a non-empty box never becomes an empty (and, for jobs, free) box in the target mag.
   def toMagWithValidation(mag: Vec3Int): Box[BoundingBox] = {
     def farCornerFitsInInt(start: Int, length: Int): Boolean = start.toLong + length.toLong <= Int.MaxValue
-    def sizeInMag(length: Int, magFactor: Int): Int = ((length.toLong + magFactor - 1) / magFactor).toInt
     for {
       _ <- Box.fromBool(!isEmpty) ?~> Msg.BoundingBox.empty
       _ <- Box.fromBool(!mag.hasNonPositiveComponent) ?~> Msg.BoundingBox.nonPositiveMag(mag)
@@ -93,7 +105,7 @@ case class BoundingBox(topLeft: Vec3Int, width: Int, height: Int, depth: Int) de
           farCornerFitsInInt(topLeft.y, height) &&
           farCornerFitsInInt(topLeft.z, depth)
       ) ?~> Msg.BoundingBox.exceedsCoordinateRange
-    } yield BoundingBox(topLeft / mag, sizeInMag(width, mag.x), sizeInMag(height, mag.y), sizeInMag(depth, mag.z))
+    } yield this / mag
   }
 
   def size: Vec3Int =

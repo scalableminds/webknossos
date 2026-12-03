@@ -1,5 +1,4 @@
 import { all, call, put } from "typed-redux-saga";
-import type { Vector3 } from "viewer/constants";
 import { getVisibleSegmentationLayer } from "viewer/model/accessors/dataset_accessor";
 import {
   getSegmentsForLayer,
@@ -9,6 +8,7 @@ import { removeMeshAction } from "viewer/model/actions/annotation_actions";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select } from "viewer/model/sagas/effect_generators";
 import { spawnUntilCanceled, waitUntilNoActiveOperations } from "../../saga_helpers";
+import type { AgglomerateChangeItem } from "../../volume/proofreading/proofreading_types";
 import { refreshAffectedMeshes } from "../../volume/proofreading/segment_and_mesh_refresh_sagas";
 import type { MeshRefreshCollector } from "./mesh_refresh_collector";
 
@@ -45,12 +45,7 @@ function* reloadMeshes(
     tracingId,
     displayPropsByAgglomerateId,
   ] of displayPropsOfMeshesToLoadPerLayer.entries()) {
-    const refreshList: Array<{
-      newAgglomerateId: bigint;
-      nodePosition: Vector3;
-      opacity?: number;
-      isVisible?: boolean;
-    }> = [];
+    const refreshList: AgglomerateChangeItem[] = [];
     const { hasSegmentIndex } = yield* select((state) =>
       getVolumeTracingById(state.annotation, tracingId),
     );
@@ -64,8 +59,7 @@ function* reloadMeshes(
           newAgglomerateId: agglomerateId,
           // If the annotation has a segment index, the seed position for the mesh generation is ignored. In that case we can simply use [0, 0, 0].
           nodePosition: segment?.anchorPosition ?? [0, 0, 0],
-          opacity: displayProps.opacity,
-          isVisible: displayProps.isVisible,
+          ...displayProps,
         });
       }
     }

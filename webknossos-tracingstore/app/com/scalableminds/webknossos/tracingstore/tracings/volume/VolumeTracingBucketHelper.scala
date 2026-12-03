@@ -409,34 +409,58 @@ trait VolumeTracingBucketHelper
     }
   }
 
-  def bucketStream(
-      volumeLayer: VolumeTracingLayer,
-      version: Option[Long]
-  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Array[Byte])] =
-    bucketStreamWithVersionIncludingReverted(volumeLayer, version).flatMap {
-      case (bucketPosition, Some(data), _) => Some((bucketPosition, data))
-      case _                               => None // skip reverted elements
-    }
+  // Bucket streams over the volume data of a tracing in FossilDB. Naming scheme:
+  // - compressed*: yields the bucket bytes as stored (LZ4-compressed, unless they were incompressible).
+  //   Use only if the voxel data is not inspected, e.g. when copying buckets as-is.
+  // - decompressed*: yields the uncompressed bucket bytes.
+  // - Reverted elements are skipped, unless the name says IncludingReverted (then they are yielded with data None).
 
-  // yields (bucketPosition, dataOpt (reverted elements become None), version)
-  def bucketStreamWithVersionIncludingReverted(
+  // yields (bucketPosition, stored bytes (reverted elements become None), version)
+  private def storedBucketStreamWithVersionIncludingReverted(
       volumeLayer: VolumeTracingLayer,
       version: Option[Long]
-  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Option[Array[Byte]], Long)] = {
-    val keyPrefix = buildKeyPrefix(volumeLayer.name)
-    new VersionedFossilDbIterator(keyPrefix, volumeDataStore, version).flatMap { keyValuePair =>
+  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Option[Array[Byte]], Long)] =
+    new VersionedFossilDbIterator(buildKeyPrefix(volumeLayer.name), volumeDataStore, version).flatMap { keyValuePair =>
       parseBucketKey(keyValuePair.key, volumeLayer.additionalAxes).map { case (_, bucketPosition) =>
-        val dataOpt =
-          if (isRevertedElement(keyValuePair)) None
-          else {
-            val debugInfo =
-              s"key: ${keyValuePair.key}, ${keyValuePair.value.length} bytes, version ${keyValuePair.version}"
-            Some(decompressIfNeeded(keyValuePair.value, volumeLayer.expectedUncompressedBucketSize, debugInfo))
-          }
+        val dataOpt = if (isRevertedElement(keyValuePair)) None else Some(keyValuePair.value)
         (bucketPosition, dataOpt, keyValuePair.version)
       }
     }
-  }
+
+  private def skipReverted[T](
+      stream: FoxIterator[(BucketPosition, Option[T], Long)]
+  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, T)] =
+    stream.flatMap {
+      case (bucketPosition, Some(data), _) => Some((bucketPosition, data))
+      case _                               => None
+    }
+
+  def compressedBucketStream(
+      volumeLayer: VolumeTracingLayer,
+      version: Option[Long]
+  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Array[Byte])] =
+    skipReverted(storedBucketStreamWithVersionIncludingReverted(volumeLayer, version))
+
+  // yields (bucketPosition, decompressed bytes (reverted elements become None), version)
+  def decompressedBucketStreamWithVersionIncludingReverted(
+      volumeLayer: VolumeTracingLayer,
+      version: Option[Long]
+  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Option[Array[Byte]], Long)] =
+    storedBucketStreamWithVersionIncludingReverted(volumeLayer, version).map {
+      case (bucketPosition, dataOpt, bucketVersion) =>
+        val decompressedOpt = dataOpt.map { data =>
+          val debugInfo =
+            s"tracing ${volumeLayer.name}, bucket $bucketPosition, ${data.length} bytes, version $bucketVersion"
+          decompressIfNeeded(data, volumeLayer.expectedUncompressedBucketSize, debugInfo)
+        }
+        (bucketPosition, decompressedOpt, bucketVersion)
+    }
+
+  def decompressedBucketStream(
+      volumeLayer: VolumeTracingLayer,
+      version: Option[Long]
+  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Array[Byte])] =
+    skipReverted(decompressedBucketStreamWithVersionIncludingReverted(volumeLayer, version))
 
   def bucketStreamFromTemporaryStore(
       volumeLayer: VolumeTracingLayer

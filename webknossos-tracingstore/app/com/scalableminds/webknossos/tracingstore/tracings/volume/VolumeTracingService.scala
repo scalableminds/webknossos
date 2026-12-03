@@ -249,7 +249,7 @@ class VolumeTracingService @Inject() (
 
     val volumeLayer = volumeTracingLayer(annotationId, tracingId, tracingBeforeRevert)
     val bucketStreamBeforeRevert =
-      bucketStreamWithVersionIncludingReverted(volumeLayer, version = Some(tracingBeforeRevert.version))
+      decompressedBucketStreamWithVersionIncludingReverted(volumeLayer, version = Some(tracingBeforeRevert.version))
 
     for {
       fallbackLayer <- getFallbackLayer(annotationId, tracingBeforeRevert)
@@ -626,10 +626,18 @@ class VolumeTracingService @Inject() (
     for {
       isTemporaryTracing <- temporaryTracingService.isTemporaryTracing(sourceTracingId)
       sourceVolumeLayer = volumeTracingLayer(sourceAnnotationId, sourceTracingId, sourceTracing, isTemporaryTracing)
-      buckets: FoxIterator[(BucketPosition, Array[Byte])] = sourceVolumeLayer.bucketProvider.bucketStream(
-        Some(sourceTracing.version)
-      )
       destinationVolumeLayer = volumeTracingLayer(newAnnotationId, newTracingId, newTracing)
+      // The new tracing gets a segment index whenever possible (see adaptVolumeForDuplicate). If the source is persisted
+      // in FossilDB and already has one, it is copied by key prefix. Otherwise (legacy source without segment index,
+      // or temporary source tracing), it is computed from the buckets while copying them.
+      copySegmentIndexByKey = newTracing.getHasSegmentIndex && sourceTracing.getHasSegmentIndex && !isTemporaryTracing
+      computeSegmentIndexFromBuckets = newTracing.getHasSegmentIndex && !copySegmentIndexByKey
+      // If the bucket data does not need to be inspected (for the segment index), pass the stored (compressed) bytes through as-is.
+      // saveBucket only compresses data that has the uncompressed bucket size, so compressed bytes are stored unchanged.
+      copyCompressedBuckets = !isTemporaryTracing && !computeSegmentIndexFromBuckets
+      buckets: FoxIterator[(BucketPosition, Array[Byte])] =
+        if (copyCompressedBuckets) compressedBucketStream(sourceVolumeLayer, Some(sourceTracing.version))
+        else sourceVolumeLayer.bucketProvider.bucketStream(Some(sourceTracing.version))
       fallbackLayer <- getFallbackLayer(sourceAnnotationId, sourceTracing)
       mappingName <- getMappingNameUnlessEditable(sourceTracing)
       segmentIndexBuffer = new VolumeSegmentIndexBuffer(
@@ -657,7 +665,7 @@ class VolumeTracingService @Inject() (
               Some(bucketPutBuffer)
             )
             _ = bucketCount += 1
-            _ <- Fox.runIfOptionTrue(newTracing.hasSegmentIndex)(
+            _ <- Fox.runIf(computeSegmentIndexFromBuckets)(
               updateSegmentIndex(
                 sourceVolumeLayer,
                 segmentIndexBuffer,
@@ -671,6 +679,15 @@ class VolumeTracingService @Inject() (
         } else Fox.successful(())
       }
       _ <- bucketPutBuffer.flush()
+      _ <- Fox.runIf(copySegmentIndexByKey)(
+        volumeSegmentIndexService.duplicateSegmentIndex(
+          sourceTracingId,
+          newTracingId,
+          sourceTracing.version,
+          newTracing.version,
+          newTracing.mags.map(vec3IntFromProto).toSet
+        )
+      )
       _ = Instant.logSince(
         before,
         s"Duplicating $bucketCount volume buckets from $sourceTracingId v${sourceTracing.version} to $newTracingId v${newTracing.version}."

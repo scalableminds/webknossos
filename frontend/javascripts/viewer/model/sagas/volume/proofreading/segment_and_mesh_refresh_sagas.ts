@@ -22,6 +22,7 @@ import {
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select } from "viewer/model/sagas/effect_generators";
 import { Store } from "viewer/singletons";
+import type { MeshInformation } from "viewer/store";
 import type { OperationContext } from "../../operation_context_saga";
 import { spawnUntilCanceled } from "../../saga_helpers";
 import { syncWithBackend } from "./backend_sync_helper_sagas";
@@ -65,8 +66,7 @@ function* loadCoarseMesh(
   segmentId: bigint,
   position: Vector3,
   additionalCoordinates: AdditionalCoordinate[] | undefined,
-  opacity?: number,
-  isVisible?: boolean,
+  { opacity, isVisible, adHocMagIndex }: PreservedMeshDisplayProps = {},
 ): Saga<void> {
   const dataset = yield* select((state) => state.dataset);
   const layer = getLayerByName(dataset, layerName);
@@ -112,8 +112,9 @@ function* loadCoarseMesh(
     );
     const { mappingName, mappingType } = mappingInfo;
 
-    // Load the whole agglomerate mesh in a coarse mag for performance reasons
-    const preferredQuality = proofreadCoarseMagIndex();
+    // Load the whole agglomerate mesh in a coarse mag for performance reasons, unless it replaces
+    // an ad-hoc mesh, whose mag is kept.
+    const preferredQuality = adHocMagIndex ?? proofreadCoarseMagIndex();
     yield* put(
       loadAdHocMeshAction(segmentId, position, additionalCoordinates, {
         mappingName,
@@ -187,6 +188,7 @@ function withDisplayPropsOfOldMeshes(
       ...item,
       opacity: item.opacity ?? oldDisplayProps?.opacity,
       isVisible: item.isVisible ?? oldDisplayProps?.isVisible,
+      adHocMagIndex: item.adHocMagIndex ?? oldDisplayProps?.adHocMagIndex,
     };
   });
 }
@@ -233,8 +235,17 @@ function* shouldReloadMeshesAfterProofreadAction(
   return hasAnyInvolvedMeshLoaded;
 }
 
-// Capture the current opacity and visibility of the given old agglomerates' meshes, keyed by
-// agglomerate id, so that reloaded meshes can keep the user-chosen opacity and visibility.
+// The properties of a mesh that the mesh replacing it after a proofreading action should keep.
+export function getPreservedMeshDisplayProps(meshInfo: MeshInformation): PreservedMeshDisplayProps {
+  return {
+    opacity: meshInfo.opacity,
+    isVisible: meshInfo.isVisible,
+    adHocMagIndex: meshInfo.isPrecomputed ? undefined : meshInfo.magIndex,
+  };
+}
+
+// Capture the current display props of the given old agglomerates' meshes, keyed by agglomerate
+// id, so that reloaded meshes can keep the user-chosen opacity, visibility and ad-hoc mag.
 // Duplicate and nullish ids are ignored, so callers can pass the raw oldAgglomerateId of every
 // item even when several share the same id (e.g. a split produces two pieces from the same
 // original agglomerate). Callers must invoke this before any old mesh is removed, otherwise the
@@ -255,10 +266,7 @@ export function* getMeshDisplayPropsByOldAgglomerateId(
           oldAgglomerateId,
         );
         if (meshInfo != null) {
-          displayPropsByAgglomerateId.set(oldAgglomerateId, {
-            opacity: meshInfo.opacity,
-            isVisible: meshInfo.isVisible,
-          });
+          displayPropsByAgglomerateId.set(oldAgglomerateId, getPreservedMeshDisplayProps(meshInfo));
         }
       }
     }
@@ -281,9 +289,9 @@ export function* refreshAffectedMeshes(layerName: string, items: AgglomerateChan
   const newlyLoadedIds = new Set();
   const meshLoadingEffects = [];
   for (const item of items) {
-    // The callers already took the opacity and visibility from the old meshes before removing
-    // them (see AgglomerateChangeItem).
-    const { opacity, isVisible } = item;
+    // The callers already took the display props from the old meshes before removing them (see
+    // AgglomerateChangeItem).
+    const { opacity, isVisible, adHocMagIndex } = item;
     // Remove old agglomerate mesh(es) and load updated agglomerate mesh(es)
     if (item.oldAgglomerateId && !removedIds.has(item.oldAgglomerateId)) {
       yield* put(removeMeshAction(layerName, item.oldAgglomerateId));
@@ -297,8 +305,7 @@ export function* refreshAffectedMeshes(layerName: string, items: AgglomerateChan
           item.newAgglomerateId,
           item.nodePosition,
           additionalCoordinates,
-          opacity,
-          isVisible,
+          { opacity, isVisible, adHocMagIndex },
         );
       });
       newlyLoadedIds.add(item.newAgglomerateId);

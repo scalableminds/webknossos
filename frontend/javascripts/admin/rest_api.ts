@@ -2438,6 +2438,9 @@ type MeshRequest = {
   mappingType: MappingType | null | undefined;
   findNeighbors: boolean;
   annotationVersion: number;
+  // Mesh the unmapped segments of the agglomerate segmentId separately, so that the result has
+  // unmappedSegmentParts. Only supported for volume tracings with an editable mapping.
+  splitByUnmappedSegment: boolean;
 };
 
 export function computeAdHocMesh(
@@ -2489,7 +2492,12 @@ export function computeAdHocMesh(
           },
         );
         const neighbors = (parseMaybe(headers.neighbors) as number[] | null) || [];
-        return { ...parseAdHocMeshResponse(buffer, headers["vertex-count"]), neighbors };
+        const geometry = parseAdHocMeshResponse(
+          buffer,
+          headers["vertex-count"],
+          headers["unmapped-segment-count"],
+        );
+        return { ...geometry, neighbors };
       }),
     options,
     retryOptions,

@@ -1,5 +1,6 @@
 package com.scalableminds.util
 
+import com.scalableminds.util.geometry.Vec3Int
 import com.scalableminds.util.objectid.ObjectId
 
 import scala.concurrent.duration.FiniteDuration
@@ -42,6 +43,8 @@ object Msg {
     }
     object Delete {
       val referencedByInferences: String = "Cannot delete AI models that are referenced by existing inferences."
+      val pretrained: String = "Pretrained AI models cannot be deleted."
+      val notAllowed: String = "Only the owner of the AI model or an administrator of its organization can delete it."
     }
     object Reserve {
       val notPending: String = "Cannot reserve upload to path for AI model that is not currently marked as pending."
@@ -314,6 +317,12 @@ object Msg {
       val deleteSuccess: String = "Annotation private link was successfully deleted."
       val publicWritesFailed: String = "Could not convert annotation private link to json."
     }
+  }
+  object BoundingBox {
+    val empty: String = "The bounding box is empty."
+    def nonPositiveMag(mag: Vec3Int): String =
+      s"Cannot convert the bounding box to mag “${mag.toMagLiteral(allowScalar = false)}”, all mag factors must be positive."
+    val exceedsCoordinateRange: String = "The bounding box exceeds the supported coordinate range."
   }
   object Passkeys {
     val notEnabled: String = "Passkeys are not enabled for this WEBKNOSSOS instance."
@@ -849,6 +858,9 @@ object Msg {
     val magNeededForAdHoc: String = "A mag needs to be provided for ad-hoc mesh computation."
     val seedPosNeededForAdHoc: String = "A seed position needs to be provided for ad-hoc mesh computation."
     val segmentIdZeroForAdHoc: String = "Cannot compute an ad-hoc mesh for segment id 0."
+    def elementClassUnsupportedForAdHoc(elementClass: String): String =
+      s"Ad-hoc meshing is not supported for element class $elementClass."
+    val mappingNotAllowedForAdHocSplit: String = "An ad-hoc mesh split by unmapped segment can't apply a mapping."
     def tooManyAdHocMeshRequests(max: Int): String =
       s"Segment is too large for ad-hoc full mesh computation (more than $max meshing requests). Consider computing a mesh file."
     val segmentIndexNeededForSurface: String =

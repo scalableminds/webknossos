@@ -83,6 +83,8 @@ case class Vec3Int(x: Int, y: Int, z: Int) {
 
   def hasNegativeComponent: Boolean = x < 0 || y < 0 || z < 0
 
+  def hasNonPositiveComponent: Boolean = x <= 0 || y <= 0 || z <= 0
+
   def isAllPowersOfTwo: Boolean = {
     def isPowerOfTwo(i: Int): Boolean =
       i != 0 && (i & (i - 1)) == 0

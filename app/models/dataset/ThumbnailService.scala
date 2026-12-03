@@ -89,7 +89,9 @@ class ThumbnailService @Inject() (
       image <- client.getLayerThumbnail(
         dataset,
         layerName,
-        mag1BoundingBox,
+        mag1BoundingBox.topLeft,
+        width,
+        height,
         mag,
         mapping,
         intensityRangeOpt,

@@ -899,8 +899,9 @@ object Msg {
         "The credential of a PCG attachment must be a token (a CAVE token), not a username/password or cloud key"
       def editFailed(operation: String): String = s"CAVE refused or failed the $operation"
       val editOnlyOnPcg: String = "Only a mapping served by a CAVE graph can be edited this way."
-      val noCaveToken: String =
-        "Editing a CAVE graph needs your own CAVE token. Store it first (PUT /api/user/caveToken)."
+      // WEBKNOSSOS's reason follows in the error chain: editing is switched off for the dataset, or no token is stored
+      // (PUT /api/user/caveToken).
+      val caveTokenUnavailable: String = "WEBKNOSSOS did not provide your CAVE token for this edit."
       def chunkMappingNotPaired(valueCount: Int, chunk: String): String =
         s"PCG returned $valueCount values for chunk $chunk, which is not a list of pairs"
       def subgraphAffinityCountMismatch(edgeCount: Int, affinityCount: Int): String =

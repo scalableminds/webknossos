@@ -263,15 +263,17 @@ class DSRemoteWebknossosClient @Inject() (
   /** The CAVE token the person behind the request stored in WEBKNOSSOS. Edits of a CAVE graph are sent with it, because
     * CAVE records who edited.
     */
-  def getUserCaveToken(using tc: TokenContext): Fox[XAuthTokenCredential] =
+  // Fails if the dataset doesn't allow editing its CAVE graph from WEBKNOSSOS, or the user stored no CAVE token.
+  def getUserCaveToken(datasetId: ObjectId)(using tc: TokenContext): Fox[XAuthTokenCredential] =
     rpc(s"$webknossosUri/api/datastores/$dataStoreName/userCaveToken")
       .addQueryParam("key", dataStoreKey)
+      .addQueryParam("datasetId", datasetId)
       .withTokenFromContext
       .silent
       .getWithJsonResponse[DataVaultCredential]
       .flatMap {
         case token: XAuthTokenCredential => Fox.successful(token)
-        case _                           => Fox.failure(Msg.AgglomerateFile.Pcg.noCaveToken)
+        case _                           => Fox.failure(Msg.AgglomerateFile.Pcg.caveTokenUnavailable)
       }
 
   def getDataSource(datasetId: ObjectId): Fox[DataSource] =

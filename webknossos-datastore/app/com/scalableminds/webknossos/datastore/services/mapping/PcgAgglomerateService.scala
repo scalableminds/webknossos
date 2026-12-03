@@ -584,11 +584,11 @@ class PcgAgglomerateService @Inject() (
 
   /** The root ids that edits retired or created since `sinceMillis`, by anyone, including people outside WEBKNOSSOS.
     * Viewers poll this to find agglomerates they show that no longer exist. CAVE is asked at most once per graph and
-    * 10-second slot of `since` every 10 seconds, so many open viewers cost it few requests; answers may overlap
-    * the previous one. Looking back is capped at an hour, so a viewer that was away longer has to reload.
+    * 10-second slot of `since` every 10 seconds, so many open viewers cost it few requests; answers may overlap the
+    * previous one. Looking back is capped at an hour, so a viewer that was away longer has to reload.
     *
-    * Any retired root drops the graph's cached supervoxel -> root lookups. That is blunt (spike): a busy graph
-    * would need a reverse index from root to cached supervoxels instead.
+    * Any retired root drops the graph's cached supervoxel -> root lookups. That is blunt (spike): a busy graph would
+    * need a reverse index from root to cached supervoxels instead.
     */
   def rootChangesSince(agglomerateFileKey: AgglomerateFileKey, sinceMillis: Long)(using
       ec: ExecutionContext
@@ -613,11 +613,11 @@ class PcgAgglomerateService @Inject() (
   private lazy val rootChangesCache: AlfuCache[(AgglomerateFileKey, Long), PcgRootChanges] =
     AlfuCache(maxCapacity = 1000, timeToLive = rootChangesSlot)
 
-  /** Edits by anyone, also outside WEBKNOSSOS, retire root ids, which makes cached supervoxel -> root lookups wrong.
-    * So every CAVE graph whose roots were looked up in the last `graphWatchTime` is asked every `tickerInterval` which
-    * roots were retired since the last check (`delta_roots`), and its cached lookups are dropped if any were. This
-    * also covers viewers that don't poll `rootChangesSince`, e.g. the dataset view. A graph that is no longer
-    * watched loses its cached lookups, because edits made while it is not watched would go unnoticed.
+  /** Edits by anyone, also outside WEBKNOSSOS, retire root ids, which makes cached supervoxel -> root lookups wrong. So
+    * every CAVE graph whose roots were looked up in the last `graphWatchTime` is asked every `tickerInterval` which
+    * roots were retired since the last check (`delta_roots`), and its cached lookups are dropped if any were. This also
+    * covers viewers that don't poll `rootChangesSince`, e.g. the dataset view. A graph that is no longer watched loses
+    * its cached lookups, because edits made while it is not watched would go unnoticed.
     */
   private case class GraphWatch(lastUsed: Instant, checkedUntil: Instant)
 
@@ -678,8 +678,8 @@ class PcgAgglomerateService @Inject() (
 case class PcgEdit(segmentId1: UnsignedLong, position1: Vec3Int, segmentId2: UnsignedLong, position2: Vec3Int)
     derives JsonAutoFormat
 
-/** Root ids retired and created since a time, and the time the answer covers up to (unix millis), which is the
-  * `since` of the next poll.
+/** Root ids retired and created since a time, and the time the answer covers up to (unix millis), which is the `since`
+  * of the next poll.
   */
 case class PcgRootChanges(expiredAgglomerateIds: Seq[UnsignedLong], newAgglomerateIds: Seq[UnsignedLong], until: Long)
     derives JsonAutoFormat

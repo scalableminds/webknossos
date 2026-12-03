@@ -213,9 +213,7 @@ class PcgClient @Inject() (rpc: RPC, remoteWebknossosClient: DSRemoteWebknossosC
   ): Fox[PcgDeltaRoots] =
     for {
       deltaRequest <- request(agglomerateFileKey, s"${baseUrl(agglomerateFileKey)}/delta_roots")
-      delta <- deltaRequest.silent
-        .addQueryParam("timestamp_past", sinceSeconds)
-        .getWithJsonResponse[PcgDeltaRoots]
+      delta <- deltaRequest.silent.addQueryParam("timestamp_past", sinceSeconds).getWithJsonResponse[PcgDeltaRoots]
     } yield delta
 
   def getGraphInfo(agglomerateFileKey: AgglomerateFileKey)(using ec: ExecutionContext): Fox[PcgGraphInfo] =

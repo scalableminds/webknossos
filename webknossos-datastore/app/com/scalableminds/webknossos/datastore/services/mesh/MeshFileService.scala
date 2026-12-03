@@ -177,7 +177,7 @@ class MeshFileService @Inject() (
       case LayerAttachmentDataformat.neuroglancerPrecomputed =>
         neuroglancerPrecomputedMeshService.readMeshChunk(meshFileKey, meshChunkDataRequests)
       case LayerAttachmentDataformat.pcg => pcgMeshFileService.readMeshChunk(meshFileKey, meshChunkDataRequests)
-      case _ => unsupportedDataFormat(meshFileKey)
+      case _                             => unsupportedDataFormat(meshFileKey)
     }
 
   def clearCache(dataSourceId: DataSourceId, layerNameOpt: Option[String]): Int = {

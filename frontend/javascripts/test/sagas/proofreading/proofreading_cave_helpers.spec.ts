@@ -1,6 +1,7 @@
 import {
   describeCaveRefusal,
   getCaveErrorMessage,
+  isCaveEditingAllowed,
 } from "viewer/model/sagas/volume/proofreading/cave_edit_sagas";
 import { relabelAgglomeratesInMapping } from "viewer/model/sagas/volume/proofreading/local_mapping_update_sagas";
 import type { Mapping } from "viewer/store";
@@ -48,6 +49,31 @@ describe("Proofreading a CAVE graph", () => {
     expect(getCaveErrorMessage(error)).toBe(
       "All supervoxel must belong to the same object. Already split?",
     );
+  });
+
+  it("extracts WEBKNOSSOS's own refusal from the datastore's error chain", () => {
+    const error = {
+      messages: [
+        { error: "WEBKNOSSOS did not provide your CAVE token for this edit." },
+        {
+          chain:
+            '[Server Time 2026-12-03] Failed RPC 7: GET http://localhost:9000/api/datastores/localhost/userCaveToken. Response: 403 \'{"messages":[{"error":"Editing the CAVE graph from WEBKNOSSOS is switched off for this dataset."}]}\' 403',
+        },
+      ],
+    };
+    expect(getCaveErrorMessage(error)).toBe(
+      "Editing the CAVE graph from WEBKNOSSOS is switched off for this dataset.",
+    );
+  });
+
+  it("allows CAVE edits only with the dataset's metadata switch", () => {
+    expect(isCaveEditingAllowed(undefined)).toBe(false);
+    expect(isCaveEditingAllowed([{ type: "string", key: "allowCaveEditing", value: "no" }])).toBe(
+      false,
+    );
+    expect(
+      isCaveEditingAllowed([{ type: "string", key: "allowCaveEditing", value: " True " }]),
+    ).toBe(true);
   });
 
   it("explains CAVE's local split and far merge refusals", () => {

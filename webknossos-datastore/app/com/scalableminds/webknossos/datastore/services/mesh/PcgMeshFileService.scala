@@ -28,7 +28,7 @@ import scala.concurrent.duration.*
   */
 private case class PcgMeshFragment(id: Long, nodeId: Long, location: PcgMeshFragmentLocation, byteSize: Int)
 
-private sealed trait PcgMeshFragmentLocation
+sealed private trait PcgMeshFragmentLocation
 
 // A byte range in a shard file below `initial`, as the meshing service resolved it.
 private case class ShardedPcgMeshFragment(shardPath: VaultPath, byteOffset: Long) extends PcgMeshFragmentLocation
@@ -45,9 +45,9 @@ private case class UnshardedPcgMeshFragment(path: VaultPath) extends PcgMeshFrag
   * changes, so chunks can be cached by it.
   *
   * The list of an agglomerate id changes only while CAVE still builds meshes for its new graph nodes, which it does in
-  * the background after the edit that created the agglomerate. CAVE doesn't announce when it is done, so the list of
-  * an agglomerate younger than `youngAgglomerateAge` is listed again at most every `youngListingInterval`. Older lists
-  * are cached until evicted.
+  * the background after the edit that created the agglomerate. CAVE doesn't announce when it is done, so the list of an
+  * agglomerate younger than `youngAgglomerateAge` is listed again at most every `youngListingInterval`. Older lists are
+  * cached until evicted.
   */
 class PcgMeshFileService @Inject() (pcgClient: PcgClient, dataVaultService: DataVaultService)(implicit
     ec: ExecutionContext
@@ -143,8 +143,8 @@ class PcgMeshFileService @Inject() (pcgClient: PcgClient, dataVaultService: Data
 
   /** Parses a fragment as the meshing service lists it. Newer meshing services prefix it with `~<node id>:`, older ones
     * (e.g. FlyWire's) ignore `prepend_seg_ids`. The rest is either `~<layer>/<shard file>:<byte offset>:<byte size>`
-    * below `initial`, or the name of an unsharded file, which starts with the node id (`<node id>:0:<bounding box>`).
-    * A sharded fragment without the prefix names no node, so it is attributed to the agglomerate.
+    * below `initial`, or the name of an unsharded file, which starts with the node id (`<node id>:0:<bounding box>`). A
+    * sharded fragment without the prefix names no node, so it is attributed to the agglomerate.
     */
   private def loadFragment(
       meshFileKey: MeshFileKey,

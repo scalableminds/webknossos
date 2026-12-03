@@ -269,7 +269,10 @@ class DataSourceController @Inject() (
             s"Annotation ${request.body.annotationId} does not annotate dataset $datasetId" ~> FORBIDDEN
           (dataSource, dataLayer) <- datasetCache.getWithLayer(datasetId, dataLayerName) ~> NOT_FOUND
           agglomerateFileKey <- agglomerateService.lookUpAgglomerateFileKey(dataSource.id, dataLayer, mappingName)
-          caveToken <- dsRemoteWebknossosClient.getUserCaveToken ?~> Msg.AgglomerateFile.Pcg.noCaveToken ~> FORBIDDEN
+          caveToken <- dsRemoteWebknossosClient.getUserCaveToken(
+            datasetId
+          ) ?~> Msg.AgglomerateFile.Pcg.caveTokenUnavailable ~>
+            FORBIDDEN
           result <- agglomerateService.editAgglomerates(
             agglomerateFileKey,
             request.body.edit,

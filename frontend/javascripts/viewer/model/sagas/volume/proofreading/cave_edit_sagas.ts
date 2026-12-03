@@ -5,6 +5,7 @@ import {
 } from "admin/rest_api";
 import Toast from "libs/toast";
 import { call, put, spawn } from "typed-redux-saga";
+import type { APIMetadataEntry } from "types/api_types";
 import type { Vector3 } from "viewer/constants";
 import { setMappingDataAction } from "viewer/model/actions/settings_actions";
 import { setActiveCellAction } from "viewer/model/actions/volumetracing_actions";
@@ -52,6 +53,10 @@ export function* performCaveEdit(
     return;
   }
   const dataset = yield* select((state) => state.dataset);
+  if (!isCaveEditingAllowed(dataset.metadata)) {
+    Toast.warning(CAVE_EDITING_SWITCHED_OFF);
+    return;
+  }
   const annotationId = yield* select((state) => state.annotation.annotationId);
   const layerName = volumeTracing.fallbackLayer ?? volumeTracing.tracingId;
   const mappingName = volumeTracing.mappingName;
@@ -157,19 +162,42 @@ export function* performCaveEdit(
   }
 }
 
+/*
+ * Editing a CAVE graph from WEBKNOSSOS changes a graph that many people use, so it is off unless
+ * someone who may edit the dataset switches it on. Spike: the switch is a dataset metadata entry.
+ * WEBKNOSSOS checks the same entry before it hands the user's CAVE token to the datastore
+ * (CaveTokenController).
+ */
+const ALLOW_CAVE_EDITING_KEY = "allowCaveEditing";
+const CAVE_EDITING_SWITCHED_OFF = `Editing the CAVE graph from WEBKNOSSOS is switched off for this dataset. Someone who may edit the dataset can switch it on: add the metadata entry “${ALLOW_CAVE_EDITING_KEY}” with the value “true” in the dataset settings.`;
+
+export function isCaveEditingAllowed(metadata: APIMetadataEntry[] | null | undefined): boolean {
+  return (metadata ?? []).some(
+    (entry) =>
+      entry.key === ALLOW_CAVE_EDITING_KEY &&
+      typeof entry.value === "string" &&
+      entry.value.trim().toLowerCase() === "true",
+  );
+}
+
 // The datastore passes CAVE's refusal on as the last message of its error chain, e.g.
 // "... Response: 400 '{ "message": "[400]: All supervoxel must belong to the same object." }'".
-// The status prefix ("[400]: ") is dropped.
+// The status prefix ("[400]: ") is dropped. A refusal by WEBKNOSSOS itself (e.g. editing is
+// switched off) comes as '{"messages":[{"error":"..."}]}' in the chain instead.
 export function getCaveErrorMessage(error: unknown): string {
   const messages: Array<Record<string, string>> =
     error != null && typeof error === "object" && "messages" in error
       ? (error.messages as Array<Record<string, string>>)
       : [];
   const texts = messages.flatMap((message) => Object.values(message));
-  const caveMessage = texts
-    .map((text) => text.match(/"message":\s*"([^"]+)"/)?.[1])
-    .find((match) => match != null);
-  return (caveMessage ?? texts[0] ?? String(error)).replace(/^\[\d+\]:\s*/, "");
+  const findInChain = (pattern: RegExp) =>
+    texts.map((text) => text.match(pattern)?.[1]).find((match) => match != null);
+  const caveMessage = findInChain(/"message":\s*"([^"]+)"/);
+  const webknossosMessage = findInChain(/'\{"messages":\[\{"error":"([^"]+)"/);
+  return (caveMessage ?? webknossosMessage ?? texts[0] ?? String(error)).replace(
+    /^\[\d+\]:\s*/,
+    "",
+  );
 }
 
 /*

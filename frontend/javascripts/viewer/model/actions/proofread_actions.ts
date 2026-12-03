@@ -54,6 +54,7 @@ export const proofreadMergeAction = (
   position: Vector3 | null, // the clicked target position (if data viewports were used)
   segmentId?: bigint | null, // the target segment id (if 3D viewport was used)
   agglomerateId?: bigint | null, // the target agglomerate id (if 3D viewport was used)
+  meshClickPosition?: Vector3, // where the target's mesh was clicked (3D viewport), for CAVE graphs
 ) =>
   // Note that the source ID is derived by the active segment ID and is NOT encoded in this action.
   ({
@@ -61,6 +62,7 @@ export const proofreadMergeAction = (
     position,
     segmentId,
     agglomerateId,
+    meshClickPosition,
   }) as const;
 
 export const minCutAgglomerateAction = (sourceNodeId: number, targetNodeId: number) =>
@@ -78,12 +80,15 @@ export const minCutAgglomerateWithPositionAction = (
   // ...or specify the unmapped and mapped id of the clicked supervoxel
   segmentId?: bigint | null,
   agglomerateId?: bigint | null,
+  // Where the target's mesh was clicked (3D viewport). Splitting a CAVE graph needs it.
+  meshClickPosition?: Vector3,
 ) =>
   ({
     type: "MIN_CUT_AGGLOMERATE",
     position,
     segmentId,
     agglomerateId,
+    meshClickPosition,
   }) as const;
 
 export const cutAgglomerateFromNeighborsAction = (

@@ -3,7 +3,7 @@ package com.scalableminds.webknossos.datastore.services.mapping
 import com.scalableminds.util.Msg
 import com.scalableminds.util.box.Box.tryo
 import com.scalableminds.util.box.{Failure, Full}
-import com.scalableminds.util.geometry.Vec3Int
+import com.scalableminds.util.geometry.{Vec3Double, Vec3Int}
 import com.scalableminds.util.tools.Fox
 import com.scalableminds.util.tools.Fox.toFox
 import com.scalableminds.util.tools.{JsonAutoFormat, JsonHelper}
@@ -109,6 +109,10 @@ case class PcgMeshManifest(fragments: Seq[String]) derives JsonAutoFormat
 // Field named after PCG's wire key so that the format can be derived.
 case class PcgRootTimestamps(timestamp: Seq[Double]) derives JsonAutoFormat
 
+// Fields named after CAVE's wire keys so that the formats can be derived.
+case class PcgLevel2Graph(edge_graph: Seq[Seq[Long]]) derives JsonAutoFormat
+case class PcgLevel2Attributes(rep_coord_nm: Option[Seq[Double]]) derives JsonAutoFormat
+
 /** Root ids that edits retired (`old_roots`) or created (`new_roots`) in a time range, as PCG's `delta_roots` lists
   * them.
   */
@@ -192,6 +196,64 @@ class PcgClient @Inject() (rpc: RPC, remoteWebknossosClient: DSRemoteWebknossosC
   /** The meshing service of a CAVE instance runs next to its PCG, under `/meshing` instead of `/segmentation`. */
   private def meshingUrl(attachment: LayerAttachment): String =
     baseUrl(attachment).replace("/segmentation/api/v1/table/", "/meshing/api/v1/table/")
+
+  // CAVE's L2 cache (features of level-2 nodes) runs next to its PCG, under `/l2cache` instead of `/segmentation`.
+  private def l2CacheUrl(attachment: LayerAttachment): String =
+    baseUrl(attachment).replace("/segmentation/api/v1/table/", "/l2cache/api/v1/table/")
+
+  /** Which level-2 nodes of an agglomerate touch each other. A level-2 node is the part of an agglomerate within one
+    * chunk, so an agglomerate has far fewer of them than supervoxels (fly_v26: 3,627 for 147,860 supervoxels).
+    */
+  def getLevel2Graph(agglomerateFileKey: AgglomerateFileKey, agglomerateId: Long)(using
+      ec: ExecutionContext
+  ): Fox[Seq[(Long, Long)]] = {
+    val agglomerate = java.lang.Long.toUnsignedString(agglomerateId)
+    for {
+      graphRequest <- request(agglomerateFileKey, s"${baseUrl(agglomerateFileKey)}/node/$agglomerate/lvl2_graph")
+      graph <- graphRequest.silent.getWithJsonResponse[PcgLevel2Graph]
+      edges <- tryo(graph.edge_graph.map(edge => (edge(0), edge(1)))).toFox
+    } yield edges
+  }
+
+  /** A position inside each level-2 node, in nanometres, from CAVE's L2 cache (`rep_coord_nm`). Not every deployment
+    * has an L2 cache (e.g. FlyWire's sandbox has none), and new nodes are added to it in the background, so nodes may
+    * be missing from the answer.
+    */
+  def getLevel2Positions(attachment: LayerAttachment, level2Ids: Seq[Long])(using
+      ec: ExecutionContext
+  ): Fox[Map[Long, Vec3Double]] =
+    for {
+      batches <- Fox.serialCombined(level2Ids.grouped(level2PositionsBatchSize).toList) { batch =>
+        for {
+          positionsRequest <- request(attachment, s"${l2CacheUrl(attachment)}/attributes")
+          answer <- positionsRequest.silent
+            .addQueryParam("attribute_names", "rep_coord_nm")
+            .postJsonWithJsonResponse[JsObject, Map[String, PcgLevel2Attributes]](Json.obj("l2_ids" -> batch))
+        } yield answer.flatMap { case (id, attributes) =>
+          for {
+            level2Id <- id.toLongOption
+            position <- attributes.rep_coord_nm
+          } yield level2Id -> Vec3Double(position(0), position(1), position(2))
+        }
+      }
+    } yield batches.flatten.toMap
+
+  private val level2PositionsBatchSize = 2000
+
+  /** Whether the PCG serves our added `node_positions` route (stored supervoxel positions). Asked with no ids. */
+  def servesNodePositions(agglomerateFileKey: AgglomerateFileKey)(using ec: ExecutionContext): Fox[Boolean] =
+    for {
+      positionsRequest <- request(agglomerateFileKey, s"${baseUrl(agglomerateFileKey)}/node_positions")
+      responseBox <- positionsRequest.silentEvenOnFailure
+        .postJsonWithJsonResponse[JsObject, JsObject](Json.obj("node_ids" -> Json.arr()))
+        .shiftBox
+      serves <- responseBox match {
+        case Full(_)                                            => Fox.successful(true)
+        case failure: Failure if looksLikeMissingRoute(failure) => Fox.successful(false)
+        case failure: Failure                                   => failure.toFox
+        case _                                                  => Fox.empty
+      }
+    } yield serves
 
   /** A merge or split, `operation` being PCG's route name. Sent with the token of the person who makes the edit, not
     * with the attachment's credential, because CAVE records who edited.

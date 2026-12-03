@@ -10,12 +10,18 @@ import { uniq } from "lodash-es";
 import { call, put, spawn } from "typed-redux-saga";
 import type { APIMetadataEntry } from "types/api_types";
 import type { Vector3 } from "viewer/constants";
+import { getActiveUnmappedSegmentId } from "viewer/model/accessors/volumetracing_accessor";
 import type {
+  MinCutAgglomerateWithPositionAction,
+  ProofreadMergeAction,
   ToggleSegmentInPartitionAction,
   UndoOrRedoCaveEditAction,
 } from "viewer/model/actions/proofread_actions";
 import { setMappingDataAction } from "viewer/model/actions/settings_actions";
-import { setActiveCellAction } from "viewer/model/actions/volumetracing_actions";
+import {
+  type SetActiveCellAction,
+  setActiveCellAction,
+} from "viewer/model/actions/volumetracing_actions";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select } from "viewer/model/sagas/effect_generators";
 import type { Mapping, VolumeTracing } from "viewer/store";
@@ -105,14 +111,14 @@ export function* performCaveEdit(
   sourceInfo: IdInfoOpt,
   targetInfo: IdInfoOpt,
   ctx: OperationContext,
-): Saga<void> {
+): Saga<boolean> {
   if (sourceInfo.position == null || targetInfo.position == null) {
     // The 3D viewport doesn't provide the positions, and looking them up fails on the large
     // chunks of CAVE graphs.
     Toast.warning(missingPositionMessage(operation));
-    return;
+    return false;
   }
-  yield* call(
+  return yield* call(
     sendCaveEdit,
     operation,
     preparation,
@@ -134,13 +140,90 @@ export function* performCaveEdit(
   );
 }
 
-// Positions at which segments were added to the partitions of the partitioned min-cut, by segment id.
-const partitionSegmentPositions = new Map<bigint, Vector3>();
+/*
+ * Where segments were clicked, by segment id: when they were added to a partition of the partitioned
+ * min-cut, or selected as the active segment in the 3D viewport. Neither keeps a position otherwise.
+ * In the 3D viewport, the segment is a mesh chunk of a CAVE mesh, i.e. a graph node that need not be
+ * a supervoxel, and the position is the clicked point on the mesh. CAVE then takes the node's
+ * supervoxel closest to that point.
+ */
+const clickPositionsBySegmentId = new Map<bigint, Vector3>();
 
-export function rememberPartitionSegmentPosition(action: ToggleSegmentInPartitionAction): void {
-  if (action.position != null) {
-    partitionSegmentPositions.set(action.unmappedSegmentId, action.position);
+export function rememberClickPosition(
+  action: ToggleSegmentInPartitionAction | SetActiveCellAction,
+) {
+  if (action.type === "TOGGLE_SEGMENT_IN_PARTITION" && action.position != null) {
+    clickPositionsBySegmentId.set(action.unmappedSegmentId, action.position);
   }
+  if (
+    action.type === "SET_ACTIVE_CELL" &&
+    action.activeUnmappedSegmentId != null &&
+    action.activeUnmappedSegmentPosition != null
+  ) {
+    clickPositionsBySegmentId.set(
+      action.activeUnmappedSegmentId,
+      action.activeUnmappedSegmentPosition,
+    );
+  }
+}
+
+/*
+ * A merge or split in the 3D viewport: between the active unmapped segment (selected by ctrl-clicking
+ * a mesh) and the mesh piece the context menu was opened on.
+ */
+export function* performCaveEditFrom3DViewport(
+  operation: "merge" | "split",
+  preparation: Preparation,
+  action: ProofreadMergeAction | MinCutAgglomerateWithPositionAction,
+  ctx: OperationContext,
+): Saga<void> {
+  const { volumeTracing } = preparation;
+  const sourceSegmentId = yield* select((state) =>
+    getActiveUnmappedSegmentId(state, volumeTracing),
+  );
+  const sourcePosition =
+    sourceSegmentId != null ? clickPositionsBySegmentId.get(sourceSegmentId) : undefined;
+  const {
+    segmentId: targetSegmentId,
+    agglomerateId: targetAgglomerateId,
+    meshClickPosition,
+  } = action;
+  if (
+    sourceSegmentId == null ||
+    sourcePosition == null ||
+    targetSegmentId == null ||
+    targetAgglomerateId == null ||
+    meshClickPosition == null
+  ) {
+    Toast.warning(
+      `To ${operation} in the 3D viewport, first select a piece of a mesh by ctrl-clicking it, then use the context menu on the other piece.`,
+    );
+    return;
+  }
+  const sourceAgglomerateId = volumeTracing.activeCellId;
+  const isSameAgglomerate = sourceAgglomerateId === targetAgglomerateId;
+  if (operation === "merge" && isSameAgglomerate) {
+    Toast.error(`Both pieces already belong to agglomerate ${sourceAgglomerateId}.`);
+    return;
+  }
+  if (operation === "split" && (!isSameAgglomerate || sourceSegmentId === targetSegmentId)) {
+    Toast.error("To split, select two different pieces of the same agglomerate.");
+    return;
+  }
+  yield* call(
+    sendCaveEdit,
+    operation,
+    preparation,
+    [{ segmentId: sourceSegmentId, position: sourcePosition, agglomerateId: sourceAgglomerateId }],
+    [
+      {
+        segmentId: targetSegmentId,
+        position: meshClickPosition,
+        agglomerateId: targetAgglomerateId,
+      },
+    ],
+    ctx,
+  );
 }
 
 // A split between several segments per side (the partitioned min-cut). CAVE cuts between all of
@@ -154,7 +237,7 @@ export function* performCaveMultiSplit(
   const toPoints = (segmentIds: bigint[]): CaveEditPointWithAgglomerate[] | null => {
     const points = segmentIds.map((segmentId) => ({
       segmentId,
-      position: partitionSegmentPositions.get(segmentId),
+      position: clickPositionsBySegmentId.get(segmentId),
       agglomerateId: lookupAgglomerateId(preparation.activeMapping, segmentId, 0n),
     }));
     return points.every((point) => point.position != null)
@@ -199,11 +282,11 @@ function* sendCaveEdit(
   sources: CaveEditPointWithAgglomerate[],
   sinks: CaveEditPointWithAgglomerate[],
   ctx: OperationContext,
-): Saga<void> {
+): Saga<boolean> {
   const { volumeTracing } = preparation;
   const target = yield* call(getCaveEditTarget, volumeTracing);
   if (target == null) {
-    return;
+    return false;
   }
   let result: CaveEditResult;
   try {
@@ -220,7 +303,7 @@ function* sendCaveEdit(
   } catch (error) {
     Toast.error(describeCaveRefusal(operation, getCaveErrorMessage(error)));
     console.error(error);
-    return;
+    return false;
   }
   console.log(`[Proofreading] CAVE ${operation}`, result);
   getHistory(volumeTracing.tracingId).recordEdit({
@@ -237,6 +320,7 @@ function* sendCaveEdit(
     target,
     ctx,
   );
+  return true;
 }
 
 export function* performCaveUndoOrRedo(

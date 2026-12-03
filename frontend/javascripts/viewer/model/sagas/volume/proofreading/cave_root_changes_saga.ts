@@ -29,6 +29,7 @@ import type { AgglomerateChangeItem } from "./proofreading_types";
 import { refreshProofreadingSegmentsAndMeshes } from "./segment_and_mesh_refresh_sagas";
 
 const POLL_INTERVAL_MS = 10 * 1000;
+const FAILED_POLL_PAUSE_MS = 60 * 1000;
 // When watching starts, edits of the last hour are looked at, too (the datastore looks back at most
 // that far). This catches agglomerates that were retired while the annotation was closed.
 const INITIAL_LOOK_BACK_MS = 60 * 60 * 1000;
@@ -85,7 +86,9 @@ export function* watchCaveRootChanges(): Saga<void> {
         yield* put(refreshExpiredCaveAgglomeratesAction(volumeTracing.tracingId, shownExpiredIds));
       }
     } catch (error) {
+      // E.g. a frozen public version of a graph refuses to list edits after its own time.
       console.warn("[Proofreading] Could not check the CAVE graph for edits by others.", error);
+      yield* delay(FAILED_POLL_PAUSE_MS);
     }
   }
 }

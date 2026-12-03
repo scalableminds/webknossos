@@ -99,7 +99,7 @@ class AgglomerateService @Inject() (
       }
     } yield data
 
-  def generateTreeAsSkeleton(agglomerateFileKey: AgglomerateFileKey, agglomerateId: Long)(using
+  def generateTreeAsSkeleton(agglomerateFileKey: AgglomerateFileKey, agglomerateId: Long, voxelSize: VoxelSize)(using
       ec: ExecutionContext,
       tc: TokenContext
   ): Fox[SkeletonTracing] =
@@ -111,7 +111,7 @@ class AgglomerateService @Inject() (
         case LayerAttachmentDataformat.hdf5 =>
           hdf5AgglomerateService.generateTree(agglomerateFileKey, agglomerateId).toFox
         case LayerAttachmentDataformat.pcg =>
-          pcgAgglomerateService.generateTree(agglomerateFileKey, agglomerateId)
+          pcgAgglomerateService.generateTree(agglomerateFileKey, agglomerateId, voxelSize)
         case _ => unsupportedDataFormat(agglomerateFileKey)
       }
       _ = if (Instant.since(before) > (100 milliseconds)) {

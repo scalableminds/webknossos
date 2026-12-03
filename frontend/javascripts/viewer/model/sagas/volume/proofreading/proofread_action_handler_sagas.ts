@@ -36,11 +36,14 @@ import {
   subscribeToAnnotationMutexInLiveCollab,
   syncAndUpdatePostProcessingInfo,
 } from "./backend_sync_helper_sagas";
-import { performCaveEdit, performCaveMultiSplit } from "./cave_edit_sagas";
+import {
+  performCaveEdit,
+  performCaveEditFrom3DViewport,
+  performCaveMultiSplit,
+} from "./cave_edit_sagas";
 import { performCutFromNeighbors, performMinCut } from "./cut_operation_helper_sagas";
 import { splitAgglomerateInMapping, updateMappingWithMerge } from "./local_mapping_update_sagas";
 import {
-  CAVE_OPERATION_NOT_SUPPORTED,
   gatherInfoForOperation,
   getAgglomerateInfos,
   getPositionForSegmentId,
@@ -267,7 +270,7 @@ export function* handleProofreadMerge(action: ProofreadMergeAction, ctx: Operati
   const preparation = yield* call(prepareSplitOrMerge, false, ctx, true);
   if (!preparation) return;
   if (preparation.isCaveMapping && action.position == null) {
-    Toast.warning(CAVE_OPERATION_NOT_SUPPORTED);
+    yield* call(performCaveEditFrom3DViewport, "merge", preparation, action, ctx);
     return;
   }
 
@@ -406,7 +409,7 @@ export function* handleMinCutAgglomerate(
   const preparation = yield* call(prepareSplitOrMerge, false, ctx, true);
   if (!preparation) return;
   if (preparation.isCaveMapping && action.position == null) {
-    Toast.warning(CAVE_OPERATION_NOT_SUPPORTED);
+    yield* call(performCaveEditFrom3DViewport, "split", preparation, action, ctx);
     return;
   }
 

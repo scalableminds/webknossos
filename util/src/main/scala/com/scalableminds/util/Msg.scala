@@ -903,6 +903,10 @@ object Msg {
       // (PUT /api/user/caveToken).
       val caveTokenUnavailable: String = "WEBKNOSSOS did not provide your CAVE token for this edit."
       val mergeNeedsTwoPoints: String = "A merge in a CAVE graph joins exactly two supervoxels."
+      def singleLevel2Node(agglomerateId: Long): String =
+        s"Agglomerate $agglomerateId lies within one chunk of the CAVE graph, so it has no level-2 graph to show as a tree."
+      val noLevel2Positions: String =
+        "This CAVE deployment has no L2 cache, which provides the node positions of agglomerate skeletons."
       val splitNeedsBothSides: String = "A split in a CAVE graph needs at least one supervoxel on each side."
       def chunkMappingNotPaired(valueCount: Int, chunk: String): String =
         s"PCG returned $valueCount values for chunk $chunk, which is not a list of pairs"

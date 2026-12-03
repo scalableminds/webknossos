@@ -160,7 +160,8 @@ class DataSourceController @Inject() (
         agglomerateFileKey <- agglomerateService.lookUpAgglomerateFileKey(dataSource.id, dataLayer, mappingName)
         skeleton <- agglomerateService.generateTreeAsSkeleton(
           agglomerateFileKey,
-          agglomerateId
+          agglomerateId,
+          dataSource.scale
         ) ?~> Msg.AgglomerateTree.failed
       } yield Ok(skeleton.toByteArray).as(protobufMimeType)
     }

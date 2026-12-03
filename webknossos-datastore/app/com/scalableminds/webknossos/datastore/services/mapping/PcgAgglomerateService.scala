@@ -315,7 +315,24 @@ class PcgAgglomerateService @Inject() (
       affinities = if (includeAffinities) response.affinities else Seq.empty
     )
 
-  def generateTree(agglomerateFileKey: AgglomerateFileKey, agglomerateId: Long)(using
+  /** The agglomerate as a skeleton tree. A PCG that stores supervoxel positions (our `node_positions` route) gets one
+    * node per supervoxel. A CAVE deployment stores none; it gets one node per level-2 node instead, placed by CAVE's L2
+    * cache. That also keeps large agglomerates small enough for a tree (fly_v26: 3,627 level-2 nodes for 147,860
+    * supervoxels). Edits made in such a tree address the supervoxel at a node's position.
+    */
+  def generateTree(agglomerateFileKey: AgglomerateFileKey, agglomerateId: Long, voxelSize: VoxelSize)(using
+      ec: ExecutionContext
+  ): Fox[SkeletonTracing] =
+    for {
+      servesNodePositions <- nodePositionsServedCache.getOrLoad(agglomerateFileKey, pcgClient.servesNodePositions)
+      tree <-
+        if (servesNodePositions) generateSupervoxelTree(agglomerateFileKey, agglomerateId)
+        else generateLevel2Tree(agglomerateFileKey, agglomerateId, voxelSize)
+    } yield tree
+
+  private lazy val nodePositionsServedCache: AlfuCache[AgglomerateFileKey, Boolean] = AlfuCache(maxCapacity = 100)
+
+  private def generateSupervoxelTree(agglomerateFileKey: AgglomerateFileKey, agglomerateId: Long)(using
       ec: ExecutionContext
   ): Fox[SkeletonTracing] =
     for {
@@ -327,24 +344,60 @@ class PcgAgglomerateService @Inject() (
       // No volume-scan fallback, for the same reason as in generateAgglomerateGraph.
       positions <- pcgClient.postNodePositions(agglomerateFileKey, segmentIds)
       _ <- Fox.fromBool(segmentIds.isEmpty || positions.nonEmpty) ?~> Msg.AgglomerateFile.Pcg.positionsNotStored
-      nodeIdStartAtOneOffset = 1
-      // PCG's subgraph edges name supervoxels; skeleton edges name node indices.
-      indexBySegmentId = segmentIds.iterator.zipWithIndex.map { case (id, idx) =>
-        id -> (idx + nodeIdStartAtOneOffset)
-      }.toMap
-      nodes = segmentIds.indices.map { idx =>
-        NodeDefaults.createInstance.copy(
-          id = idx + nodeIdStartAtOneOffset,
-          position = positionProtoFromMap(positions, segmentIds(idx))
+      edges <- tryo(response.edges.map(edge => (edge(0), edge(1)))).toFox
+    } yield agglomerateSkeleton(agglomerateFileKey, agglomerateId, segmentIds, positions, edges)
+
+  private def generateLevel2Tree(agglomerateFileKey: AgglomerateFileKey, agglomerateId: Long, voxelSize: VoxelSize)(
+      using ec: ExecutionContext
+  ): Fox[SkeletonTracing] =
+    for {
+      edges <- pcgClient.getLevel2Graph(agglomerateFileKey, agglomerateId)
+      level2Ids = edges.flatMap { case (a, b) => Seq(a, b) }.distinct
+      // An agglomerate within one chunk has a single level-2 node and therefore no edges to list.
+      _ <- Fox.fromBool(level2Ids.nonEmpty) ?~> Msg.AgglomerateFile.Pcg.singleLevel2Node(agglomerateId)
+      edgeLimit = config.Datastore.AgglomerateTree.maxEdges
+      _ <- Fox.fromBool(level2Ids.length <= edgeLimit) ?~>
+        Msg.AgglomerateGraph.tooManyNodes(level2Ids.length, edgeLimit)
+      positionsInNanometres <- pcgClient.getLevel2Positions(agglomerateFileKey.attachment, level2Ids) ?~>
+        Msg.AgglomerateFile.Pcg.noLevel2Positions
+      nanometres = voxelSize.toNanometer
+      positions = positionsInNanometres.view.mapValues { position =>
+        Vec3Int(
+          (position.x / nanometres.x).round.toInt,
+          (position.y / nanometres.y).round.toInt,
+          (position.z / nanometres.z).round.toInt
         )
-      }
-      treeEdges <- tryo(response.edges.flatMap { e =>
-        for {
-          source <- indexBySegmentId.get(e(0))
-          target <- indexBySegmentId.get(e(1))
-        } yield Edge(source = source, target = target)
-      }).toFox
-    } yield SkeletonTracingDefaults.createInstance.copy(trees =
+      }.toMap
+      // Nodes the L2 cache doesn't know yet (it adds new ones in the background) are left out.
+      placedIds = level2Ids.filter(positions.contains)
+      placedEdges = edges.filter { case (a, b) => positions.contains(a) && positions.contains(b) }
+    } yield agglomerateSkeleton(agglomerateFileKey, agglomerateId, placedIds, positions, placedEdges)
+
+  private def agglomerateSkeleton(
+      agglomerateFileKey: AgglomerateFileKey,
+      agglomerateId: Long,
+      nodeIds: Seq[Long],
+      positions: Map[Long, Vec3Int],
+      edges: Seq[(Long, Long)]
+  ): SkeletonTracing = {
+    val nodeIdStartAtOneOffset = 1
+    // PCG's edges name graph nodes; skeleton edges name node indices.
+    val indexByNodeId = nodeIds.iterator.zipWithIndex.map { case (id, idx) =>
+      id -> (idx + nodeIdStartAtOneOffset)
+    }.toMap
+    val nodes = nodeIds.indices.map { idx =>
+      NodeDefaults.createInstance.copy(
+        id = idx + nodeIdStartAtOneOffset,
+        position = positionProtoFromMap(positions, nodeIds(idx))
+      )
+    }
+    val treeEdges = edges.flatMap { case (a, b) =>
+      for {
+        source <- indexByNodeId.get(a)
+        target <- indexByNodeId.get(b)
+      } yield Edge(source = source, target = target)
+    }
+    SkeletonTracingDefaults.createInstance.copy(trees =
       Seq(
         Tree(
           treeId = math.abs(agglomerateId.toInt), // used only to deterministically select tree color
@@ -358,6 +411,7 @@ class PcgAgglomerateService @Inject() (
         )
       )
     )
+  }
 
   private def positionProtoFromMap(positions: Map[Long, Vec3Int], segmentId: Long): Vec3IntProto =
     positions.get(segmentId) match {
@@ -638,12 +692,15 @@ class PcgAgglomerateService @Inject() (
     * every CAVE graph whose roots were looked up in the last `graphWatchTime` is asked every `tickerInterval` which
     * roots were retired since the last check (`delta_roots`), and its cached lookups are dropped if any were. This also
     * covers viewers that don't poll `rootChangesSince`, e.g. the dataset view. A graph that is no longer watched loses
-    * its cached lookups, because edits made while it is not watched would go unnoticed.
+    * its cached lookups, because edits made while it is not watched would go unnoticed. After a failed check, the graph
+    * is not asked again for `failedCheckPause`: a frozen public version of a graph (e.g. minnie65_public) refuses
+    * `delta_roots` for times after its own.
     */
-  private case class GraphWatch(lastUsed: Instant, checkedUntil: Instant)
+  private case class GraphWatch(lastUsed: Instant, checkedUntil: Instant, pausedUntil: Option[Instant] = None)
 
   private val watchedGraphs = new ConcurrentHashMap[AgglomerateFileKey, GraphWatch]()
   private val graphWatchTime = 10.minutes
+  private val failedCheckPause = 5.minutes
 
   override protected def tickerInterval: FiniteDuration = 10.seconds
 
@@ -660,19 +717,28 @@ class PcgAgglomerateService @Inject() (
     val (unused, inUse) = watchedGraphs.asScala.toList.partition { case (_, watch) =>
       watch.lastUsed + graphWatchTime < now
     }
+    val due = inUse.filter { case (_, watch) => watch.pausedUntil.forall(_ < now) }
     unused.foreach { case (agglomerateFileKey, _) =>
       watchedGraphs.remove(agglomerateFileKey)
       forgetRootsOf(agglomerateFileKey)
     }
     Fox
-      .serialCombined(inUse) { case (agglomerateFileKey, watch) =>
+      .serialCombined(due) { case (agglomerateFileKey, watch) =>
         pcgClient.getDeltaRoots(agglomerateFileKey, watch.checkedUntil.epochMillis / 1000.0).shiftBox.map {
           case Full(delta) =>
             if (delta.oldRoots.nonEmpty) forgetRootsOf(agglomerateFileKey)
             watchedGraphs.computeIfPresent(agglomerateFileKey, (_, current) => current.copy(checkedUntil = now))
             ()
           case failure =>
-            logger.warn(s"Could not check CAVE graph ${agglomerateFileKey.attachment.name} for edits: $failure")
+            logger.warn(
+              s"Could not check CAVE graph ${agglomerateFileKey.attachment.name} for edits, " +
+                s"pausing for $failedCheckPause: $failure"
+            )
+            watchedGraphs.computeIfPresent(
+              agglomerateFileKey,
+              (_, current) => current.copy(pausedUntil = Some(now + failedCheckPause))
+            )
+            ()
         }
       }
       .map(_ => ())

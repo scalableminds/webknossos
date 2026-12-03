@@ -12,6 +12,7 @@ import {
   getActiveSegmentationTracing,
   getActiveUnmappedSegmentId,
   getSegmentsForLayer,
+  isMeshFileOfCaveMapping,
 } from "viewer/model/accessors/volumetracing_accessor";
 import {
   cutAgglomerateFromNeighborsAction,
@@ -75,11 +76,26 @@ export function useMeshItems(contextInfo: ContextMenuInfo): MenuItemType[] {
   const segmentOrSuperVoxel =
     isProofreadingActive && maybeUnmappedSegmentId != null ? "Supervoxel" : "Segment";
 
+  // A CAVE graph's mesh file is computed for its mapping, but its chunks are graph nodes, which
+  // CAVE accepts for edits together with the clicked position.
+  const isCaveMeshFile = useWkSelector(
+    (state) =>
+      visibleSegmentationLayer != null &&
+      isMeshFileOfCaveMapping(state, visibleSegmentationLayer.name, currentMeshFile),
+  );
+  const isMeshFileUnfitForProofreading = meshFileMappingName != null && !isCaveMeshFile;
+  // In mag-1 voxels, like the positions of clicks in the data viewports.
+  const meshClickPosition =
+    meshIntersectionPosition != null
+      ? V3.floor(V3.divide3(meshIntersectionPosition, voxelSizeFactor))
+      : undefined;
+
   const proofreadingMultiSplitToolActions = useMultiCutToolOptions(
     maybeUnmappedSegmentId ?? NO_SEGMENT_ID,
     clickedMeshId ?? NO_SEGMENT_ID,
     segmentOrSuperVoxel,
     segmentIdLabel,
+    meshClickPosition,
   );
 
   if (
@@ -106,7 +122,7 @@ export function useMeshItems(contextInfo: ContextMenuInfo): MenuItemType[] {
       ? `Cannot ${actionVerb} because the proofreading tool is not active.`
       : maybeUnmappedSegmentId == null
         ? "The mesh wasn't loaded in proofreading mode. Please reload the mesh."
-        : meshFileMappingName != null
+        : isMeshFileUnfitForProofreading
           ? 'This mesh was loaded from a mesh file that was computed for a mapping. Proofreading requires a mesh file that was computed without a mapping. Select one in the mesh settings of the Segments tab or precompute one with the mapping "None".'
           : actionNeedsActiveSegment && activeSegmentMissing
             ? "Select a segment first."
@@ -117,7 +133,7 @@ export function useMeshItems(contextInfo: ContextMenuInfo): MenuItemType[] {
     !isProofreadingActive ||
     activeSegmentMissing ||
     maybeUnmappedSegmentId == null ||
-    meshFileMappingName != null;
+    isMeshFileUnfitForProofreading;
 
   const maybeProofreadingItems: MenuItemType[] = isProofreadingActive
     ? [
@@ -132,7 +148,9 @@ export function useMeshItems(contextInfo: ContextMenuInfo): MenuItemType[] {
             if (maybeUnmappedSegmentId == null) {
               return;
             }
-            return dispatch(proofreadMergeAction(null, maybeUnmappedSegmentId, clickedMeshId));
+            return dispatch(
+              proofreadMergeAction(null, maybeUnmappedSegmentId, clickedMeshId, meshClickPosition),
+            );
           },
           label: (
             <FastTooltip title={getTooltip("merge", true)}>Merge with active segment</FastTooltip>
@@ -151,7 +169,12 @@ export function useMeshItems(contextInfo: ContextMenuInfo): MenuItemType[] {
               return;
             }
             dispatch(
-              minCutAgglomerateWithPositionAction(null, maybeUnmappedSegmentId, clickedMeshId),
+              minCutAgglomerateWithPositionAction(
+                null,
+                maybeUnmappedSegmentId,
+                clickedMeshId,
+                meshClickPosition,
+              ),
             );
           },
           label: (

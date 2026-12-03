@@ -18,7 +18,6 @@ import {
   getLayerPositionAndRenderedZoomStep,
   getSegmentIdsAtPosition,
   handleFloodFillFromGlobalPosition,
-  warnIfMappingIsHiddenByZoomLimit,
 } from "viewer/controller/combinations/volume_handlers";
 import {
   isConcurrentCollaborationMode,
@@ -196,7 +195,6 @@ export function useNoNodeContextMenuOptions(
     if (!visibleSegmentationLayer || globalPosition == null || positionInLayerSpace == null) return;
     // Look the segment id up again instead of using the displayed one: the mapping might have
     // changed since the context menu was opened.
-    if (warnIfMappingIsHiddenByZoomLimit(visibleSegmentationLayer.name)) return;
     let segmentId: bigint;
     try {
       const { positionInLayer, zoomStep } = await getLayerPositionAndRenderedZoomStep(
@@ -306,7 +304,6 @@ export function useNoNodeContextMenuOptions(
       return;
     }
 
-    if (warnIfMappingIsHiddenByZoomLimit(visibleSegmentationLayer.name)) return;
     if (segmentIdAtPosition === NO_SEGMENT_ID) {
       Toast.info("No segment found at the clicked position");
       return;

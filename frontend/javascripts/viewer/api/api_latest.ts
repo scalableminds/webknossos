@@ -1954,8 +1954,8 @@ class DataApi {
    * needed data is loaded), i.e., the mapped id if a mapping is active. Note that mappings
    * aren't rendered if the zoom limit for agglomerate mappings is exceeded (the server doesn't
    * apply them to coarse mags and a locally applied mapping is disabled). The unmapped id is
-   * returned then. Use getUnmappedDataValue to always get the unmapped id.
-   * The parameter respectMapping is deprecated and ignored.
+   * returned then. Pass false for respectMapping (or use getUnmappedDataValue) to get the
+   * unmapped id instead.
    *
    * @example
    * // Return the greyscale value for a bucket
@@ -1978,20 +1978,15 @@ class DataApi {
     respectMapping?: boolean,
     channelIndex: number = 0,
   ): Promise<NumberLike> {
-    if (respectMapping !== undefined) {
-      warnAboutDeprecationOnce(
-        "getDataValue.respectMapping",
-        "The parameter respectMapping of api.data.getDataValue is deprecated and ignored. getDataValue returns the rendered (mapped) segment id. Use api.data.getUnmappedDataValue to get the unmapped segment id.",
-      );
-    }
-    if (!this.model.getLayerByName(layerName).isSegmentation) {
+    const isSegmentation = this.model.getLayerByName(layerName).isSegmentation;
+    if (!isSegmentation || respectMapping === false) {
       return this.readDataValue(
         layerName,
         position,
         _zoomStep,
         additionalCoordinates,
         channelIndex,
-        false,
+        isSegmentation,
       );
     }
     return this.readMappedSegmentId(

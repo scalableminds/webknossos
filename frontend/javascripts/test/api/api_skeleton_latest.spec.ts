@@ -360,6 +360,9 @@ describe("API Skeleton", () => {
         unmappedId: null,
         mappedId: BigInt(agglomerateId),
       });
+      expect(await api.data.getDataValue("segmentation", position, 0, null, false)).toBe(
+        unmappedId,
+      );
     });
 
     it<WebknossosTestContext>("getUnmappedDataValue should read the loaded bucket of a mag to which the server doesn't apply the mapping", async (context) => {
@@ -402,13 +405,15 @@ describe("API Skeleton", () => {
       ]);
     });
 
-    it<WebknossosTestContext>("getDataValue should warn that respectMapping is deprecated", async (context) => {
+    it<WebknossosTestContext>("getDataValue should return the unmapped id only if respectMapping is false", async (context) => {
       const { api } = context;
       mockBucketRequests(context);
-      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-      await api.data.getDataValue("segmentation", position, 0, null, false);
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("respectMapping"));
-      warnSpy.mockRestore();
+      api.data.setMapping("segmentation", { [unmappedId]: 7 });
+      expect(await api.data.getDataValue("segmentation", position, 0)).toBe(7);
+      expect(await api.data.getDataValue("segmentation", position, 0, null, true)).toBe(7);
+      expect(await api.data.getDataValue("segmentation", position, 0, null, false)).toBe(
+        unmappedId,
+      );
     });
 
     it<WebknossosTestContext>("getMappedDataValue should be deprecated and return the mapped id even if the zoom limit is exceeded", async (context) => {

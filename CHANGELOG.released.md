@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Calendar Versioning](http://calver.org/) `0Y.0M.MICRO`.
 For upgrade instructions, please check the [migration guide](MIGRATIONS.released.md).
 
+## [26.12.1](https://github.com/scalableminds/webknossos/releases/tag/26.12.1) - 2026-12-03
+[Commits](https://github.com/scalableminds/webknossos/compare/26.12.0...26.12.1)
+
+### Fixed
+- Fixed that holding two keyboard shortcuts at the same time only triggered one of them. For example, holding D or F while also holding an arrow key moves diagonally again, as does holding two arrow keys. [c6ea14e](https://github.com/scalableminds/webknossos/commit/c6ea14e3a7f3db3bc4b7ee884e5248b6bdf1aafb) ([mono#201](https://github.com/scalableminds/mono/pull/201))
+
 ## [26.12.0](https://github.com/scalableminds/webknossos/releases/tag/26.12.0) - 2026-12-01
 [Commits](https://github.com/scalableminds/webknossos/compare/26.11.1...26.12.0)
 

@@ -6,6 +6,23 @@ See `MIGRATIONS.unreleased.md` for the changes which are not yet part of an offi
 This project adheres to [Calendar Versioning](http://calver.org/) `0Y.0M.MICRO`.
 User-facing changes are documented in the [changelog](CHANGELOG.released.md).
 
+## [26.12.0](https://github.com/scalableminds/webknossos/releases/tag/26.12.0) - 2026-12-01
+[Commits](https://github.com/scalableminds/webknossos/compare/26.11.1...26.12.0)
+
+- New FossilDB version `0.1.47` (`master__566` on Docker Hub) is recommended. Existing databases are opened without a migration; old snappy files stay readable and are converted when compactions rewrite them. To convert all data at once, run `CompactAllData` (heavy disk I/O, needs free disk space for the rewritten files; the database stays available). FossilDB now uses up to 512 MB more memory for its block cache, configurable via `--blockCacheSizeMB`. Neither the compression change nor the block cache applies if FossilDB is started with `--rocksOptionsFile`.
+- Ad-hoc meshing requires the datastore and tracingstore to be updated to this release as well. Older datastores and tracingstores return meshes in a format the new frontend no longer reads.
+- FossilDB now needs to be opened with additional column families `annotationBookmarks` and `annotationBookmarkThumbnails`.
+
+### Postgres Evolutions
+- [188-job-query-indices.sql](schema/evolutions/188-job-query-indices.sql)
+- [189-open-source-enterprise-plans.sql](schema/evolutions/189-open-source-enterprise-plans.sql)
+- [190-partners.sql](schema/evolutions/190-partners.sql)
+- [191-alignment-projects.sql](schema/evolutions/191-alignment-projects.sql)
+- [192-notified-email-thresholds.sql](schema/evolutions/192-notified-email-thresholds.sql)
+- [194-bookmark-id-domain.sql](schema/evolutions/194-bookmark-id-domain.sql)
+- [195-natural-sort-collation.sql](schema/evolutions/195-natural-sort-collation.sql)
+- [196-voxelytics-artifacts-storage-path.sql](schema/evolutions/196-voxelytics-artifacts-storage-path.sql)
+
 ## [26.11.1](https://github.com/scalableminds/webknossos/releases/tag/26.11.1) - 2026-10-29
 [Commits](https://github.com/scalableminds/webknossos/compare/26.11.0...26.11.1)
 

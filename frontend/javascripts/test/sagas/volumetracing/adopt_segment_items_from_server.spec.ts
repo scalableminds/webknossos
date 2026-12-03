@@ -73,6 +73,25 @@ describe("adoptSegmentItemsFromServer", () => {
     expect(getVolumeTracing().segments.has(4242n)).toBe(true);
   });
 
+  it<WebknossosTestContext>("adopts volumeBucketDataHasChanged without queueing update actions", async ({
+    api,
+  }) => {
+    // The import writes buckets on the server, which therefore sets the flag.
+    const tracingBeforeImport = { ...getVolumeTracing(), volumeBucketDataHasChanged: false };
+    const serverTracing: VolumeTracing = {
+      ...tracingBeforeImport,
+      volumeBucketDataHasChanged: true,
+    };
+    expect(getVolumeTracing().volumeBucketDataHasChanged).not.toBe(true);
+
+    adoptSegmentItemsFromServer([tracingBeforeImport], [serverTracing]);
+
+    expect(getVolumeTracing().volumeBucketDataHasChanged).toBe(true);
+    // The server already knows the flag, so nothing must be sent back.
+    await api.tracing.save();
+    expect(Store.getState().save.queue).toEqual([]);
+  });
+
   it<WebknossosTestContext>("keeps local segment edits that were made during the import", async () => {
     const tracingBeforeImport = getVolumeTracing();
     const serverTracing: VolumeTracing = {

@@ -371,7 +371,11 @@ case class ImportVolumeDataVolumeAction(
     this.copy(actionTracingId = newTracingId)
 
   override def applyOn(tracing: VolumeTracing): VolumeTracing = {
-    val withLargestSegmentId = tracing.copy(largestSegmentId = largestSegmentId.map(_.toLong))
+    // The import writes buckets to the tracing (see VolumeTracingService.importVolumeData), so the bucket data counts
+    // as changed. Unlike other bucket-mutating actions, the frontend doesn't send a separate
+    // UpdateVolumeBucketDataHasChangedVolumeAction for imports.
+    val withLargestSegmentId =
+      tracing.copy(largestSegmentId = largestSegmentId.map(_.toLong), volumeBucketDataHasChanged = Some(true))
     importedSegmentItems match {
       case None        => withLargestSegmentId
       case Some(items) =>

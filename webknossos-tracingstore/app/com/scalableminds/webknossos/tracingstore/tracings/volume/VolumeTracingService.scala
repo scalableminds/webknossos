@@ -19,7 +19,7 @@ import com.scalableminds.webknossos.datastore.dataformats.wkw.WKWDataFormatHelpe
 import com.scalableminds.webknossos.datastore.geometry.NamedBoundingBoxProto
 import com.scalableminds.webknossos.datastore.helpers.ProtoGeometryConversions
 import com.scalableminds.webknossos.datastore.models.*
-import com.scalableminds.webknossos.datastore.models.datasource.{AdditionalAxis, ElementClass}
+import com.scalableminds.webknossos.datastore.models.datasource.{AdditionalAxis, DataSourceId, ElementClass}
 import com.scalableminds.webknossos.datastore.models.requests.DataServiceDataRequest
 import com.scalableminds.webknossos.datastore.services.*
 import com.scalableminds.webknossos.datastore.services.mesh.{
@@ -84,6 +84,13 @@ class VolumeTracingService @Inject() (
 
   adHocMeshServiceHolder.tracingStoreAdHocMeshConfig = (binaryDataService, 30 seconds, 1)
   val adHocMeshService: AdHocMeshService = adHocMeshServiceHolder.tracingStoreAdHocMeshService
+
+  // The cached bucket providers hold the tracing state (e.g. the mapping name that is applied to fallback data) of the
+  // request that created them. Call this when such state changed. Note that this only affects this tracingstore
+  // instance, other instances keep their providers until they expire (see bucketProviderCacheTimeToLive).
+  // The dummy data source id matches DataServiceRequest.dataSourceIdOrVolumeDummy.
+  def clearBucketProviderCache(tracingId: String): Unit =
+    binaryDataService.clearBucketProviders(DataSourceId("VolumeTracing", tracingId))
 
   // (annotationId, fallbackLayerNameOpt, userTokenOpt) → remoteFallbackLayerOpt
   private val fallbackLayerCache: AlfuCache[(ObjectId, Option[String], Option[String]), Option[RemoteFallbackLayer]] =

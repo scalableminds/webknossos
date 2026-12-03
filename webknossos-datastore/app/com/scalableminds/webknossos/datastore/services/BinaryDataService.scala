@@ -316,6 +316,10 @@ class BinaryDataService(
       compressed
     }.toFox
 
+  // Drops the cached bucket providers of all layers of the given data source id. Returns the number of dropped providers.
+  def clearBucketProviders(dataSourceId: DataSourceId): Int =
+    bucketProviderCache.clear { case (cachedDataSourceId, _) => cachedDataSourceId == dataSourceId }
+
   def clearCache(organizationId: String, datasetDirectoryName: String, layerName: Option[String]): (Int, Int, Int) = {
     val dataSourceId = DataSourceId(datasetDirectoryName, organizationId)
 

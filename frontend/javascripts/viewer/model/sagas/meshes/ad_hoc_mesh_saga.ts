@@ -313,8 +313,10 @@ function* getUsePositionsFromSegmentIndex(
   volumeTracing: VolumeTracing | null | undefined,
   dataset: StoreDataset,
   layerName: string,
+  useDataStore: boolean,
 ): Saga<boolean> {
-  if (volumeTracing == null) {
+  // If the data store serves the requests, its segment index of the (fallback) layer is relevant.
+  if (volumeTracing == null || useDataStore) {
     return yield* call(
       hasSegmentIndexInDataStoreCached,
       dataset.dataStore.url,
@@ -371,16 +373,28 @@ function* loadFullAdHocMesh(
     } else if (volumeTracing?.hasEditableMapping) {
       // ... or if an editable mapping is active.
       forceUsingDataStore = false;
+    } else if (volumeTracing?.volumeBucketDataHasChanged === false && layer.fallbackLayer != null) {
+      // ... or if the volume data was never modified. Then, the volume layer is identical to its
+      // fallback layer, so the data store can serve the request directly. This saves a hop and
+      // honors the mapping of the request (the tracing store would apply the tracing's mapping
+      // to the fallback data instead). Note that `undefined` (older annotations) is not
+      // treated as unchanged.
+      forceUsingDataStore = true;
     }
 
     // Segment stats can only be used for segmentation layers that have a segment index
-    // and that don't have editable mappings.
-    const usePositionsFromSegmentIndex = yield* call(
-      getUsePositionsFromSegmentIndex,
-      volumeTracing,
-      dataset,
-      layer.name,
-    );
+    // and that don't have editable mappings. The segment index endpoint of the data store treats
+    // every mapping name as an agglomerate file, so it cannot be used with JSON mappings.
+    const isJsonMappingOnDataStore = forceUsingDataStore && meshExtraInfo.mappingType === "JSON";
+    const usePositionsFromSegmentIndex =
+      !isJsonMappingOnDataStore &&
+      (yield* call(
+        getUsePositionsFromSegmentIndex,
+        volumeTracing,
+        dataset,
+        layer.fallbackLayer ?? layer.name,
+        forceUsingDataStore,
+      ));
 
     const layerSourceInfo: LayerSourceInfo = {
       dataset,

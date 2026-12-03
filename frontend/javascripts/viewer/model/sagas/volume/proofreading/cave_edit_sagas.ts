@@ -4,7 +4,7 @@ import {
   getAgglomeratesForSegmentsFromDatastore,
 } from "admin/rest_api";
 import Toast from "libs/toast";
-import { call, put } from "typed-redux-saga";
+import { call, put, spawn } from "typed-redux-saga";
 import type { Vector3 } from "viewer/constants";
 import { setMappingDataAction } from "viewer/model/actions/settings_actions";
 import { setActiveCellAction } from "viewer/model/actions/volumetracing_actions";
@@ -13,6 +13,8 @@ import { select } from "viewer/model/sagas/effect_generators";
 import type { Mapping } from "viewer/store";
 import type { OperationContext } from "../../operation_context_saga";
 import { subscribeToAnnotationMutexInLiveCollab } from "./backend_sync_helper_sagas";
+import { reloadMeshWhileCaveBuildsIt } from "./cave_mesh_reload_saga";
+import { markCaveAgglomeratesAsRetired } from "./cave_retired_agglomerates";
 import {
   relabelAgglomeratesInMapping,
   remapAgglomeratesInMapping,
@@ -72,11 +74,16 @@ export function* performCaveEdit(
       annotationId,
     );
   } catch (error) {
-    Toast.error(`CAVE did not ${operation} the segments: ${getCaveErrorMessage(error)}`);
+    Toast.error(describeCaveRefusal(operation, getCaveErrorMessage(error)));
     console.error(error);
     return;
   }
   console.log(`[Proofreading] CAVE ${operation}`, result);
+  markCaveAgglomeratesAsRetired(volumeTracing.tracingId, [
+    sourceInfo.agglomerateId,
+    targetInfo.agglomerateId,
+    ...result.oldRootIds,
+  ]);
 
   const unsubscribeFromAnnotationMutex = yield* call(
     subscribeToAnnotationMutexInLiveCollab,
@@ -139,6 +146,10 @@ export function* performCaveEdit(
       ],
       ctx,
     );
+    // Detached, so that the edit doesn't wait for it.
+    for (const agglomerateId of new Set([newSourceAgglomerateId, newTargetAgglomerateId])) {
+      yield* spawn(reloadMeshWhileCaveBuildsIt, volumeTracing.tracingId, agglomerateId);
+    }
   } finally {
     if (unsubscribeFromAnnotationMutex) {
       yield* call(unsubscribeFromAnnotationMutex);
@@ -148,6 +159,7 @@ export function* performCaveEdit(
 
 // The datastore passes CAVE's refusal on as the last message of its error chain, e.g.
 // "... Response: 400 '{ "message": "[400]: All supervoxel must belong to the same object." }'".
+// The status prefix ("[400]: ") is dropped.
 export function getCaveErrorMessage(error: unknown): string {
   const messages: Array<Record<string, string>> =
     error != null && typeof error === "object" && "messages" in error
@@ -157,5 +169,31 @@ export function getCaveErrorMessage(error: unknown): string {
   const caveMessage = texts
     .map((text) => text.match(/"message":\s*"([^"]+)"/)?.[1])
     .find((match) => match != null);
-  return caveMessage ?? texts[0] ?? String(error);
+  return (caveMessage ?? texts[0] ?? String(error)).replace(/^\[\d+\]:\s*/, "");
+}
+
+/*
+ * The toast for an edit that CAVE refused. Two refusals come from rules of CAVE that WEBKNOSSOS's own
+ * proofreading doesn't have, so they are explained:
+ * - A split is a min-cut in the part of the graph close to the selected points only. Segments that
+ *   are connected only further away can't be split there.
+ * - A merge of segments that lie more than a few CAVE chunks apart is refused, to protect the shared
+ *   graph from wrong long-range merges.
+ */
+export function describeCaveRefusal(operation: "merge" | "split", caveMessage: string): string {
+  if (caveMessage.includes("not connected through the local graph")) {
+    return (
+      "CAVE did not split the segments. CAVE only cuts close to the two selected points, and there " +
+      "the two segments are not connected: they are connected only further away. Select two points " +
+      "close to where the two parts touch, one on each side."
+    );
+  }
+  if (caveMessage.includes("Chebyshev distance")) {
+    return (
+      "CAVE did not merge the segments, because they are too far apart. CAVE refuses merges of " +
+      "segments that lie more than 3 of its chunks apart, to protect the shared graph from wrong " +
+      "long-range merges. Select two segments closer to each other."
+    );
+  }
+  return `CAVE did not ${operation} the segments: ${caveMessage}`;
 }

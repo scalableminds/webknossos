@@ -8,6 +8,7 @@ import type {
   APIAnnotation,
   APIDataLayer,
   APIDataset,
+  APIMeshFileInfo,
   APISegmentationLayer,
   ServerTracing,
   ServerVolumeTracing,
@@ -1056,6 +1057,25 @@ export function isCaveMappingOfVolumeTracing(
   return (
     attachments?.agglomerates?.find((agglomerate) => agglomerate.name === mappingName)
       ?.dataFormat === "pcg"
+  );
+}
+
+/*
+ * Whether the mesh file holds the meshes of a CAVE graph's agglomerates, i.e. it belongs to the CAVE
+ * mapping of the volume tracing with this layer name. CAVE updates these meshes after every edit, in
+ * the background.
+ */
+export function isMeshFileOfCaveMapping(
+  state: WebknossosState,
+  layerName: string,
+  meshFile: APIMeshFileInfo | null | undefined,
+): boolean {
+  const volumeTracing = getVolumeTracingByLayerName(state.annotation, layerName);
+  return (
+    volumeTracing != null &&
+    meshFile?.mappingName != null &&
+    meshFile.mappingName === volumeTracing.mappingName &&
+    isCaveMappingOfVolumeTracing(state, volumeTracing)
   );
 }
 

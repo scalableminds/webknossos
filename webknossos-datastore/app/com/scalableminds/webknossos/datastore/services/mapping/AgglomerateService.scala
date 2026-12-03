@@ -14,6 +14,7 @@ import com.scalableminds.webknossos.datastore.AgglomerateGraph.{AgglomerateGraph
 import com.scalableminds.webknossos.datastore.DataStoreConfig
 import com.scalableminds.webknossos.datastore.SkeletonTracing.SkeletonTracing
 import com.scalableminds.webknossos.datastore.models.datasource.{DataLayer, DataSourceId, LayerAttachmentDataformat}
+import com.scalableminds.webknossos.datastore.models.VoxelSize
 import com.scalableminds.webknossos.datastore.models.requests.DataServiceDataRequest
 import com.scalableminds.webknossos.datastore.storage.AgglomerateFileKey
 import com.typesafe.scalalogging.LazyLogging
@@ -248,14 +249,18 @@ class AgglomerateService @Inject() (
     }
 
   // Changes the agglomeration itself, which only a CAVE graph supports. Agglomerate files are read-only.
-  def editAgglomerates(agglomerateFileKey: AgglomerateFileKey, edit: PcgEdit, merge: Boolean, editorToken: String)(
-      using ec: ExecutionContext
-  ): Fox[PcgEditResult] =
+  def editAgglomerates(
+      agglomerateFileKey: AgglomerateFileKey,
+      edit: PcgEdit,
+      merge: Boolean,
+      voxelSize: VoxelSize,
+      editorToken: String
+  )(using ec: ExecutionContext): Fox[PcgEditResult] =
     agglomerateFileKey.attachment.dataFormat match {
       case LayerAttachmentDataformat.pcg if merge =>
-        pcgAgglomerateService.mergeSupervoxels(agglomerateFileKey, edit, editorToken)
+        pcgAgglomerateService.mergeSupervoxels(agglomerateFileKey, edit, voxelSize, editorToken)
       case LayerAttachmentDataformat.pcg =>
-        pcgAgglomerateService.splitSupervoxels(agglomerateFileKey, edit, editorToken)
+        pcgAgglomerateService.splitSupervoxels(agglomerateFileKey, edit, voxelSize, editorToken)
       case _ => Fox.failure(Msg.AgglomerateFile.Pcg.editOnlyOnPcg)
     }
 

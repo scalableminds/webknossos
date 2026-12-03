@@ -24,7 +24,7 @@ import com.scalableminds.webknossos.datastore.helpers.{
   SkeletonTracingDefaults,
   UnsignedLong
 }
-import com.scalableminds.webknossos.datastore.models.VoxelPosition
+import com.scalableminds.webknossos.datastore.models.{VoxelPosition, VoxelSize}
 import com.scalableminds.webknossos.datastore.models.datasource.{DataLayer, ElementClass}
 import com.scalableminds.webknossos.datastore.models.requests.{
   Cuboid,
@@ -513,8 +513,8 @@ class PcgAgglomerateService @Inject() (
 
   /** The two write operations. They change the graph for everyone who reads it, which in CAVE also means people outside
     * WEBKNOSSOS. PCG addresses what to edit by a node id plus a point in nanometres, from which it re-derives the
-    * supervoxel, so each supervoxel needs a position it occupies. Positions are in mag-1 voxels of the layer, which
-    * must be PCG's finest scale (true for the datasets the graphene explorer creates).
+    * supervoxel, so each supervoxel needs a position it occupies. Positions are in mag-1 voxels of the dataset and are
+    * converted with the dataset's voxel size, so the dataset's mag 1 may be finer than PCG's supervoxel volume.
     *
     * Neither input root id survives an edit: a merge of A and B yields a new C, a split of A yields two new ids. The
     * cached supervoxel -> root lookups of the graph are dropped. Leaves and meshes are cached per root id and stay
@@ -523,40 +523,35 @@ class PcgAgglomerateService @Inject() (
   def mergeSupervoxels(
       agglomerateFileKey: AgglomerateFileKey,
       edit: PcgEdit,
+      voxelSize: VoxelSize,
       editorToken: String
-  )(using ec: ExecutionContext): Fox[PcgEditResult] =
-    for {
-      info <- graphInfo(agglomerateFileKey)
-      body = Json.arr(
-        editNode(info, edit.segmentId1.toLong, edit.position1),
-        editNode(info, edit.segmentId2.toLong, edit.position2)
-      )
-      result <- postEdit(agglomerateFileKey, "merge", body, edit, editorToken)
-    } yield result
+  )(using ec: ExecutionContext): Fox[PcgEditResult] = {
+    val body = Json.arr(
+      editNode(voxelSize, edit.segmentId1.toLong, edit.position1),
+      editNode(voxelSize, edit.segmentId2.toLong, edit.position2)
+    )
+    postEdit(agglomerateFileKey, "merge", body, edit, editorToken)
+  }
 
   /** PCG cuts the graph between sources and sinks (min cut). WEBKNOSSOS gives one point per side. */
   def splitSupervoxels(
       agglomerateFileKey: AgglomerateFileKey,
       edit: PcgEdit,
+      voxelSize: VoxelSize,
       editorToken: String
-  )(using ec: ExecutionContext): Fox[PcgEditResult] =
-    for {
-      info <- graphInfo(agglomerateFileKey)
-      body = Json.obj(
-        "sources" -> Json.arr(editNode(info, edit.segmentId1.toLong, edit.position1)),
-        "sinks" -> Json.arr(editNode(info, edit.segmentId2.toLong, edit.position2))
-      )
-      result <- postEdit(agglomerateFileKey, "split", body, edit, editorToken)
-    } yield result
+  )(using ec: ExecutionContext): Fox[PcgEditResult] = {
+    val body = Json.obj(
+      "sources" -> Json.arr(editNode(voxelSize, edit.segmentId1.toLong, edit.position1)),
+      "sinks" -> Json.arr(editNode(voxelSize, edit.segmentId2.toLong, edit.position2))
+    )
+    postEdit(agglomerateFileKey, "split", body, edit, editorToken)
+  }
 
   // `[node id, x, y, z]` with the position in nanometres. Numbers, not strings: PCG divides them by its resolution.
-  private def editNode(info: PcgGraphInfo, segmentId: Long, position: Vec3Int): JsArray =
-    Json.arr(
-      segmentId,
-      position.x * info.resolution(0),
-      position.y * info.resolution(1),
-      position.z * info.resolution(2)
-    )
+  private def editNode(voxelSize: VoxelSize, segmentId: Long, position: Vec3Int): JsArray = {
+    val nanometres = voxelSize.toNanometer
+    Json.arr(segmentId, position.x * nanometres.x, position.y * nanometres.y, position.z * nanometres.z)
+  }
 
   private def postEdit(
       agglomerateFileKey: AgglomerateFileKey,

@@ -295,6 +295,9 @@ class AnnotationTransactionService @Inject() (
       _ = stats.count("eagerUpdateBucketActions", eagerUpdateBucketActions.length)
       _ <- assertNoInvalidUpdateGroupCombinations(updateActionGroup, eagerUpdateBucketActions)
       _ <- assertNoChunkedGraphMappingIsMadeEditable(annotationId, updateActionGroup)
+      _ <- Fox.runIf(updateActionGroup.actions.exists(_.isInstanceOf[RevertToVersionAnnotationAction]))(
+        annotationService.assertNoChunkedGraphMappingIsUsed(annotationId)
+      )
       bookmarkThumbnailActions = updateActionGroup.actions.collect { case a: BookmarkThumbnailUpdateAction => a }
       _ <- assertValidBookmarkThumbnailSavedAtVersions(
         annotationId,
@@ -365,8 +368,8 @@ class AnnotationTransactionService @Inject() (
       ) ?~> "Cannot mix eager bucket mutating actions with lazily applied bucket mutating actions in the same update group"
     } yield ()
 
-  /* A chunkedgraph (PCG) mapping cannot be proofread in WEBKNOSSOS, so making one editable is refused here, before the
-     group is stored. Refusing it when the action is applied would come too late: the stored action would then fail on
+  /* A chunkedgraph (PCG) mapping is proofread without an editable mapping (edits go to CAVE directly), so making one
+     editable is refused here, before the group is stored. Refusing it when the action is applied would come too late: the stored action would then fail on
      every later load of the annotation.
      The base mapping is the one the volume tracing has right before the action, as in TSAnnotationService.addEditableMapping,
      so earlier mapping name changes of the same group are taken into account. */

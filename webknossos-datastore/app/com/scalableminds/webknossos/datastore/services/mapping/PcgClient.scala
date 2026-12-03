@@ -6,7 +6,7 @@ import com.scalableminds.util.box.{Failure, Full}
 import com.scalableminds.util.geometry.Vec3Int
 import com.scalableminds.util.tools.Fox
 import com.scalableminds.util.tools.Fox.toFox
-import com.scalableminds.util.tools.JsonAutoFormat
+import com.scalableminds.util.tools.{JsonAutoFormat, JsonHelper}
 import com.scalableminds.webknossos.datastore.models.datasource.LayerAttachment
 import com.scalableminds.webknossos.datastore.rpc.{RPC, RPCRequest}
 import com.scalableminds.webknossos.datastore.services.DSRemoteWebknossosClient
@@ -48,15 +48,13 @@ object PcgChunkMapping {
 }
 
 /** The part of PCG's `info` that describes how a node id encodes a position: how many bits name the layer, how many
-  * name each axis at that layer, and what voxel box a chunk covers. `resolution` is the nanometres per voxel of the
-  * supervoxel volume's finest scale, which PCG's edit routes divide positions by.
+  * name each axis at that layer, and what voxel box a chunk covers.
   */
 case class PcgGraphInfo(
     layerIdBits: Int,
     bitsPerDim: Map[Int, Int],
     chunkSize: Vec3Int,
-    chunkGridOrigin: Vec3Int,
-    resolution: Seq[Double]
+    chunkGridOrigin: Vec3Int
 )
 
 object PcgGraphInfo {
@@ -76,13 +74,11 @@ object PcgGraphInfo {
       chunksStartAtVoxelOffset <- (json \ "chunks_start_at_voxel_offset").validateOpt[Boolean]
       voxelOffsetRaw <- (json \ "scales" \ 0 \ "voxel_offset").validateOpt[Vec3Int]
       voxelOffset = voxelOffsetRaw.getOrElse(Vec3Int.zeros)
-      resolution <- (json \ "scales" \ 0 \ "resolution").validate[Seq[Double]].filter(_.length == 3)
     } yield PcgGraphInfo(
       layerIdBits,
       bitsPerDim,
       chunkSize,
-      if (chunksStartAtVoxelOffset.getOrElse(false)) voxelOffset else Vec3Int.zeros,
-      resolution
+      if (chunksStartAtVoxelOffset.getOrElse(false)) voxelOffset else Vec3Int.zeros
     )
   )
 }
@@ -109,6 +105,9 @@ object PcgMeshInfo {
 
 // Field named after the wire key of the meshing service so that the format can be derived.
 case class PcgMeshManifest(fragments: Seq[String]) derives JsonAutoFormat
+
+// Field named after PCG's wire key so that the format can be derived.
+case class PcgRootTimestamps(timestamp: Seq[Double]) derives JsonAutoFormat
 
 /** Root ids that edits retired (`old_roots`) or created (`new_roots`) in a time range, as PCG's `delta_roots` lists
   * them.
@@ -197,8 +196,11 @@ class PcgClient @Inject() (rpc: RPC, remoteWebknossosClient: DSRemoteWebknossosC
   /** A merge or split, `operation` being PCG's route name. Sent with the token of the person who makes the edit, not
     * with the attachment's credential, because CAVE records who edited.
     */
-  def postEdit(agglomerateFileKey: AgglomerateFileKey, operation: String, body: JsValue, editorToken: String)(using
-      ec: ExecutionContext
+  def postEdit(
+      agglomerateFileKey: AgglomerateFileKey,
+      operation: String,
+      body: JsValue,
+      editorToken: String
   ): Fox[PcgEditResponse] =
     rpc(s"${baseUrl(agglomerateFileKey)}/$operation")
       .addHttpHeader("Authorization", s"Bearer $editorToken")
@@ -254,6 +256,24 @@ class PcgClient @Inject() (rpc: RPC, remoteWebknossosClient: DSRemoteWebknossosC
       _ <- Fox.fromBool(roots.length == supervoxelIds.length) ?~>
         Msg.AgglomerateFile.Pcg.rootCountMismatch(roots.length, supervoxelIds.length)
     } yield roots
+  }
+
+  /** When CAVE created each root id, in unix seconds. The ids are sent as binary uint64, like for `roots_binary`. */
+  def getRootTimestamps(attachment: LayerAttachment, rootIds: Seq[Long])(using
+      ec: ExecutionContext
+  ): Fox[Seq[Double]] = {
+    val body = ByteBuffer.allocate(rootIds.length * 8).order(ByteOrder.LITTLE_ENDIAN)
+    rootIds.foreach(body.putLong)
+    for {
+      timestampsRequest <- request(attachment, s"${baseUrl(attachment)}/root_timestamps")
+      responseBytes <- timestampsRequest.silent
+        .addQueryParam("is_binary", "true")
+        .addHttpHeader("Content-Type", "application/octet-stream")
+        .postBytesWithBytesResponse(body.array)
+      timestamps <- JsonHelper.parseAs[PcgRootTimestamps](responseBytes).toFox
+      _ <- Fox.fromBool(timestamps.timestamp.length == rootIds.length) ?~>
+        Msg.AgglomerateFile.Pcg.rootCountMismatch(timestamps.timestamp.length, rootIds.length)
+    } yield timestamps.timestamp
   }
 
   /** The optimized route replying with all supervoxel -> root / agglomerate id mappings of a chunk.

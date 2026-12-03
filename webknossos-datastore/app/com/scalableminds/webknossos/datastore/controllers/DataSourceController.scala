@@ -274,6 +274,7 @@ class DataSourceController @Inject() (
             agglomerateFileKey,
             request.body.edit,
             merge,
+            dataSource.scale,
             caveToken.tokenValue
           )
         } yield Ok(Json.toJson(result))

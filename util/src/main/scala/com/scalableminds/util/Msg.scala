@@ -151,7 +151,10 @@ object Msg {
     val getWithTracingsFailed: String = "Could not retrieve annotation with tracings."
     val makeEditableNoBaseMapping: String = "Cannot make editable: no base mapping is set."
     val makeEditableChunkedGraphMapping: String =
-      "Cannot make editable: this mapping is served by a chunkedgraph (CAVE), whose agglomerations WEBKNOSSOS cannot change."
+      "Cannot make editable: this mapping is served by a chunkedgraph (CAVE). Its edits are sent to CAVE directly."
+    val revertWithChunkedGraphMapping: String =
+      "Cannot restore an older version: a volume layer uses a chunkedgraph (CAVE) mapping. " +
+        "Edits of the graph are not part of the annotation's history, so restoring could not take them back."
     val updateRemoteFailed: String = "Could not update remote annotation info."
     val downloadNoLayers: String = "Cannot download annotation that has no layers."
     val uploadEditableMappingIncompleteInformation: String =
@@ -871,8 +874,8 @@ object Msg {
           s"The CAVE meshing service listed the mesh fragment “$fragment” in an unknown format."
         val oneAgglomeratePerChunkRequest: String =
           "Mesh chunks of a CAVE graph can only be requested for one agglomerate at a time."
-        def unknownChunk(index: Long): String =
-          s"Mesh chunk $index is not part of the agglomerate's mesh. Its mesh may have changed, please reload it."
+        def unknownChunk(id: Long): String =
+          s"Mesh chunk $id is not part of the agglomerate's mesh. Its mesh may have changed, please reload it."
       }
     }
   }

@@ -1,4 +1,7 @@
-import { getCaveErrorMessage } from "viewer/model/sagas/volume/proofreading/cave_edit_sagas";
+import {
+  describeCaveRefusal,
+  getCaveErrorMessage,
+} from "viewer/model/sagas/volume/proofreading/cave_edit_sagas";
 import { relabelAgglomeratesInMapping } from "viewer/model/sagas/volume/proofreading/local_mapping_update_sagas";
 import type { Mapping } from "viewer/store";
 import { describe, expect, it } from "vitest";
@@ -43,7 +46,25 @@ describe("Proofreading a CAVE graph", () => {
       ],
     };
     expect(getCaveErrorMessage(error)).toBe(
-      "[400]: All supervoxel must belong to the same object. Already split?",
+      "All supervoxel must belong to the same object. Already split?",
+    );
+  });
+
+  it("explains CAVE's local split and far merge refusals", () => {
+    expect(
+      describeCaveRefusal(
+        "split",
+        "Sinks and sources are not connected through the local graph. Please try a different set of vertices to perform the mincut.",
+      ),
+    ).toContain("CAVE only cuts close to the two selected points");
+    expect(
+      describeCaveRefusal(
+        "merge",
+        "Chebyshev distance between merge points exceeded allowed maximum (3 chunks).",
+      ),
+    ).toContain("too far apart");
+    expect(describeCaveRefusal("split", "Something else.")).toBe(
+      "CAVE did not split the segments: Something else.",
     );
   });
 

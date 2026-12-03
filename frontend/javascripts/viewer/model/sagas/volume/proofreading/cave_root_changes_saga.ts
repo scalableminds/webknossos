@@ -1,6 +1,6 @@
 import { getAgglomeratesForSegmentsFromDatastore, getCaveRootChanges } from "admin/rest_api";
 import Toast from "libs/toast";
-import { call, delay, put } from "typed-redux-saga";
+import { call, delay, put, spawn } from "typed-redux-saga";
 import type { Vector3 } from "viewer/constants";
 import { getMappingInfo } from "viewer/model/accessors/dataset_accessor";
 import {
@@ -19,8 +19,10 @@ import { setActiveCellAction } from "viewer/model/actions/volumetracing_actions"
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select } from "viewer/model/sagas/effect_generators";
 import { api } from "viewer/singletons";
-import type { NumberLikeMap } from "viewer/store";
+import type { NumberLikeMap, WebknossosState } from "viewer/store";
 import type { OperationContext } from "../../operation_context_saga";
+import { reloadMeshWhileCaveBuildsIt } from "./cave_mesh_reload_saga";
+import { markCaveAgglomeratesAsRetired } from "./cave_retired_agglomerates";
 import { remapAgglomeratesInMapping } from "./local_mapping_update_sagas";
 import { getMappedIdAsBigInt } from "./preparation_sagas";
 import type { AgglomerateChangeItem } from "./proofreading_types";
@@ -36,11 +38,16 @@ const INITIAL_LOOK_BACK_MS = 60 * 60 * 1000;
  * active volume tracing has a CAVE mapping, the datastore is asked every 10 seconds which ids were
  * retired since the last answer. Ids that the annotation shows are then replaced by their new ids
  * (see refreshExpiredCaveAgglomerates). The user's own edits are included in the answers, but they
- * are not shown anymore at that point, so they don't cause a refresh.
+ * are not shown anymore at that point, so they don't cause a refresh. The refresh is skipped while
+ * another proofreading operation runs, so retired ids that are still shown are sent again with the
+ * next poll.
  */
 export function* watchCaveRootChanges(): Saga<void> {
   let watchedMapping: string | null = null;
   let since = 0;
+  // Retired ids that the annotation showed at the last poll. They are sent again until they are no
+  // longer shown, because the refresh is skipped while another proofreading operation runs.
+  let pendingExpiredIds = new Set<bigint>();
   while (true) {
     yield* delay(POLL_INTERVAL_MS);
     const volumeTracing = yield* select((state) => getActiveSegmentationTracing(state));
@@ -55,6 +62,7 @@ export function* watchCaveRootChanges(): Saga<void> {
     if (mappingKey !== watchedMapping) {
       watchedMapping = mappingKey;
       since = Date.now() - INITIAL_LOOK_BACK_MS;
+      pendingExpiredIds = new Set();
     }
     const dataset = yield* select((state) => state.dataset);
     try {
@@ -67,18 +75,43 @@ export function* watchCaveRootChanges(): Saga<void> {
         since,
       );
       since = changes.until;
-      if (changes.expiredAgglomerateIds.length > 0) {
-        yield* put(
-          refreshExpiredCaveAgglomeratesAction(
-            volumeTracing.tracingId,
-            changes.expiredAgglomerateIds,
-          ),
-        );
+      markCaveAgglomeratesAsRetired(volumeTracing.tracingId, changes.expiredAgglomerateIds);
+      const candidates = [...pendingExpiredIds, ...changes.expiredAgglomerateIds];
+      const shownExpiredIds = yield* select((state) =>
+        filterShownAgglomerateIds(state, volumeTracing.tracingId, candidates),
+      );
+      pendingExpiredIds = new Set(shownExpiredIds);
+      if (shownExpiredIds.length > 0) {
+        yield* put(refreshExpiredCaveAgglomeratesAction(volumeTracing.tracingId, shownExpiredIds));
       }
     } catch (error) {
       console.warn("[Proofreading] Could not check the CAVE graph for edits by others.", error);
     }
   }
+}
+
+// The ids that the volume tracing shows: as agglomerates in its local mapping, as segment items or
+// as loaded meshes.
+function filterShownAgglomerateIds(
+  state: WebknossosState,
+  volumeTracingId: string,
+  agglomerateIds: bigint[],
+): bigint[] {
+  if (agglomerateIds.length === 0) {
+    return [];
+  }
+  const mapping = getMappingInfo(
+    state.temporaryConfiguration.activeMappingByLayer,
+    volumeTracingId,
+  ).mapping;
+  const segments = getSegmentsForLayer(state, volumeTracingId);
+  const loadedMeshIds = getAllLoadedMeshes(state, volumeTracingId);
+  const idsInMapping = new Set(
+    mapping == null ? [] : Array.from((mapping as NumberLikeMap).values(), (id) => BigInt(id)),
+  );
+  return [...new Set(agglomerateIds)].filter(
+    (id) => idsInMapping.has(id) || segments.has(id) || loadedMeshIds.has(id),
+  );
 }
 
 /*
@@ -92,6 +125,7 @@ export function* refreshExpiredCaveAgglomerates(
   ctx: OperationContext,
 ): Saga<void> {
   const { volumeTracingId } = action;
+  markCaveAgglomeratesAsRetired(volumeTracingId, action.expiredAgglomerateIds);
   const volumeTracing = yield* select((state) =>
     getVolumeTracingById(state.annotation, volumeTracingId),
   );
@@ -103,10 +137,8 @@ export function* refreshExpiredCaveAgglomerates(
     return;
   }
   const segments = yield* select((state) => getSegmentsForLayer(state, volumeTracingId));
-  const loadedMeshIds = yield* select((state) => getAllLoadedMeshes(state, volumeTracingId));
-  const idsInMapping = new Set(Array.from((mapping as NumberLikeMap).values(), (id) => BigInt(id)));
-  const expiredShownIds = action.expiredAgglomerateIds.filter(
-    (id) => idsInMapping.has(id) || segments.has(id) || loadedMeshIds.has(id),
+  const expiredShownIds = yield* select((state) =>
+    filterShownAgglomerateIds(state, volumeTracingId, action.expiredAgglomerateIds),
   );
   if (expiredShownIds.length === 0) {
     return;
@@ -161,6 +193,9 @@ export function* refreshExpiredCaveAgglomerates(
   );
   if (refreshInfos.length > 0) {
     yield* call(refreshProofreadingSegmentsAndMeshes, volumeTracingId, refreshInfos, ctx);
+  }
+  for (const agglomerateId of new Set(refreshInfos.map((item) => item.newAgglomerateId))) {
+    yield* spawn(reloadMeshWhileCaveBuildsIt, volumeTracingId, agglomerateId);
   }
   const activeItem = refreshInfos.find(
     (item) => item.oldAgglomerateId === volumeTracing.activeCellId,

@@ -2,6 +2,7 @@ import { WarningOutlined } from "@ant-design/icons";
 import { App, Empty, Typography } from "antd";
 import type { ItemType, MenuItemType } from "antd/es/menu/interface";
 import FastTooltip from "components/fast_tooltip";
+import { V3 } from "libs/mjs";
 import { useWkSelector } from "libs/react_hooks";
 import Toast from "libs/toast";
 import React from "react";
@@ -136,6 +137,7 @@ export function useNoNodeContextMenuOptions(
     segmentIdAtPosition,
     segmentOrSuperVoxel,
     segmentIdLabel,
+    globalPosition != null ? V3.floor(globalPosition) : undefined,
   );
 
   const disabledVolumeInfo = useWkSelector(getDisabledInfoForTools);

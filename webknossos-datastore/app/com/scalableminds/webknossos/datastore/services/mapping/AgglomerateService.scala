@@ -248,6 +248,19 @@ class AgglomerateService @Inject() (
       case _                             => Fox.failure(Msg.AgglomerateFile.Pcg.editOnlyOnPcg)
     }
 
+  def undoOrRedoAgglomerateEdit(
+      agglomerateFileKey: AgglomerateFileKey,
+      operationId: Long,
+      segmentIds: Seq[Long],
+      redo: Boolean,
+      editorToken: String
+  )(using ec: ExecutionContext): Fox[PcgEditResult] =
+    agglomerateFileKey.attachment.dataFormat match {
+      case LayerAttachmentDataformat.pcg =>
+        pcgAgglomerateService.undoOrRedoEdit(agglomerateFileKey, operationId, segmentIds, redo, editorToken)
+      case _ => Fox.failure(Msg.AgglomerateFile.Pcg.editOnlyOnPcg)
+    }
+
   // Changes the agglomeration itself, which only a CAVE graph supports. Agglomerate files are read-only.
   def editAgglomerates(
       agglomerateFileKey: AgglomerateFileKey,

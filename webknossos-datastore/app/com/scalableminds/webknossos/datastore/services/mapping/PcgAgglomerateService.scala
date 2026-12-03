@@ -535,44 +535,65 @@ class PcgAgglomerateService @Inject() (
       edit: PcgEdit,
       voxelSize: VoxelSize,
       editorToken: String
-  )(using ec: ExecutionContext): Fox[PcgEditResult] = {
-    val body = Json.arr(
-      editNode(voxelSize, edit.segmentId1.toLong, edit.position1),
-      editNode(voxelSize, edit.segmentId2.toLong, edit.position2)
-    )
-    postEdit(agglomerateFileKey, "merge", body, edit, editorToken)
-  }
+  )(using ec: ExecutionContext): Fox[PcgEditResult] =
+    edit match {
+      case PcgEdit(Seq(source), Seq(sink)) =>
+        val body = Json.arr(editNode(voxelSize, source), editNode(voxelSize, sink))
+        postEdit(agglomerateFileKey, "merge", body, edit.points.map(_.segmentId.toLong), editorToken)
+      case _ => Fox.failure(Msg.AgglomerateFile.Pcg.mergeNeedsTwoPoints)
+    }
 
-  /** PCG cuts the graph between sources and sinks (min cut). WEBKNOSSOS gives one point per side. */
+  /** PCG cuts the graph between all sources and all sinks (min cut), in a box around all their positions. */
   def splitSupervoxels(
       agglomerateFileKey: AgglomerateFileKey,
       edit: PcgEdit,
       voxelSize: VoxelSize,
       editorToken: String
-  )(using ec: ExecutionContext): Fox[PcgEditResult] = {
-    val body = Json.obj(
-      "sources" -> Json.arr(editNode(voxelSize, edit.segmentId1.toLong, edit.position1)),
-      "sinks" -> Json.arr(editNode(voxelSize, edit.segmentId2.toLong, edit.position2))
+  )(using ec: ExecutionContext): Fox[PcgEditResult] =
+    if (edit.sources.isEmpty || edit.sinks.isEmpty) Fox.failure(Msg.AgglomerateFile.Pcg.splitNeedsBothSides)
+    else {
+      val body = Json.obj(
+        "sources" -> JsArray(edit.sources.map(editNode(voxelSize, _))),
+        "sinks" -> JsArray(edit.sinks.map(editNode(voxelSize, _)))
+      )
+      postEdit(agglomerateFileKey, "split", body, edit.points.map(_.segmentId.toLong), editorToken)
+    }
+
+  /** Undoes or redoes an earlier edit by its operation id. CAVE reverts exactly the edges of that operation (or applies
+    * them again) and resolves chains of undos and redos itself. `segmentIds` are supervoxels the edit was made at.
+    */
+  def undoOrRedoEdit(
+      agglomerateFileKey: AgglomerateFileKey,
+      operationId: Long,
+      segmentIds: Seq[Long],
+      redo: Boolean,
+      editorToken: String
+  )(using ec: ExecutionContext): Fox[PcgEditResult] =
+    postEdit(
+      agglomerateFileKey,
+      if (redo) "redo" else "undo",
+      Json.obj("operation_id" -> operationId),
+      segmentIds,
+      editorToken
     )
-    postEdit(agglomerateFileKey, "split", body, edit, editorToken)
-  }
 
   // `[node id, x, y, z]` with the position in nanometres. Numbers, not strings: PCG divides them by its resolution.
-  private def editNode(voxelSize: VoxelSize, segmentId: Long, position: Vec3Int): JsArray = {
+  private def editNode(voxelSize: VoxelSize, point: PcgEditPoint): JsArray = {
     val nanometres = voxelSize.toNanometer
-    Json.arr(segmentId, position.x * nanometres.x, position.y * nanometres.y, position.z * nanometres.z)
+    val position = point.position
+    Json.arr(point.segmentId.toLong, position.x * nanometres.x, position.y * nanometres.y, position.z * nanometres.z)
   }
 
   private def postEdit(
       agglomerateFileKey: AgglomerateFileKey,
       operation: String,
       body: JsValue,
-      edit: PcgEdit,
+      segmentIds: Seq[Long],
       editorToken: String
   )(using ec: ExecutionContext): Fox[PcgEditResult] =
     for {
       // Asked right before the edit, past the cache, so that they are the ids the edit retires.
-      oldRootIds <- pcgClient.postRootsBinary(agglomerateFileKey, Array(edit.segmentId1.toLong, edit.segmentId2.toLong))
+      oldRootIds <- pcgClient.postRootsBinary(agglomerateFileKey, segmentIds.distinct.toArray)
       response <- pcgClient.postEdit(agglomerateFileKey, operation, body, editorToken) ?~>
         Msg.AgglomerateFile.Pcg.editFailed(operation)
       _ = forgetRootsOf(agglomerateFileKey)
@@ -674,9 +695,13 @@ class PcgAgglomerateService @Inject() (
   }
 }
 
-/** A merge or split between two supervoxels, each with a mag-1 position it occupies. */
-case class PcgEdit(segmentId1: UnsignedLong, position1: Vec3Int, segmentId2: UnsignedLong, position2: Vec3Int)
-    derives JsonAutoFormat
+/** A supervoxel and a mag-1 position it occupies. PCG re-derives the supervoxel from the position. */
+case class PcgEditPoint(segmentId: UnsignedLong, position: Vec3Int) derives JsonAutoFormat
+
+/** A merge joins one source with one sink. A split cuts between all sources and all sinks. */
+case class PcgEdit(sources: Seq[PcgEditPoint], sinks: Seq[PcgEditPoint]) derives JsonAutoFormat {
+  def points: Seq[PcgEditPoint] = sources ++ sinks
+}
 
 /** Root ids retired and created since a time, and the time the answer covers up to (unix millis), which is the `since`
   * of the next poll.

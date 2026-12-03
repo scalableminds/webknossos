@@ -19,6 +19,7 @@ export type SetMultiCutAgglomerateIdAction = ReturnType<typeof setMultiCutAgglom
 export type RefreshExpiredCaveAgglomeratesAction = ReturnType<
   typeof refreshExpiredCaveAgglomeratesAction
 >;
+export type UndoOrRedoCaveEditAction = ReturnType<typeof undoOrRedoCaveEditAction>;
 
 export type ProofreadAction =
   | ProofreadAtPositionAction
@@ -31,7 +32,8 @@ export type ProofreadAction =
   | ResetMultiCutToolPartitionsAction
   | MinCutPartitionsAction
   | SetMultiCutAgglomerateIdAction
-  | RefreshExpiredCaveAgglomeratesAction;
+  | RefreshExpiredCaveAgglomeratesAction
+  | UndoOrRedoCaveEditAction;
 
 export const proofreadAtPosition = (
   position: Vector3,
@@ -98,16 +100,26 @@ export const cutAgglomerateFromNeighborsAction = (
     agglomerateId,
   }) as const;
 
+// position: where the segment was clicked, if in a data viewport. Splitting a CAVE graph needs it.
 export const toggleSegmentInPartitionAction = (
   unmappedSegmentId: bigint,
   partition: "partitionA" | "partitionB",
   agglomerateId: bigint,
+  position?: Vector3,
 ) =>
   ({
     type: "TOGGLE_SEGMENT_IN_PARTITION",
     unmappedSegmentId,
     partition,
     agglomerateId,
+    position,
+  }) as const;
+
+// Undo or redo of the user's own last edit of a CAVE graph (see performCaveUndoOrRedo).
+export const undoOrRedoCaveEditAction = (direction: "undo" | "redo") =>
+  ({
+    type: "UNDO_OR_REDO_CAVE_EDIT",
+    direction,
   }) as const;
 
 export const resetMultiCutToolPartitionsAction = () =>

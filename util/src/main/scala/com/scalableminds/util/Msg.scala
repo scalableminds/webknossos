@@ -902,6 +902,8 @@ object Msg {
       // WEBKNOSSOS's reason follows in the error chain: editing is switched off for the dataset, or no token is stored
       // (PUT /api/user/caveToken).
       val caveTokenUnavailable: String = "WEBKNOSSOS did not provide your CAVE token for this edit."
+      val mergeNeedsTwoPoints: String = "A merge in a CAVE graph joins exactly two supervoxels."
+      val splitNeedsBothSides: String = "A split in a CAVE graph needs at least one supervoxel on each side."
       def chunkMappingNotPaired(valueCount: Int, chunk: String): String =
         s"PCG returned $valueCount values for chunk $chunk, which is not a list of pairs"
       def subgraphAffinityCountMismatch(edgeCount: Int, affinityCount: Int): String =

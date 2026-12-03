@@ -1438,7 +1438,14 @@ export class ProofreadToolController extends ToolController {
         return;
       }
       const partition = event.shiftKey ? "partitionB" : "partitionA";
-      Store.dispatch(toggleSegmentInPartitionAction(unmappedSegmentId, partition, mappedSegmentId));
+      Store.dispatch(
+        toggleSegmentInPartitionAction(
+          unmappedSegmentId,
+          partition,
+          mappedSegmentId,
+          V3.floor(globalPosition),
+        ),
+      );
       return;
     }
 

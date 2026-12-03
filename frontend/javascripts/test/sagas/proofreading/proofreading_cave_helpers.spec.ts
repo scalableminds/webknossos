@@ -1,4 +1,5 @@
 import {
+  CaveEditHistory,
   describeCaveRefusal,
   getCaveErrorMessage,
   isCaveEditingAllowed,
@@ -74,6 +75,33 @@ describe("Proofreading a CAVE graph", () => {
     expect(
       isCaveEditingAllowed([{ type: "string", key: "allowCaveEditing", value: " True " }]),
     ).toBe(true);
+  });
+
+  it("undoes the user's own CAVE edits in reverse order and forgets redos after a new edit", () => {
+    const edit = (operationId: number) => ({
+      operationId,
+      operation: "merge" as const,
+      points: [{ segmentId: 1n, position: [0, 0, 0] as [number, number, number] }],
+    });
+    const history = new CaveEditHistory();
+    history.recordEdit(edit(1));
+    history.recordEdit(edit(2));
+
+    const undone = history.take("undo");
+    expect(undone?.operationId).toBe(2);
+    history.finish("undo", undone!);
+    // A redo applies to the edit that was undone last.
+    const redone = history.take("redo");
+    expect(redone?.operationId).toBe(2);
+    // CAVE refused the redo: it stays the next one to redo.
+    history.restore("redo", redone!);
+    expect(history.take("redo")?.operationId).toBe(2);
+
+    history.recordEdit(edit(3));
+    expect(history.take("redo")).toBeUndefined();
+    expect(history.take("undo")?.operationId).toBe(3);
+    expect(history.take("undo")?.operationId).toBe(1);
+    expect(history.take("undo")).toBeUndefined();
   });
 
   it("explains CAVE's local split and far merge refusals", () => {

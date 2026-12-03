@@ -28,10 +28,16 @@ import com.scalableminds.webknossos.datastore.services.connectome.{
   BySynapseIdsRequest,
   SynapticPartnerDirection
 }
-import com.scalableminds.webknossos.datastore.services.mapping.{AgglomerateService, MappingService, PcgEdit}
+import com.scalableminds.webknossos.datastore.storage.AgglomerateFileKey
+import com.scalableminds.webknossos.datastore.services.mapping.{
+  AgglomerateService,
+  MappingService,
+  PcgEdit,
+  PcgEditResult
+}
 import com.scalableminds.webknossos.datastore.storage.DataVaultService
 import play.api.libs.json.{Json, Writes}
-import play.api.mvc.{Action, AnyContent, PlayBodyParsers}
+import play.api.mvc.{Action, AnyContent, PlayBodyParsers, Result}
 
 import java.net.URI
 import java.nio.file.Path
@@ -47,6 +53,12 @@ case class PathValidationResult(
 
 /** A merge or split in a CAVE graph, made while proofreading in the annotation `annotationId`. */
 case class AgglomerateEditRequest(edit: PcgEdit, annotationId: ObjectId) derives JsonAutoFormat
+
+/** An undo or redo of an earlier CAVE edit. `segmentIds` are the supervoxels the edit was made at; their roots right
+  * before the undo or redo are the ids it retires.
+  */
+case class AgglomerateUndoRequest(operationId: Long, segmentIds: Seq[UnsignedLong], annotationId: ObjectId)
+    derives JsonAutoFormat
 
 class DataSourceController @Inject() (
     dataSourceService: DataSourceService,
@@ -240,48 +252,100 @@ class DataSourceController @Inject() (
     * ids the edit retired and the ones it created. The edit is sent with the editor's own CAVE token.
     *
     * Allowed for whoever may update the annotation the edit is made in, if that annotation belongs to this dataset.
-    * Without the second check, an annotation of any other dataset would unlock this dataset's graph.
+    * Without the second check, an annotation of any other dataset would unlock this dataset's graph. WEBKNOSSOS hands
+    * out the CAVE token only if the dataset allows editing its graph.
     */
   def mergeAgglomerates(
       datasetId: ObjectId,
       dataLayerName: String,
       mappingName: String
-  ): Action[AgglomerateEditRequest] = editAgglomerates(datasetId, dataLayerName, mappingName, merge = true)
+  ): Action[AgglomerateEditRequest] =
+    Action.fox(validateJson[AgglomerateEditRequest]) { implicit request =>
+      withCaveEditAccess(datasetId, dataLayerName, mappingName, request.body.annotationId) {
+        (agglomerateFileKey, dataSource, caveToken) =>
+          agglomerateService.editAgglomerates(
+            agglomerateFileKey,
+            request.body.edit,
+            merge = true,
+            dataSource.scale,
+            caveToken
+          )
+      }
+    }
 
   def splitAgglomerates(
       datasetId: ObjectId,
       dataLayerName: String,
       mappingName: String
-  ): Action[AgglomerateEditRequest] = editAgglomerates(datasetId, dataLayerName, mappingName, merge = false)
+  ): Action[AgglomerateEditRequest] =
+    Action.fox(validateJson[AgglomerateEditRequest]) { implicit request =>
+      withCaveEditAccess(datasetId, dataLayerName, mappingName, request.body.annotationId) {
+        (agglomerateFileKey, dataSource, caveToken) =>
+          agglomerateService.editAgglomerates(
+            agglomerateFileKey,
+            request.body.edit,
+            merge = false,
+            dataSource.scale,
+            caveToken
+          )
+      }
+    }
 
-  private def editAgglomerates(
+  /** Undoes or redoes an earlier edit of a CAVE graph, by its CAVE operation id. CAVE reverts exactly the edges of that
+    * operation (or applies them again), which, unlike the opposite edit, can't be refused for a local min-cut.
+    */
+  def undoAgglomerateEdit(
+      datasetId: ObjectId,
+      dataLayerName: String,
+      mappingName: String
+  ): Action[AgglomerateUndoRequest] =
+    undoOrRedoAgglomerateEdit(datasetId, dataLayerName, mappingName, redo = false)
+
+  def redoAgglomerateEdit(
+      datasetId: ObjectId,
+      dataLayerName: String,
+      mappingName: String
+  ): Action[AgglomerateUndoRequest] =
+    undoOrRedoAgglomerateEdit(datasetId, dataLayerName, mappingName, redo = true)
+
+  private def undoOrRedoAgglomerateEdit(
       datasetId: ObjectId,
       dataLayerName: String,
       mappingName: String,
-      merge: Boolean
-  ): Action[AgglomerateEditRequest] =
-    Action.fox(validateJson[AgglomerateEditRequest]) { implicit request =>
-      accessTokenService.validateAccessFromTokenContext(UserAccessRequest.writeAnnotation(request.body.annotationId)) {
-        for {
-          annotationSource <- dsRemoteWebknossosClient.getAnnotationSource(request.body.annotationId.toString) ~>
-            FORBIDDEN
-          _ <- Fox.fromBool(annotationSource.datasetId == datasetId) ?~>
-            s"Annotation ${request.body.annotationId} does not annotate dataset $datasetId" ~> FORBIDDEN
-          (dataSource, dataLayer) <- datasetCache.getWithLayer(datasetId, dataLayerName) ~> NOT_FOUND
-          agglomerateFileKey <- agglomerateService.lookUpAgglomerateFileKey(dataSource.id, dataLayer, mappingName)
-          caveToken <- dsRemoteWebknossosClient.getUserCaveToken(
-            datasetId
-          ) ?~> Msg.AgglomerateFile.Pcg.caveTokenUnavailable ~>
-            FORBIDDEN
-          result <- agglomerateService.editAgglomerates(
+      redo: Boolean
+  ): Action[AgglomerateUndoRequest] =
+    Action.fox(validateJson[AgglomerateUndoRequest]) { implicit request =>
+      withCaveEditAccess(datasetId, dataLayerName, mappingName, request.body.annotationId) {
+        (agglomerateFileKey, _, caveToken) =>
+          agglomerateService.undoOrRedoAgglomerateEdit(
             agglomerateFileKey,
-            request.body.edit,
-            merge,
-            dataSource.scale,
-            caveToken.tokenValue
+            request.body.operationId,
+            request.body.segmentIds.map(_.toLong),
+            redo,
+            caveToken
           )
-        } yield Ok(Json.toJson(result))
       }
+    }
+
+  private def withCaveEditAccess(
+      datasetId: ObjectId,
+      dataLayerName: String,
+      mappingName: String,
+      annotationId: ObjectId
+  )(
+      edit: (AgglomerateFileKey, UsableDataSource, String) => Fox[PcgEditResult]
+  )(using tc: TokenContext): Fox[Result] =
+    accessTokenService.validateAccessFromTokenContext(UserAccessRequest.writeAnnotation(annotationId)) {
+      for {
+        annotationSource <- dsRemoteWebknossosClient.getAnnotationSource(annotationId.toString) ~> FORBIDDEN
+        _ <- Fox.fromBool(annotationSource.datasetId == datasetId) ?~>
+          s"Annotation $annotationId does not annotate dataset $datasetId" ~> FORBIDDEN
+        (dataSource, dataLayer) <- datasetCache.getWithLayer(datasetId, dataLayerName) ~> NOT_FOUND
+        agglomerateFileKey <- agglomerateService.lookUpAgglomerateFileKey(dataSource.id, dataLayer, mappingName)
+        caveToken <- dsRemoteWebknossosClient.getUserCaveToken(datasetId) ?~>
+          Msg.AgglomerateFile.Pcg.caveTokenUnavailable ~> FORBIDDEN
+        result <- edit(agglomerateFileKey, dataSource, caveToken.tokenValue)
+      } yield Ok(Json.toJson(result))
     }
 
   def largestAgglomerateId(

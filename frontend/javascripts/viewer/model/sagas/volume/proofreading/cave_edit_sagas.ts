@@ -1,17 +1,24 @@
 import {
+  type CaveEditPoint,
   type CaveEditResult,
   editCaveAgglomerates,
   getAgglomeratesForSegmentsFromDatastore,
+  undoOrRedoCaveEdit,
 } from "admin/rest_api";
 import Toast from "libs/toast";
+import { uniq } from "lodash-es";
 import { call, put, spawn } from "typed-redux-saga";
 import type { APIMetadataEntry } from "types/api_types";
 import type { Vector3 } from "viewer/constants";
+import type {
+  ToggleSegmentInPartitionAction,
+  UndoOrRedoCaveEditAction,
+} from "viewer/model/actions/proofread_actions";
 import { setMappingDataAction } from "viewer/model/actions/settings_actions";
 import { setActiveCellAction } from "viewer/model/actions/volumetracing_actions";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select } from "viewer/model/sagas/effect_generators";
-import type { Mapping } from "viewer/store";
+import type { Mapping, VolumeTracing } from "viewer/store";
 import type { OperationContext } from "../../operation_context_saga";
 import { subscribeToAnnotationMutexInLiveCollab } from "./backend_sync_helper_sagas";
 import { reloadMeshWhileCaveBuildsIt } from "./cave_mesh_reload_saga";
@@ -20,8 +27,8 @@ import {
   relabelAgglomeratesInMapping,
   remapAgglomeratesInMapping,
 } from "./local_mapping_update_sagas";
-import { getMappedIdAsBigInt } from "./preparation_sagas";
-import type { IdInfoOpt, Preparation } from "./proofreading_types";
+import { getMappedIdAsBigInt, lookupAgglomerateId, prepareSplitOrMerge } from "./preparation_sagas";
+import type { AgglomerateChangeItem, IdInfoOpt, Preparation } from "./proofreading_types";
 import { refreshProofreadingSegmentsAndMeshes } from "./segment_and_mesh_refresh_sagas";
 
 /*
@@ -33,7 +40,65 @@ import { refreshProofreadingSegmentsAndMeshes } from "./segment_and_mesh_refresh
  * Every edit retires the agglomerate ids involved and creates new ones (a merge of A and B yields a
  * new C, a split of A yields two new ids). Afterwards, the local mapping, the segment items and the
  * meshes are moved to the new ids.
+ *
+ * The user's own edits of this session can be undone and redone through CAVE (Ctrl+Z / Ctrl+Y in
+ * the proofreading tool). CAVE reverts exactly the edges of the edit, which the opposite edit can't
+ * be relied on to do: a split after a wrong merge can be refused or cut in another place.
  */
+
+// A point of an edit and the agglomerate it belonged to right before the edit (0 if unknown).
+type CaveEditPointWithAgglomerate = CaveEditPoint & { agglomerateId: bigint };
+
+// One of the user's own edits of this session, by CAVE's operation id.
+export type CaveHistoryEntry = {
+  operationId: number;
+  operation: "merge" | "split";
+  points: CaveEditPoint[];
+};
+
+/*
+ * The user's own edits of a CAVE graph in this session, for undo and redo. CAVE undoes and redoes
+ * by the id of the original edit, also for a redo after an undo, and resolves such chains itself.
+ * An entry is taken before the request and put back if CAVE refuses.
+ */
+export class CaveEditHistory {
+  private undoStack: CaveHistoryEntry[] = [];
+  private redoStack: CaveHistoryEntry[] = [];
+
+  recordEdit(entry: CaveHistoryEntry): void {
+    this.undoStack.push(entry);
+    this.redoStack.length = 0;
+  }
+
+  take(direction: "undo" | "redo"): CaveHistoryEntry | undefined {
+    return (direction === "undo" ? this.undoStack : this.redoStack).pop();
+  }
+
+  // After CAVE undid or redid the entry: it can be redone or undone next.
+  finish(direction: "undo" | "redo", entry: CaveHistoryEntry): void {
+    (direction === "undo" ? this.redoStack : this.undoStack).push(entry);
+  }
+
+  // After CAVE refused: the entry is the next one to undo or redo again.
+  restore(direction: "undo" | "redo", entry: CaveHistoryEntry): void {
+    (direction === "undo" ? this.undoStack : this.redoStack).push(entry);
+  }
+}
+
+const historyByTracingId = new Map<string, CaveEditHistory>();
+
+function getHistory(tracingId: string): CaveEditHistory {
+  let history = historyByTracingId.get(tracingId);
+  if (history == null) {
+    history = new CaveEditHistory();
+    historyByTracingId.set(tracingId, history);
+  }
+  return history;
+}
+
+const missingPositionMessage = (operation: string) =>
+  `To ${operation} in a CAVE graph, select the segments in a data viewport (not in the 3D viewport).`;
+
 export function* performCaveEdit(
   operation: "merge" | "split",
   preparation: Preparation,
@@ -41,42 +106,116 @@ export function* performCaveEdit(
   targetInfo: IdInfoOpt,
   ctx: OperationContext,
 ): Saga<void> {
-  const { volumeTracing, activeMapping } = preparation;
-  const sourcePosition = sourceInfo.position;
-  const targetPosition = targetInfo.position;
-  if (sourcePosition == null || targetPosition == null || activeMapping.mapping == null) {
+  if (sourceInfo.position == null || targetInfo.position == null) {
     // The 3D viewport doesn't provide the positions, and looking them up fails on the large
     // chunks of CAVE graphs.
-    Toast.warning(
-      `To ${operation} in a CAVE graph, select both segments in a data viewport (not in the 3D viewport).`,
-    );
+    Toast.warning(missingPositionMessage(operation));
     return;
   }
+  yield* call(
+    sendCaveEdit,
+    operation,
+    preparation,
+    [
+      {
+        segmentId: sourceInfo.unmappedId,
+        position: sourceInfo.position,
+        agglomerateId: sourceInfo.agglomerateId,
+      },
+    ],
+    [
+      {
+        segmentId: targetInfo.unmappedId,
+        position: targetInfo.position,
+        agglomerateId: targetInfo.agglomerateId,
+      },
+    ],
+    ctx,
+  );
+}
+
+// Positions at which segments were added to the partitions of the partitioned min-cut, by segment id.
+const partitionSegmentPositions = new Map<bigint, Vector3>();
+
+export function rememberPartitionSegmentPosition(action: ToggleSegmentInPartitionAction): void {
+  if (action.position != null) {
+    partitionSegmentPositions.set(action.unmappedSegmentId, action.position);
+  }
+}
+
+// A split between several segments per side (the partitioned min-cut). CAVE cuts between all of
+// them, in a box around all their positions.
+export function* performCaveMultiSplit(
+  preparation: Preparation,
+  partitionA: bigint[],
+  partitionB: bigint[],
+  ctx: OperationContext,
+): Saga<void> {
+  const toPoints = (segmentIds: bigint[]): CaveEditPointWithAgglomerate[] | null => {
+    const points = segmentIds.map((segmentId) => ({
+      segmentId,
+      position: partitionSegmentPositions.get(segmentId),
+      agglomerateId: lookupAgglomerateId(preparation.activeMapping, segmentId, 0n),
+    }));
+    return points.every((point) => point.position != null)
+      ? (points as CaveEditPointWithAgglomerate[])
+      : null;
+  };
+  const sources = toPoints(partitionA);
+  const sinks = toPoints(partitionB);
+  if (sources == null || sinks == null) {
+    Toast.warning(missingPositionMessage("split"));
+    return;
+  }
+  yield* call(sendCaveEdit, "split", preparation, sources, sinks, ctx);
+}
+
+// Where edits of the volume tracing's CAVE graph go. Null (after a message) if the dataset doesn't
+// allow editing its CAVE graph.
+function* getCaveEditTarget(volumeTracing: VolumeTracing) {
   const dataset = yield* select((state) => state.dataset);
   if (!isCaveEditingAllowed(dataset.metadata)) {
     Toast.warning(CAVE_EDITING_SWITCHED_OFF);
-    return;
+    return null;
   }
   const annotationId = yield* select((state) => state.annotation.annotationId);
-  const layerName = volumeTracing.fallbackLayer ?? volumeTracing.tracingId;
-  const mappingName = volumeTracing.mappingName;
+  return {
+    dataStoreUrl: dataset.dataStore.url,
+    datasetId: dataset.id,
+    layerName: volumeTracing.fallbackLayer ?? volumeTracing.tracingId,
+    mappingName: volumeTracing.mappingName as string,
+    annotationId,
+  };
+}
 
+const withoutAgglomerate = ({ segmentId, position }: CaveEditPoint): CaveEditPoint => ({
+  segmentId,
+  position,
+});
+
+function* sendCaveEdit(
+  operation: "merge" | "split",
+  preparation: Preparation,
+  sources: CaveEditPointWithAgglomerate[],
+  sinks: CaveEditPointWithAgglomerate[],
+  ctx: OperationContext,
+): Saga<void> {
+  const { volumeTracing } = preparation;
+  const target = yield* call(getCaveEditTarget, volumeTracing);
+  if (target == null) {
+    return;
+  }
   let result: CaveEditResult;
   try {
     result = yield* call(
       editCaveAgglomerates,
-      dataset.dataStore.url,
-      dataset.id,
-      layerName,
-      mappingName,
+      target.dataStoreUrl,
+      target.datasetId,
+      target.layerName,
+      target.mappingName,
       operation,
-      {
-        segmentId1: sourceInfo.unmappedId,
-        position1: sourcePosition,
-        segmentId2: targetInfo.unmappedId,
-        position2: targetPosition,
-      },
-      annotationId,
+      { sources: sources.map(withoutAgglomerate), sinks: sinks.map(withoutAgglomerate) },
+      target.annotationId,
     );
   } catch (error) {
     Toast.error(describeCaveRefusal(operation, getCaveErrorMessage(error)));
@@ -84,76 +223,152 @@ export function* performCaveEdit(
     return;
   }
   console.log(`[Proofreading] CAVE ${operation}`, result);
-  markCaveAgglomeratesAsRetired(volumeTracing.tracingId, [
-    sourceInfo.agglomerateId,
-    targetInfo.agglomerateId,
+  getHistory(volumeTracing.tracingId).recordEdit({
+    operationId: result.operationId,
+    operation,
+    points: [...sources, ...sinks].map(withoutAgglomerate),
+  });
+  yield* call(
+    applyCaveEditResult,
+    preparation,
+    [...sources, ...sinks],
+    result,
+    operation === "merge",
+    target,
+    ctx,
+  );
+}
+
+export function* performCaveUndoOrRedo(
+  action: UndoOrRedoCaveEditAction,
+  ctx: OperationContext,
+): Saga<void> {
+  const { direction } = action;
+  const preparation = yield* call(prepareSplitOrMerge, false, ctx, true);
+  if (preparation == null || !preparation.isCaveMapping) {
+    return;
+  }
+  const history = getHistory(preparation.volumeTracing.tracingId);
+  const entry = history.take(direction);
+  if (entry == null) {
+    Toast.info(`There is no edit of the CAVE graph to ${direction} in this session.`);
+    return;
+  }
+  const target = yield* call(getCaveEditTarget, preparation.volumeTracing);
+  if (target == null) {
+    history.restore(direction, entry);
+    return;
+  }
+  let result: CaveEditResult;
+  try {
+    result = yield* call(
+      undoOrRedoCaveEdit,
+      target.dataStoreUrl,
+      target.datasetId,
+      target.layerName,
+      target.mappingName,
+      direction,
+      entry.operationId,
+      entry.points.map((point) => point.segmentId),
+      target.annotationId,
+    );
+  } catch (error) {
+    history.restore(direction, entry);
+    Toast.error(`CAVE did not ${direction} the ${entry.operation}: ${getCaveErrorMessage(error)}`);
+    console.error(error);
+    return;
+  }
+  console.log(`[Proofreading] CAVE ${direction} of the ${entry.operation}`, result);
+  history.finish(direction, entry);
+  const points = entry.points.map((point) => ({
+    ...point,
+    agglomerateId: lookupAgglomerateId(preparation.activeMapping, point.segmentId, 0n),
+  }));
+  // Undoing a split joins agglomerates, too, but the local relabeling of a merge would need to know
+  // which ones. Asking the datastore for the affected segments is simpler.
+  yield* call(applyCaveEditResult, preparation, points, result, false, target, ctx);
+  Toast.info(`${direction === "undo" ? "Undid" : "Redid"} the ${entry.operation} in CAVE.`);
+}
+
+/*
+ * Moves the local mapping, the segment items, the meshes and the active segment to the agglomerate
+ * ids an edit created. For a merge, the new id is assigned locally, because exactly the old
+ * agglomerates join. Otherwise, only the graph knows which segments ended up where, so the segments
+ * of the retired agglomerates are asked again.
+ */
+function* applyCaveEditResult(
+  preparation: Preparation,
+  points: CaveEditPointWithAgglomerate[],
+  result: CaveEditResult,
+  isMerge: boolean,
+  target: { dataStoreUrl: string; layerName: string; mappingName: string },
+  ctx: OperationContext,
+): Saga<void> {
+  const { volumeTracing, activeMapping } = preparation;
+  const tracingId = volumeTracing.tracingId;
+  const retiredIds = uniq([
+    ...points.map((point) => point.agglomerateId).filter((id) => id !== 0n),
     ...result.oldRootIds,
   ]);
+  markCaveAgglomeratesAsRetired(tracingId, retiredIds);
+  if (activeMapping.mapping == null) {
+    return;
+  }
+  const dataset = yield* select((state) => state.dataset);
 
   const unsubscribeFromAnnotationMutex = yield* call(
     subscribeToAnnotationMutexInLiveCollab,
-    `CAVE ${operation}`,
+    "CAVE edit",
   );
   try {
-    let newSourceAgglomerateId: bigint;
-    let newTargetAgglomerateId: bigint;
     let updatedMapping: Mapping;
-    if (operation === "merge") {
-      // Exactly the two merged agglomerates change, so the new id can be assigned locally.
-      newSourceAgglomerateId = result.newRootIds[0];
-      newTargetAgglomerateId = newSourceAgglomerateId;
-      updatedMapping = relabelAgglomeratesInMapping(
-        activeMapping.mapping,
-        [sourceInfo.agglomerateId, targetInfo.agglomerateId, ...result.oldRootIds],
-        newSourceAgglomerateId,
-      );
+    let getNewAgglomerateId: (point: CaveEditPoint) => bigint | undefined;
+    if (isMerge) {
+      const newId = result.newRootIds[0];
+      updatedMapping = relabelAgglomeratesInMapping(activeMapping.mapping, retiredIds, newId);
+      getNewAgglomerateId = () => newId;
     } else {
-      // Which side each segment of the split agglomerate ended up in is only known to the graph.
       const { mapping, fetched } = yield* call(
         remapAgglomeratesInMapping,
         activeMapping,
-        [sourceInfo.agglomerateId, ...result.oldRootIds],
-        [sourceInfo.unmappedId, targetInfo.unmappedId],
+        retiredIds,
+        points.map((point) => point.segmentId),
         (segmentIds) =>
           getAgglomeratesForSegmentsFromDatastore(
-            dataset.dataStore.url,
+            target.dataStoreUrl,
             dataset,
-            layerName,
-            mappingName,
+            target.layerName,
+            target.mappingName,
             segmentIds,
           ),
       );
       updatedMapping = mapping;
-      newSourceAgglomerateId =
-        getMappedIdAsBigInt(fetched, sourceInfo.unmappedId) ?? result.newRootIds[0];
-      newTargetAgglomerateId =
-        getMappedIdAsBigInt(fetched, targetInfo.unmappedId) ?? result.newRootIds[1];
+      getNewAgglomerateId = (point) => getMappedIdAsBigInt(fetched, point.segmentId);
     }
     // The graph already has the edit, so the mapping must survive a rewind of unsaved actions.
-    yield* put(setMappingDataAction(volumeTracing.tracingId, updatedMapping, true));
-    // The active segment was the source agglomerate, whose id the edit retired.
-    yield* put(setActiveCellAction(newSourceAgglomerateId, sourcePosition));
+    yield* put(setMappingDataAction(tracingId, updatedMapping, true));
+    // The active segment was the first point's agglomerate, whose id the edit retired.
+    const newActiveId = getNewAgglomerateId(points[0]);
+    if (newActiveId != null) {
+      yield* put(setActiveCellAction(newActiveId, points[0].position));
+    }
 
-    yield* call(
-      refreshProofreadingSegmentsAndMeshes,
-      volumeTracing.tracingId,
-      [
-        {
-          oldAgglomerateId: sourceInfo.agglomerateId,
-          newAgglomerateId: newSourceAgglomerateId,
-          nodePosition: sourcePosition as Vector3,
-        },
-        {
-          oldAgglomerateId: targetInfo.agglomerateId,
-          newAgglomerateId: newTargetAgglomerateId,
-          nodePosition: targetPosition as Vector3,
-        },
-      ],
-      ctx,
-    );
+    const refreshInfos: AgglomerateChangeItem[] = points.flatMap((point) => {
+      const newAgglomerateId = getNewAgglomerateId(point);
+      return newAgglomerateId == null || point.agglomerateId === 0n
+        ? []
+        : [
+            {
+              oldAgglomerateId: point.agglomerateId,
+              newAgglomerateId,
+              nodePosition: point.position,
+            },
+          ];
+    });
+    yield* call(refreshProofreadingSegmentsAndMeshes, tracingId, refreshInfos, ctx);
     // Detached, so that the edit doesn't wait for it.
-    for (const agglomerateId of new Set([newSourceAgglomerateId, newTargetAgglomerateId])) {
-      yield* spawn(reloadMeshWhileCaveBuildsIt, volumeTracing.tracingId, agglomerateId);
+    for (const agglomerateId of new Set(refreshInfos.map((item) => item.newAgglomerateId))) {
+      yield* spawn(reloadMeshWhileCaveBuildsIt, tracingId, agglomerateId);
     }
   } finally {
     if (unsubscribeFromAnnotationMutex) {

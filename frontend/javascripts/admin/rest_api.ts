@@ -2589,11 +2589,16 @@ export function getAgglomeratesForSegmentsFromDatastore<T extends number | bigin
   );
 }
 
+// A segment (supervoxel) and a position it occupies. CAVE re-derives the segment from the position.
+export type CaveEditPoint = {
+  segmentId: bigint;
+  position: Vector3;
+};
+
+// A merge joins one source with one sink. A split cuts between all sources and all sinks.
 export type CaveEdit = {
-  segmentId1: bigint;
-  position1: Vector3;
-  segmentId2: bigint;
-  position2: Vector3;
+  sources: CaveEditPoint[];
+  sinks: CaveEditPoint[];
 };
 
 export type CaveEditResult = {
@@ -2623,6 +2628,30 @@ export function editCaveAgglomerates(
     Request.sendJSONReceiveJSON(
       `${dataStoreUrl}/data/datasets/${datasetId}/layers/${layerName}/agglomerates/${mappingName}/${operation}?token=${token}`,
       { data: { edit, annotationId }, showErrorToast: false },
+    ),
+  );
+}
+
+/*
+ * Undoes or redoes an earlier edit of a CAVE graph by its CAVE operation id. CAVE reverts exactly
+ * the edges of that operation (or applies them again), and creates new agglomerate ids like any
+ * edit. segmentIds are the segments the edit was made at; their agglomerates are the ones that
+ * change.
+ */
+export function undoOrRedoCaveEdit(
+  dataStoreUrl: string,
+  datasetId: string,
+  layerName: string,
+  mappingName: string,
+  direction: "undo" | "redo",
+  operationId: number,
+  segmentIds: bigint[],
+  annotationId: string,
+): Promise<CaveEditResult> {
+  return doWithToken((token) =>
+    Request.sendJSONReceiveJSON(
+      `${dataStoreUrl}/data/datasets/${datasetId}/layers/${layerName}/agglomerates/${mappingName}/${direction}?token=${token}`,
+      { data: { operationId, segmentIds, annotationId }, showErrorToast: false },
     ),
   );
 }

@@ -8,9 +8,11 @@ import { enforceSkeletonTracing } from "viewer/model/accessors/skeletontracing_a
 import { AnnotationTool } from "viewer/model/accessors/tool_accessor";
 import { getUserBoundingBoxesFromState } from "viewer/model/accessors/tracing_accessor";
 import {
+  getActiveSegmentationTracing,
   getVolumeTracingById,
   getVolumeTracingByLayerName,
   getVolumeTracings,
+  isCaveMappingOfVolumeTracing,
 } from "viewer/model/accessors/volumetracing_accessor";
 import type { Action } from "viewer/model/actions/actions";
 import type {
@@ -25,6 +27,7 @@ import {
   setBookmarksAction,
   setUserBoundingBoxesAction,
 } from "viewer/model/actions/annotation_actions";
+import { undoOrRedoCaveEditAction } from "viewer/model/actions/proofread_actions";
 import type { RedoAction, UndoAction } from "viewer/model/actions/save_actions";
 import type { SkeletonTracingAction } from "viewer/model/actions/skeletontracing_actions";
 import {
@@ -340,6 +343,12 @@ function* manageUndoStates(): Saga<never> {
         reason: messages["undo.import_volume_tracing"],
       } as WarnUndoState);
     } else if (undo) {
+      if (yield* select(isProofreadingCaveGraph)) {
+        // Edits of a CAVE graph are not part of the annotation's history. CAVE undoes them.
+        yield* put(undoOrRedoCaveEditAction("undo"));
+        undo.callback?.();
+        continue;
+      }
       if (!(yield* call(areCurrentBucketSnapshotsEmpty))) {
         yield* call([Toast, Toast.warning], "Cannot undo at the moment. Please try again.");
         continue;
@@ -376,6 +385,11 @@ function* manageUndoStates(): Saga<never> {
         undo.callback();
       }
     } else if (redo) {
+      if (yield* select(isProofreadingCaveGraph)) {
+        yield* put(undoOrRedoCaveEditAction("redo"));
+        redo.callback?.();
+        continue;
+      }
       if (!(yield* call(areCurrentBucketSnapshotsEmpty))) {
         yield* call([Toast, Toast.warning], "Cannot redo at the moment. Please try again.");
         continue;
@@ -663,6 +677,16 @@ function shouldAddToUndoStack(
     default:
       return true;
   }
+}
+
+// In the proofreading tool, undo and redo of a CAVE graph's edits go to CAVE (performCaveUndoOrRedo).
+function isProofreadingCaveGraph(state: WebknossosState): boolean {
+  const volumeTracing = getActiveSegmentationTracing(state);
+  return (
+    state.uiInformation.activeTool === AnnotationTool.PROOFREAD &&
+    volumeTracing != null &&
+    isCaveMappingOfVolumeTracing(state, volumeTracing)
+  );
 }
 
 function* applyStateOfStack(

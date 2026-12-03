@@ -1,7 +1,7 @@
 import type { MenuItemType, SubMenuType } from "antd/es/menu/interface";
 import { useWkSelector } from "libs/react_hooks";
 import { useDispatch } from "react-redux";
-import { CtrlOrCmdKey } from "viewer/constants";
+import { CtrlOrCmdKey, type Vector3 } from "viewer/constants";
 import { isRotated } from "viewer/model/accessors/flycam_accessor";
 import { maybeGetSomeTracing } from "viewer/model/accessors/tracing_accessor";
 import {
@@ -65,11 +65,13 @@ export function useMaybeMinCutItem(clickedTree: Tree | null): SubMenuType | null
   };
 }
 
+// position: where the context menu was opened, if in a data viewport. Splitting a CAVE graph needs it.
 export function useMultiCutToolOptions(
   unmappedSegmentId: bigint,
   mappedSegmentId: bigint,
   segmentOrSuperVoxel: string,
   segmentIdLabel: string | bigint,
+  position?: Vector3,
 ): MenuItemType[] {
   const minCutPartitions = useWkSelector((state) => {
     const volumeTracing = getActiveSegmentationTracing(state);
@@ -99,7 +101,14 @@ export function useMultiCutToolOptions(
     {
       key: "mark-as-partition-1",
       onClick: () =>
-        dispatch(toggleSegmentInPartitionAction(unmappedSegmentId, "partitionA", mappedSegmentId)),
+        dispatch(
+          toggleSegmentInPartitionAction(
+            unmappedSegmentId,
+            "partitionA",
+            mappedSegmentId,
+            position,
+          ),
+        ),
       label: (
         <>
           {togglePartition1Verb} {segmentOrSuperVoxel} ({segmentIdLabel}) to Partition 1{" "}
@@ -110,7 +119,14 @@ export function useMultiCutToolOptions(
     {
       key: "mark-as-partition-2",
       onClick: () =>
-        dispatch(toggleSegmentInPartitionAction(unmappedSegmentId, "partitionB", mappedSegmentId)),
+        dispatch(
+          toggleSegmentInPartitionAction(
+            unmappedSegmentId,
+            "partitionB",
+            mappedSegmentId,
+            position,
+          ),
+        ),
       label: (
         <>
           {togglePartition2Verb} {segmentOrSuperVoxel} ({segmentIdLabel}) to Partition 2{" "}

@@ -36,7 +36,7 @@ import {
   subscribeToAnnotationMutexInLiveCollab,
   syncAndUpdatePostProcessingInfo,
 } from "./backend_sync_helper_sagas";
-import { performCaveEdit } from "./cave_edit_sagas";
+import { performCaveEdit, performCaveMultiSplit } from "./cave_edit_sagas";
 import { performCutFromNeighbors, performMinCut } from "./cut_operation_helper_sagas";
 import { splitAgglomerateInMapping, updateMappingWithMerge } from "./local_mapping_update_sagas";
 import {
@@ -117,7 +117,7 @@ export function* performPartitionedMinCut(
     return;
   }
 
-  const preparation = yield* call(prepareSplitOrMerge, false, ctx);
+  const preparation = yield* call(prepareSplitOrMerge, false, ctx, true);
   if (!preparation) {
     return;
   }
@@ -134,6 +134,17 @@ export function* performPartitionedMinCut(
   if (agglomerateId == null) {
     console.error(messages["proofreading.multi_cut.no_valid_agglomerate"]);
     Toast.error(messages["proofreading.multi_cut.no_valid_agglomerate"]);
+    return;
+  }
+  if (preparation.isCaveMapping) {
+    yield* call(
+      performCaveMultiSplit,
+      preparation,
+      partitions.partitionA,
+      partitions.partitionB,
+      ctx,
+    );
+    yield* put(resetMultiCutToolPartitionsAction());
     return;
   }
 

@@ -2082,8 +2082,8 @@ __metadata:
 
 "@rwh/keystrokes@github:scalableminds/Keystrokes#dist/keystrokes":
   version: 1.5.6
-  resolution: "@rwh/keystrokes@https://github.com/scalableminds/Keystrokes.git#commit=c22c1e9b2daee7197921763a18ac288b23cb3c8f"
-  checksum: 10c0/ed6383164070cdcd738a7e7aa062b5d14cd3d860bf9928769cf61021cb572a90e29437c364bbfd1f98fe9576feaf613fa41b2d887785cc07280a60f42fe8ef06
+  resolution: "@rwh/keystrokes@https://github.com/scalableminds/Keystrokes.git#commit=5f61149ee9b523c0dac29c2a0e26bb6881162ac8"
+  checksum: 10c0/918749468d2d3af43a9b68d2eba503c2e838f92b503055dad30e9ebef53cfbd1a436df9e3cad548f22bbcaa1ed91dfa1dacac642dae82cf68b3173ea1f195fec
   languageName: node
   linkType: hard
 

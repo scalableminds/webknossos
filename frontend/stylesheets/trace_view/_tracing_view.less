@@ -459,16 +459,14 @@
   z-index: 110;
 }
 
-.segment-list-context-menu-overlay,
-.bbox-list-context-menu-overlay {
-  // The parent has a padding of 10px on all sides which we need to subtract here.
-  width: calc(100% - 20px) !important;
-  height: calc(100% - 20px) !important;
-}
-
-.tree-list-context-menu-overlay {
-  width: calc(100% - 20px) !important;
-  height: calc(100% - var(--navbar-height) - var(--footer-height) - 30px) !important;
+// Sidebar context menus are portaled into document.body. Pin their overlays to the top-left
+// corner, since their static position would be below the page content. Starting at the top,
+// only the footer needs to be subtracted from the height. The navbar and footer stay clickable
+// since they have a higher z-index than the overlay.
+.sidebar-context-menu-overlay {
+  top: 0;
+  left: 0;
+  height: calc(100% - var(--footer-height)) !important;
 }
 
 #main-tooltip {

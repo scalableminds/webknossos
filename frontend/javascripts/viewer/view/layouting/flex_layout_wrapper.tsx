@@ -1,7 +1,8 @@
 import { sendAnalyticsEvent } from "admin/rest_api";
 import { ConfigProvider, Layout } from "antd";
+import FastTooltip from "components/fast_tooltip";
 import features from "features";
-import type { Action, BorderNode, TabNode, TabSetNode } from "flexlayout-react";
+import type { Action, BorderNode, ITabRenderValues, TabNode, TabSetNode } from "flexlayout-react";
 import { Actions, DockLocation, Layout as FlexLayoutComponent, Model } from "flexlayout-react";
 import { InputKeyboard } from "libs/input";
 import Toast from "libs/toast";
@@ -56,6 +57,7 @@ import type {
   KeyboardShortcutsMap,
 } from "../keyboard_shortcuts/keyboard_shortcut_types";
 import { buildKeyBindingsFromConfig } from "../keyboard_shortcuts/keyboard_shortcut_utils";
+import { getIconForBorderTab } from "./border_tab_icons";
 import {
   adjustModelToBorderOpenStatus,
   getBorderOpenStatus,
@@ -664,29 +666,66 @@ class FlexLayoutWrapper extends PureComponent<Props, State> {
     }
   }
 
-  renderSubLayout(node: TabNode) {
-    const model = getSubLayoutModel(node);
+  // Update / inform the parent layout about changes of a sub layout.
+  // This will trigger the parents onModelChange and this will then save the model changes.
+  private onSubLayoutModelChange(node: TabNode) {
+    this.state.model.doAction(
+      Actions.updateNodeAttributes(node.getId(), {
+        config: {
+          model: node.getExtraData().model.toJson(),
+        },
+      }),
+    );
+    if (node.getId() === rightBorderId) {
+      // Deferred, because the statistics mode changes the layout, which must not happen while
+      // flexlayout is still processing the change that triggered this callback.
+      setTimeout(this.syncStatisticsMode, 0);
+    }
+  }
 
+  // Tabs with an icon (the ones of the right sidebar) show their title only if they are active (to save
+  // space). All of them show their title as a tooltip. The tooltip must not be disabled for the active tab:
+  // Clicking a tab would then remove the anchor of the open (shared) tooltip, which would then show the
+  // content of another anchor.
+  onRenderSidebarTab = (node: TabNode, renderValues: ITabRenderValues) => {
+    const icon = getIconForBorderTab(node.getId());
+    if (icon == null) return;
+
+    const title = node.getName();
+    const isActive = node.isSelected();
+    // Inactive tabs show no title, so the icon carries the name of the tab for assistive technology.
+    // data-tab-title is a stable hook for automation (e.g., tools/docs-screenshots).
+    renderValues.leading = (
+      <FastTooltip title={title} placement="bottom">
+        {isActive ? (
+          <span className="border-tab-icon" data-tab-title={title} aria-hidden>
+            {icon}
+          </span>
+        ) : (
+          <span className="border-tab-icon" data-tab-title={title} role="img" aria-label={title}>
+            {icon}
+          </span>
+        )}
+      </FastTooltip>
+    );
+    renderValues.content = isActive ? title : null;
+  };
+
+  // The tabs of the sidebars are wrapped so that their content can be spaced from the tab bar
+  // (see flex_layout_overwrites.less).
+  sidebarLayoutFactory = (node: TabNode): React.ReactNode | null | undefined => {
+    const content = this.layoutFactory(node);
+    if (node.getComponent() !== "border-tab") return content;
+    return <div className="sidebar-tab-frame">{content}</div>;
+  };
+
+  renderSubLayout(node: TabNode) {
     return (
       <FlexLayoutComponent
-        model={model}
-        factory={(...args) => this.layoutFactory(...args)}
-        onModelChange={() => {
-          // Update / inform parent layout about the changes.
-          // This will trigger the parents onModelChange and this will then save the model changes.
-          this.state.model.doAction(
-            Actions.updateNodeAttributes(node.getId(), {
-              config: {
-                model: node.getExtraData().model.toJson(),
-              },
-            }),
-          );
-          if (node.getId() === rightBorderId) {
-            // Deferred, because the statistics mode changes the layout, which must not happen while
-            // flexlayout is still processing the change that triggered this callback.
-            setTimeout(this.syncStatisticsMode, 0);
-          }
-        }}
+        model={getSubLayoutModel(node)}
+        factory={this.sidebarLayoutFactory}
+        onRenderTab={this.onRenderSidebarTab}
+        onModelChange={() => this.onSubLayoutModelChange(node)}
       />
     );
   }
@@ -846,7 +885,7 @@ class FlexLayoutWrapper extends PureComponent<Props, State> {
     const { model } = this.state;
     return (
       <Fragment>
-        <div className="flex-layout-container">
+        <div className="flex-layout-container flexlayout-underline-tabs">
           <FlexLayoutComponent
             model={model}
             factory={(...args) => this.layoutFactory(...args)}

@@ -6,6 +6,24 @@ See `MIGRATIONS.unreleased.md` for the changes which are not yet part of an offi
 This project adheres to [Calendar Versioning](http://calver.org/) `0Y.0M.MICRO`.
 User-facing changes are documented in the [changelog](CHANGELOG.released.md).
 
+## [26.12.0](https://github.com/scalableminds/webknossos/releases/tag/26.12.0) - 2026-12-01
+[Commits](https://github.com/scalableminds/webknossos/compare/26.11.1...26.12.0)
+
+- New FossilDB version `0.1.47` (`master__566` on Docker Hub) is recommended. It uses a stronger compression by default for new data.
+- FossilDB now needs to be opened with additional column families `annotationBookmarks` and `annotationBookmarkThumbnails`.
+- The external S3 path deletion service (`tools/deletion-service`) was removed and should no longer be deployed. Its role is now taken by the datastore, configurable via `datastore.managedS3PathDeletion`. The config key `externalPathDeletionService.key` was removed. The datastore needs a global S3 credential (`datastore.dataVaults.credentials`) that covers the paths to delete.
+
+### Postgres Evolutions
+- [188-job-query-indices.sql](schema/evolutions/188-job-query-indices.sql)
+- [189-open-source-enterprise-plans.sql](schema/evolutions/189-open-source-enterprise-plans.sql)
+- [190-partners.sql](schema/evolutions/190-partners.sql)
+- [191-alignment-projects.sql](schema/evolutions/191-alignment-projects.sql)
+- [192-notified-email-thresholds.sql](schema/evolutions/192-notified-email-thresholds.sql)
+- [193-optional-task-experience.sql](schema/evolutions/193-optional-task-experience.sql)
+- [194-bookmark-id-domain.sql](schema/evolutions/194-bookmark-id-domain.sql)
+- [195-natural-sort-collation.sql](schema/evolutions/195-natural-sort-collation.sql)
+- [196-voxelytics-artifacts-storage-path.sql](schema/evolutions/196-voxelytics-artifacts-storage-path.sql)
+
 ## [26.11.1](https://github.com/scalableminds/webknossos/releases/tag/26.11.1) - 2026-10-29
 [Commits](https://github.com/scalableminds/webknossos/compare/26.11.0...26.11.1)
 

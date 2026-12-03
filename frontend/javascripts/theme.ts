@@ -285,7 +285,10 @@ const OverridesForNavbarAndStatusBarTheme: ThemeConfig = {
     },
   },
 };
+// Merge into a fresh object: lodash's merge mutates its target, and getAntdTheme returns shared
+// module-level tokens (e.g. darkButtonToken) that the overrides would otherwise leak into.
 export const NavAndStatusBarTheme = merge(
+  {},
   getAntdTheme("dark"),
   OverridesForNavbarAndStatusBarTheme,
 );

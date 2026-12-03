@@ -19,6 +19,7 @@ import {
   type ApplicableVolumeServerUpdateAction,
   ApplicableVolumeUpdateActionNamesHelperNamesList,
   updateLargestSegmentId,
+  updateVolumeBucketDataHasChanged,
 } from "viewer/model/sagas/volume/update_actions";
 import type { Segment, SegmentGroup, StoreAnnotation, VolumeTracing } from "viewer/store";
 
@@ -284,6 +285,11 @@ export function getActionsToAdoptServerSegmentItems(
     ),
     ...(serverTracing.largestSegmentId !== localTracing.largestSegmentId
       ? [updateLargestSegmentId(serverTracing.largestSegmentId, tracingId)]
+      : []),
+    // Importing volume data writes buckets, so the server marks the bucket data as changed.
+    ...(serverTracing.volumeBucketDataHasChanged === true &&
+    localTracing.volumeBucketDataHasChanged !== true
+      ? [updateVolumeBucketDataHasChanged(true, tracingId)]
       : []),
   ];
   const unsupportedActions = diffActions.filter(

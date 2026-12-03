@@ -1,6 +1,7 @@
 import { Dropdown, type MenuProps } from "antd";
 import Shortcut from "libs/shortcut_component";
 import React from "react";
+import { createPortal } from "react-dom";
 import { ContextMenuContext } from "../context_menu/context_menu";
 import { GenericContextMenuContainer } from "../context_menu/generic_context_menu_container";
 import { getNoActionsAvailableMenu } from "../context_menu/generic_context_menu_helpers";
@@ -40,9 +41,17 @@ type ContextMenuProps = {
 };
 
 export function ContextMenuContainer(props: ContextMenuProps) {
-  return (
-    <GenericContextMenuContainer {...props} className={props.className}>
+  // Render into document.body instead of the sidebar tab. Otherwise, the tab's overflow
+  // clipping cuts off the menu, e.g., when another tab is stacked below the current one.
+  // Click positions are computed relative to the overlay's parent (see
+  // getContextMenuPositionFromEvent), which is document.body here.
+  return createPortal(
+    <GenericContextMenuContainer
+      {...props}
+      className={`sidebar-context-menu-overlay ${props.className}`}
+    >
       <ContextMenuInner {...props} />
-    </GenericContextMenuContainer>
+    </GenericContextMenuContainer>,
+    document.body,
   );
 }

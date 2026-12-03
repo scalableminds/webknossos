@@ -662,7 +662,7 @@ class DatasetController @Inject() (
           usableDataSource <- datasetService.usableDataSourceFor(dataset)
           dataLayer <- usableDataSource.dataLayers.find(_.name == dataLayerName).toFox ?~> Msg.Dataset.noLayers
           datastoreClient <- datasetService.clientFor(dataset)(using GlobalAccessContext)
-          targetMagSelectedBbox: BoundingBox = request.body.surroundingBoundingBox / request.body.mag
+          targetMagSelectedBbox <- request.body.surroundingBoundingBox.toMagWithValidation(request.body.mag).toFox
           _ <- Fox.fromBool(
             targetMagSelectedBbox.size.sorted.z <= 1024 && targetMagSelectedBbox.size.sorted.y <= 1024
           ) ?~> s"Target-mag selected bbox must be smaller than 1024×1024×depth (or transposed), got ${targetMagSelectedBbox.size}"

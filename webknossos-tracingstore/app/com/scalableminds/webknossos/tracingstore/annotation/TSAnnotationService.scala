@@ -839,10 +839,19 @@ class TSAnnotationService @Inject() (
       case a: AddLayerAnnotationAction => a.tracingId // tracingId is an option, but filled on save. Drop Nones
       case _                           => None
     }.toSet
+    // Cached bucket providers of the volume tracing store must not outlive a mapping change, because the mapping is
+    // applied to the fallback data. A revert or reset may change it as well.
+    val tracingIdsWithMappingChange: Set[String] = updates.collect { case a: UpdateMappingNameVolumeAction =>
+      a.actionTracingId
+    }.toSet
     for {
       _ <- Fox.serialCombined(annotationWithTracings.getVolumes) {
         case (volumeTracingId, volumeTracing) if allMayHaveUpdates || tracingIdsWithUpdates.contains(volumeTracingId) =>
-          volumeTracingService.saveVolume(volumeTracingId, volumeTracing.version, volumeTracing)
+          for {
+            _ <- volumeTracingService.saveVolume(volumeTracingId, volumeTracing.version, volumeTracing)
+            _ = if (allMayHaveUpdates || tracingIdsWithMappingChange.contains(volumeTracingId))
+              volumeTracingService.clearBucketProviderCache(volumeTracingId)
+          } yield ()
         case _ => Fox.successful(())
       }
       _ <- Fox.serialCombined(annotationWithTracings.getSkeletons) {

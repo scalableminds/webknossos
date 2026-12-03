@@ -3,7 +3,7 @@ package models.job
 import com.scalableminds.util.Msg
 import com.scalableminds.util.accesscontext.{DBAccessContext, GlobalAccessContext}
 import com.scalableminds.util.box.Full
-import com.scalableminds.util.geometry.BoundingBox
+import com.scalableminds.util.geometry.{BoundingBox, Vec3Int}
 import com.scalableminds.webknossos.datastore.models.VoxelSize
 import com.scalableminds.webknossos.datastore.models.datasource.DataSourceStatus
 import models.dataset.{Dataset, DatasetDAO, DataStoreDAO, WKRemoteDataStoreClient}
@@ -363,9 +363,13 @@ class JobService @Inject() (
 
   def assertBoundingBoxLimits(boundingBox: String, mag: Option[String]): Fox[Unit] =
     for {
-      boundingBoxInMag <- BoundingBox.fromLiteralWithMagOpt(boundingBox, mag).toFox ?~> Msg.Job.invalidBoundingBoxOrMag
+      parsedBoundingBox <- BoundingBox.fromLiteral(boundingBox).toFox ?~> Msg.Job.invalidBoundingBoxOrMag
+      parsedMag <- Vec3Int
+        .fromMagLiteral(mag.getOrElse("1-1-1"), allowScalar = true)
+        .toFox ?~> Msg.Job.invalidBoundingBoxOrMag
+      boundingBoxInMag <- parsedBoundingBox.toMagWithValidation(parsedMag).toFox
       _ <- Fox.fromBool(
-        boundingBoxInMag.volume <= wkConf.Features.exportTiffMaxVolumeMVx * 1024 * 1024
+        boundingBoxInMag.volume <= BigInt(wkConf.Features.exportTiffMaxVolumeMVx) * 1024 * 1024
       ) ?~> Msg.Job.volumeExceeded
       _ <- Fox.fromBool(
         boundingBoxInMag.size.maxDim <= wkConf.Features.exportTiffMaxEdgeLengthVx

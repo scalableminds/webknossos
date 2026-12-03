@@ -1,6 +1,6 @@
 package backend
 
-import com.scalableminds.webknossos.datastore.services.mesh.AdHocMesh
+import com.scalableminds.webknossos.datastore.services.mesh.{AdHocMesh, UnmappedSegmentParts}
 import org.scalatest.wordspec.AnyWordSpec
 
 import java.nio.{ByteBuffer, ByteOrder}
@@ -46,6 +46,37 @@ class AdHocMeshTestSuite extends AnyWordSpec {
       val int = meshWithVertexCount(65536).toBytes
       assert(int.length == 65536 * 12 + 3 * 4)
       assert(littleEndian(int, 65536 * 12 + 4, 4).getInt == 65535)
+    }
+
+    val parts = UnmappedSegmentParts(segmentIds = Array(3L, Long.MinValue), Array(2, 2), Array(3, 3))
+    val meshWithParts = mesh.copy(unmappedSegmentParts = Some(parts))
+    val partsByteLength = parts.segmentIds.length * UnmappedSegmentParts.bytesPerPart
+
+    "append the unmapped segment parts after the indices" in {
+      val bytes = meshWithParts.toBytes
+      val partsStart = 12 * 4 + 6 * 2
+      assert(bytes.length == partsStart + partsByteLength)
+      assert(bytes.take(partsStart).toSeq == mesh.toBytes.toSeq)
+      val partBytes = littleEndian(bytes, partsStart, partsByteLength)
+      assert(Seq.fill(2)(partBytes.getLong) == Seq(3L, Long.MinValue))
+      assert(Seq.fill(4)(partBytes.getInt) == Seq(2, 2, 3, 3))
+      val headers = meshWithParts.responseHeaders
+      assert(headers.contains("Unmapped-Segment-Count" -> "2"))
+      assert(headers.contains("Access-Control-Expose-Headers" -> "NEIGHBORS, Vertex-Count, Unmapped-Segment-Count"))
+    }
+
+    "append the unmapped segment parts after 32-bit indices" in {
+      val largeMesh = AdHocMesh(new Array[Float](65536 * 3), Array(0, 65535, 1), List(), Some(parts))
+      val bytes = largeMesh.toBytes
+      val partsStart = 65536 * 12 + 3 * 4
+      assert(bytes.length == partsStart + partsByteLength)
+      assert(littleEndian(bytes, partsStart - 8, 4).getInt == 65535)
+      assert(littleEndian(bytes, partsStart, 8).getLong == 3L)
+    }
+
+    "leave out the unmapped segment count header if there are no parts" in {
+      assert(!mesh.responseHeaders.exists(_._1 == "Unmapped-Segment-Count"))
+      assert(mesh.responseHeaders.contains("Access-Control-Expose-Headers" -> "NEIGHBORS, Vertex-Count"))
     }
   }
 }

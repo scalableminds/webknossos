@@ -31,6 +31,7 @@ import com.scalableminds.webknossos.datastore.services.mesh.{
   AdHocMeshRequest,
   AdHocMeshService,
   AdHocMeshServiceHolder,
+  AdHocMeshSplitByUnmappedSegmentRequest,
   SegmentSurfaceWithVolume,
   SegmentSurfaceRequest
 }
@@ -449,7 +450,8 @@ class EditableMappingService @Inject() (
   def createAdHocMesh(editableMappingLayer: EditableMappingLayer, request: WebknossosAdHocMeshRequest)(using
       tc: TokenContext
   ): Fox[AdHocMesh] =
-    adHocMeshService.requestAdHocMeshViaActor(adHocMeshRequestFor(editableMappingLayer, request))
+    if (request.splitByUnmappedSegment) createAdHocMeshSplitByUnmappedSegment(editableMappingLayer, request)
+    else adHocMeshService.requestAdHocMeshViaActor(adHocMeshRequestFor(editableMappingLayer, request))
 
   // Measures the surface of a segment in the interior of the request's cuboid, see NativeSegmentSurface.
   def measureAdHocSurface(
@@ -478,6 +480,22 @@ class EditableMappingService @Inject() (
       findNeighbors = request.findNeighbors,
       annotationVersion = request.annotationVersion
     )
+
+  // Meshes the unmapped data of the fallback layer per unmapped segment. The editable mapping is only used to find
+  // the unmapped segments of the agglomerate.
+  private def createAdHocMeshSplitByUnmappedSegment(
+      layer: EditableMappingLayer,
+      request: WebknossosAdHocMeshRequest
+  )(using tc: TokenContext): Fox[AdHocMesh] =
+    for {
+      remoteFallbackLayer <- remoteFallbackLayerForVolumeTracing(layer.tracing, layer.annotationId)
+      agglomerateIdsForSegmentIds = (segmentIds: Set[Long]) =>
+        layer.agglomerateIdsForSegmentIds(segmentIds, remoteFallbackLayer)
+      unmappedLayer = layer.copy(applyMapping = false)
+      mesh <- adHocMeshService.requestAdHocMeshSplitByUnmappedSegmentViaActor(
+        AdHocMeshSplitByUnmappedSegmentRequest(adHocMeshRequestFor(unmappedLayer, request), agglomerateIdsForSegmentIds)
+      )
+    } yield mesh
 
   def getAgglomerateGraphForId(tracingId: String, version: Long, agglomerateId: Long): Fox[AgglomerateGraph] =
     for {

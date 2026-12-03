@@ -18,6 +18,11 @@ export type Side = "fixed" | "moving";
 export const SIDES: Side[] = ["fixed", "moving"];
 export const OTHER_SIDE: Record<Side, Side> = { fixed: "moving", moving: "fixed" };
 export const VIEW_NAMES: Record<Side, string> = { fixed: "left", moving: "right" };
+// The names that the UI uses for the two sides. "Fixed" and "moving" would be misleading on
+// screen: in the right view, the fixed layer is the one that is drawn transformed.
+export const ROLE_NAMES: Record<Side, string> = { fixed: "primary", moving: "secondary" };
+// Says which layer applying changes. Shown where the user decides or confirms something.
+export const APPLY_EXPLANATION = `Applying the transforms aligns the secondary ("moving") layers to the primary layer. The primary layer keeps its position.`;
 export type LayerNames = Record<Side, string>;
 
 // Each landmark is a tree with one node. The tree and node ids refer to the landmark iframe of the
@@ -271,8 +276,7 @@ export function getLandmarkGroupPath(layerNames: LayerNames, side: Side): string
   return [layerNames.moving, `${layerNames[side]} landmarks`];
 }
 
-const FIXED_LAYER_OVERLAY_COLOR: Vector3 = [0, 255, 0];
-const MOVING_LAYER_OVERLAY_COLOR: Vector3 = [255, 0, 255];
+export const OVERLAY_COLORS: Record<Side, Vector3> = { fixed: [0, 255, 0], moving: [255, 0, 255] };
 
 // The colors of the two layers while a landmark iframe shows both: the fixed layer in green and the
 // moving layer in magenta, as in BigWarp. Where the layers match, they add up to gray, and
@@ -289,8 +293,8 @@ export function getOverlayLayerColors(
   );
   return areColorLayers
     ? {
-        [layerNames.fixed]: FIXED_LAYER_OVERLAY_COLOR,
-        [layerNames.moving]: MOVING_LAYER_OVERLAY_COLOR,
+        [layerNames.fixed]: OVERLAY_COLORS.fixed,
+        [layerNames.moving]: OVERLAY_COLORS.moving,
       }
     : null;
 }

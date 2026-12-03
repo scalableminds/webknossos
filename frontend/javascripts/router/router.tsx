@@ -74,16 +74,27 @@ import {
   UserDetailsRouteWrapper,
 } from "./route_wrappers";
 
+// Both layer registration pages come from the same chunk (see layer_registration_entry.ts).
+const AsyncLayerRegistrationListView = loadable<EmptyObject>(() =>
+  import("viewer/view/layer_registration/layer_registration_entry").then((module) => ({
+    default: module.LayerRegistrationListView,
+  })),
+);
+const AsyncLayerRegistrationView = loadable<EmptyObject>(() =>
+  import("viewer/view/layer_registration/layer_registration_entry").then((module) => ({
+    default: module.LayerRegistrationView,
+  })),
+);
 const AsyncWorkflowView = loadable<EmptyObject>(() => import("admin/voxelytics/workflow_view"));
 const AsyncWorkflowListView = loadable<EmptyObject>(
   () => import("admin/voxelytics/workflow_list_view"),
 );
 
-function RootLayout() {
+function RootLayout({ showNavbar = true }: { showNavbar?: boolean }) {
   return (
-    <Layout>
+    <Layout className={showNavbar ? undefined : "no-navbar"}>
       {getViewerCapabilities().showCommandPalette ? <CommandPalette /> : null}
-      <Navbar />
+      {showNavbar && <Navbar />}
       <Content>
         <ErrorBoundary>
           <Outlet />
@@ -258,6 +269,14 @@ const routes: RouteObject[] = [
         element: (
           <SecuredRoute requiresAdminOrManagerRole>
             <DatasetAddView />
+          </SecuredRoute>
+        ),
+      },
+      {
+        path: "/datasets/:datasetNameAndId/register-layers",
+        element: (
+          <SecuredRoute>
+            <AsyncLayerRegistrationListView />
           </SecuredRoute>
         ),
       },
@@ -505,6 +524,21 @@ const routes: RouteObject[] = [
         ],
       },
       { path: "*", element: <PageNotFoundView /> },
+    ],
+  },
+  {
+    // The layer registration view has no navbar of its own, because each of its landmark iframes
+    // shows one.
+    element: <RootLayout showNavbar={false} />,
+    children: [
+      {
+        path: "/datasets/:datasetNameAndId/register-layers/:annotationId",
+        element: (
+          <SecuredRoute>
+            <AsyncLayerRegistrationView />
+          </SecuredRoute>
+        ),
+      },
     ],
   },
 ];

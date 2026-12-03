@@ -19,6 +19,7 @@ import com.scalableminds.webknossos.datastore.SkeletonTracing.{
 }
 import com.scalableminds.webknossos.datastore.geometry.Vec3IntProto
 import com.scalableminds.webknossos.datastore.helpers.{
+  IntervalScheduler,
   NativeBucketScanner,
   NodeDefaults,
   SkeletonTracingDefaults,
@@ -33,16 +34,20 @@ import com.scalableminds.webknossos.datastore.models.requests.{
 }
 import com.scalableminds.webknossos.datastore.storage.AgglomerateFileKey
 import com.typesafe.scalalogging.LazyLogging
+import org.apache.pekko.actor.ActorSystem
+import play.api.inject.ApplicationLifecycle
 import play.api.libs.json.{JsArray, JsValue, Json}
 import com.scalableminds.util.box.{Failure, Full}
 
 import com.scalableminds.util.objectid.ObjectId
 import com.scalableminds.util.time.Instant
 
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import scala.collection.compat.immutable.ArraySeq
 import scala.concurrent.ExecutionContext
-import scala.concurrent.duration.DurationInt
+import scala.concurrent.duration.{DurationInt, FiniteDuration}
+import scala.jdk.CollectionConverters.*
 
 /** Serves agglomerate mappings from a PyChunkedGraph (PCG) instance over HTTP, as a third `LayerAttachmentDataformat`
   * next to hdf5 and zarr3. A PCG instance works as a tree hierarchy. Supervoxels are leafs and roots are agglomerate
@@ -75,8 +80,12 @@ import scala.concurrent.duration.DurationInt
   */
 class PcgAgglomerateService @Inject() (
     config: DataStoreConfig,
-    pcgClient: PcgClient
-) extends LazyLogging {
+    pcgClient: PcgClient,
+    val lifecycle: ApplicationLifecycle,
+    val actorSystem: ActorSystem
+)(implicit val ec: ExecutionContext)
+    extends IntervalScheduler
+    with LazyLogging {
 
   private lazy val bucketScanner = new NativeBucketScanner()
   private lazy val chunkCacheSizeMultiplier: Int = 8
@@ -127,6 +136,7 @@ class PcgAgglomerateService @Inject() (
   private def agglomerateIdsForSupervoxels(agglomerateFileKey: AgglomerateFileKey, supervoxelIds: Seq[Long])(using
       ec: ExecutionContext
   ): Fox[Seq[Long]] = {
+    watchGraph(agglomerateFileKey)
     val distinctSupervoxelIds = supervoxelIds.iterator.distinct.filter(_ != 0L).toSeq
     for {
       viaChunks <- agglomerateIdsForSupervoxelsViaChunks(agglomerateFileKey, distinctSupervoxelIds)
@@ -602,6 +612,50 @@ class PcgAgglomerateService @Inject() (
 
   private lazy val rootChangesCache: AlfuCache[(AgglomerateFileKey, Long), PcgRootChanges] =
     AlfuCache(maxCapacity = 1000, timeToLive = rootChangesSlot)
+
+  /** Edits by anyone, also outside WEBKNOSSOS, retire root ids, which makes cached supervoxel -> root lookups wrong.
+    * So every CAVE graph whose roots were looked up in the last `graphWatchTime` is asked every `tickerInterval` which
+    * roots were retired since the last check (`delta_roots`), and its cached lookups are dropped if any were. This
+    * also covers viewers that don't poll `rootChangesSince`, e.g. the dataset view. A graph that is no longer
+    * watched loses its cached lookups, because edits made while it is not watched would go unnoticed.
+    */
+  private case class GraphWatch(lastUsed: Instant, checkedUntil: Instant)
+
+  private val watchedGraphs = new ConcurrentHashMap[AgglomerateFileKey, GraphWatch]()
+  private val graphWatchTime = 10.minutes
+
+  override protected def tickerInterval: FiniteDuration = 10.seconds
+
+  private def watchGraph(agglomerateFileKey: AgglomerateFileKey): Unit = {
+    val now = Instant.now
+    watchedGraphs.compute(
+      agglomerateFileKey,
+      (_, watch) => if (watch == null) GraphWatch(now, now) else watch.copy(lastUsed = now)
+    )
+  }
+
+  override protected def tick(): Fox[Unit] = {
+    val now = Instant.now
+    val (unused, inUse) = watchedGraphs.asScala.toList.partition { case (_, watch) =>
+      watch.lastUsed + graphWatchTime < now
+    }
+    unused.foreach { case (agglomerateFileKey, _) =>
+      watchedGraphs.remove(agglomerateFileKey)
+      forgetRootsOf(agglomerateFileKey)
+    }
+    Fox
+      .serialCombined(inUse) { case (agglomerateFileKey, watch) =>
+        pcgClient.getDeltaRoots(agglomerateFileKey, watch.checkedUntil.epochMillis / 1000.0).shiftBox.map {
+          case Full(delta) =>
+            if (delta.oldRoots.nonEmpty) forgetRootsOf(agglomerateFileKey)
+            watchedGraphs.computeIfPresent(agglomerateFileKey, (_, current) => current.copy(checkedUntil = now))
+            ()
+          case failure =>
+            logger.warn(s"Could not check CAVE graph ${agglomerateFileKey.attachment.name} for edits: $failure")
+        }
+      }
+      .map(_ => ())
+  }
 
   def forgetRootsOf(agglomerateFileKey: AgglomerateFileKey): Unit = {
     supervoxelToAgglomerateFallbackCache.clear { case (key, _) => key == agglomerateFileKey }

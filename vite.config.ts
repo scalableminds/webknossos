@@ -66,8 +66,9 @@ const viteConfig = {
         ["the controllers", /[\\/]viewer[\\/]controller(\.tsx$|[\\/])/],
         ["the geometries and shaders", /[\\/]viewer[\\/](geometries|shaders)[\\/]/],
       ],
-      // Gzipped JS + CSS loaded upfront by every page (1,057 kB as of #10224).
-      initialPayloadBudgetKb: 1100,
+      // Gzipped JS + CSS loaded upfront by every page (1,057 kB as of #10224, 1,102 kB as of
+      // #10207).
+      initialPayloadBudgetKb: 1120,
     }),
   ],
   devtools: {

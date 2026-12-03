@@ -342,14 +342,18 @@ class DatasetArray(
     builder.toString
   }
 
-  /* Reads whole chunks, typed and in the order of chunkIndices, with at most maxParallelReads reads at a time. A chunk
-   * that cannot be read is a failure and does not fail the others.
+  /* Reads whole chunks, typed and in the order of chunkIndices, with at most maxParallelReads reads at a time. Their
+   * values are in C order, so arrays of rank > 1 must be stored in C order. A chunk that cannot be read is a failure and
+   * does not fail the others.
    */
   def readChunks(chunkIndices: Seq[Array[Long]], maxParallelReads: Int)(using
       ec: ExecutionContext,
       tc: TokenContext
   ): Fox[Seq[Box[MultiArray]]] =
-    Fox.batchCombined(chunkIndices, maxParallelReads)(getSourceChunkDataWithCache(_).shiftBox)
+    for {
+      _ <- Fox.fromBool(rank == 1 || header.order == ArrayOrder.C) ?~> "Reading whole chunks requires C order"
+      chunks <- Fox.batchCombined(chunkIndices, maxParallelReads)(getSourceChunkDataWithCache(_).shiftBox)
+    } yield chunks
 
   private def getSourceChunkDataWithCache(chunkIndex: Array[Long], useSkipTypingShortcut: Boolean = false)(using
       ec: ExecutionContext,

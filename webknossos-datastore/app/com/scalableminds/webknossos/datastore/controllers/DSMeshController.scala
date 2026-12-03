@@ -73,7 +73,7 @@ class DSMeshController @Inject() (
           chunkInfos <- meshFileService.listMeshChunksForSegmentsMerged(
             meshFileKey,
             segmentIds,
-            segmentIdsFromAgglomerate = targetMappingName.isDefined
+            segmentIdsAreFromAgglomerate = targetMappingName.isDefined
           )
           // Clients only use segmentIdsWithoutMesh to cache the chunk lists of unmapped segments while proofreading.
           isProofreadingWithUnmappedMeshFile = editableMappingTracingId.isDefined && mappingNameForMeshFile.isEmpty
@@ -105,7 +105,7 @@ class DSMeshController @Inject() (
           chunkInfos <- meshFileService.listMeshChunksForSegmentsMerged(
             meshFileKey,
             segmentIds,
-            segmentIdsFromAgglomerate = true,
+            segmentIdsAreFromAgglomerate = true,
             failOnZeroChunks = false
           )
         } yield Ok(Json.toJson(chunkInfos))

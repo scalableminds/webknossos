@@ -140,12 +140,10 @@ class MeshFileService @Inject() (
       case _ => Fox.successful(0)
     }
 
-  // segmentIdsFromAgglomerate: whether the segment ids belong to one agglomerate, e.g. of a mapping or an editable
-  // mapping.
   def listMeshChunksForSegmentsMerged(
       meshFileKey: MeshFileKey,
       segmentIds: Seq[Long],
-      segmentIdsFromAgglomerate: Boolean,
+      segmentIdsAreFromAgglomerate: Boolean, // e.g. of a mapping or an editable mapping
       failOnZeroChunks: Boolean = true
   )(using
       ec: ExecutionContext,
@@ -156,7 +154,7 @@ class MeshFileService @Inject() (
         zarrMeshFileService.listMeshChunksForMultipleSegments(
           meshFileKey,
           segmentIds,
-          segmentIdsFromAgglomerate,
+          segmentIdsAreFromAgglomerate,
           failOnZeroChunks
         )
       case LayerAttachmentDataformat.hdf5 =>

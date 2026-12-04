@@ -1,5 +1,15 @@
-import { FolderOutlined } from "@ant-design/icons";
-import { Button, Flex, Progress, Spin, Table, type TableColumnType, Typography, theme } from "antd";
+import { FolderOutlined, SwapOutlined } from "@ant-design/icons";
+import {
+  Button,
+  Flex,
+  Progress,
+  Spin,
+  Table,
+  type TableColumnType,
+  Tooltip,
+  Typography,
+  theme,
+} from "antd";
 import { V4 } from "libs/mjs";
 import { useWkSelector } from "libs/react_hooks";
 import max from "lodash-es/max";
@@ -20,6 +30,7 @@ import {
 import {
   type ColumnSpec,
   formatStatisticNumber,
+  MAX_COMPARED_COUNT,
   type ResolvedUnit,
   SEGMENT_COLUMN_KEY,
   type SortOrder,
@@ -29,6 +40,7 @@ import {
 const SEGMENT_COLUMN_WIDTH = 220;
 const NUMBER_COLUMN_WIDTH = 130;
 const VECTOR_COLUMN_WIDTH = 180;
+const COMPARE_COLUMN_WIDTH = 40;
 // Even the smallest value should get a visible bar.
 const MIN_BAR_PERCENT = 2;
 // Larger values are abbreviated (e.g. "123.4K") to fit into the column. This mostly affects the
@@ -99,7 +111,16 @@ function ColumnTitle({
   );
 }
 
-function SegmentCell({ row, layerName }: { row: SegmentStatisticsRow; layerName: string }) {
+function SegmentCell({
+  row,
+  layerName,
+  isSelected,
+}: {
+  row: SegmentStatisticsRow;
+  layerName: string;
+  // Whether this is the segment that is selected in the segments tab.
+  isSelected: boolean;
+}) {
   const segmentColorRGBA = useWkSelector(
     (state) => getSegmentColorAsRGBA(state, row.segmentId, layerName),
     (a: Vector4, b: Vector4) => V4.isEqual(a, b),
@@ -107,7 +128,11 @@ function SegmentCell({ row, layerName }: { row: SegmentStatisticsRow; layerName:
   return (
     <Flex align="center" gap="small" style={{ minWidth: 0 }}>
       <ColorDot colorRGBA={segmentColorRGBA} />
-      <Typography.Text ellipsis={{ tooltip: row.segmentName }} style={{ minWidth: 0 }}>
+      <Typography.Text
+        strong={isSelected}
+        ellipsis={{ tooltip: row.segmentName }}
+        style={{ minWidth: 0 }}
+      >
         {row.segmentName}
       </Typography.Text>
       {row.segment.name != null ? (
@@ -308,6 +333,9 @@ type Props = {
   units: Record<string, ResolvedUnit>;
   sort: StatisticsSort;
   onSortChange: (sort: StatisticsSort) => void;
+  // The rows that are picked for the comparison.
+  comparedKeys: string[];
+  onComparedKeysChange: (keys: string[]) => void;
   layerName: string;
 };
 
@@ -323,6 +351,8 @@ export function SegmentStatisticsTable({
   units,
   sort,
   onSortChange,
+  comparedKeys,
+  onComparedKeysChange,
   layerName,
 }: Props) {
   const { selectedSegmentIds, selectSegmentAndJumpToPosition } = useSegmentSelection();
@@ -340,8 +370,14 @@ export function SegmentStatisticsTable({
     [groupRows, collapsedKeys],
   );
 
-  const baseColumns = useMemo((): TableColumnType<StatisticsTableRow>[] => {
-    const segmentColumn: TableColumnType<StatisticsTableRow> = {
+  // Memoized separately from the segment column, so that selecting a segment (which makes its
+  // name bold) doesn't rescan all rows for the min/max bars.
+  const statisticColumns = useMemo(
+    () => columnSpecs.map((spec) => getStatisticColumn(spec, units[spec.key], rows, layerName)),
+    [columnSpecs, units, rows, layerName],
+  );
+  const segmentColumn = useMemo(
+    (): TableColumnType<StatisticsTableRow> => ({
       key: SEGMENT_COLUMN_KEY,
       title: <ColumnTitle title="Segment" unit="name · ID" align="start" />,
       width: SEGMENT_COLUMN_WIDTH,
@@ -357,14 +393,19 @@ export function SegmentStatisticsTable({
         tableRow.kind === "group" ? (
           <GroupCell group={tableRow} />
         ) : (
-          <SegmentCell row={tableRow.row} layerName={layerName} />
+          <SegmentCell
+            row={tableRow.row}
+            layerName={layerName}
+            isSelected={selectedKeys.has(tableRow.key)}
+          />
         ),
-    };
-    const statisticColumns = columnSpecs.map((spec) =>
-      getStatisticColumn(spec, units[spec.key], rows, layerName),
-    );
-    return [segmentColumn, ...statisticColumns];
-  }, [columnSpecs, units, rows, layerName]);
+    }),
+    [layerName, selectedKeys],
+  );
+  const baseColumns = useMemo(
+    () => [segmentColumn, ...statisticColumns],
+    [segmentColumn, statisticColumns],
+  );
 
   // The sorting is controlled, so that it can also be changed from outside of the table.
   // Applied separately from baseColumns so sort clicks don't rescan all rows for min/max bars.
@@ -380,7 +421,8 @@ export function SegmentStatisticsTable({
       ),
     [baseColumns, sort],
   );
-  const totalColumnWidth = columns.reduce((sum, column) => sum + Number(column.width), 0);
+  const totalColumnWidth =
+    COMPARE_COLUMN_WIDTH + columns.reduce((sum, column) => sum + Number(column.width), 0);
 
   return (
     <div ref={containerRef} style={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
@@ -409,9 +451,26 @@ export function SegmentStatisticsTable({
               return keys;
             }),
         }}
-        rowClassName={(tableRow) =>
-          selectedKeys.has(tableRow.key) ? "ant-table-row-selected" : ""
-        }
+        rowSelection={{
+          selectedRowKeys: comparedKeys,
+          // Otherwise, antd drops the compared keys that are not part of the table, e.g. the
+          // compared groups while the table is not grouped.
+          preserveSelectedRowKeys: true,
+          // Groups and their segments are picked independently of each other.
+          checkStrictly: true,
+          hideSelectAll: true,
+          columnWidth: COMPARE_COLUMN_WIDTH,
+          columnTitle: (
+            <Tooltip title="Tick segments or groups to compare them">
+              <SwapOutlined />
+            </Tooltip>
+          ),
+          getCheckboxProps: (tableRow) => ({
+            disabled:
+              comparedKeys.length >= MAX_COMPARED_COUNT && !comparedKeys.includes(tableRow.key),
+          }),
+          onChange: (keys) => onComparedKeysChange(keys.map(String)),
+        }}
         onRow={(tableRow) => ({
           style: { cursor: "pointer" },
           onClick:

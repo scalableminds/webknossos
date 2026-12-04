@@ -2,12 +2,11 @@
 
 WEBKNOSSOS can read [Neuroglancer precomputed datasets](https://github.com/google/neuroglancer/tree/master/src/neuroglancer/datasource/precomputed).
 
-Neuroglancer Precomputed datasets can both be uploaded to WEBKNOSSOS through the [web uploader](./upload_ui.md) or [streamed from a remote server or the cloud](./streaming.md).
+Neuroglancer Precomputed datasets can either be uploaded to WEBKNOSSOS through the [web uploader](./upload_ui.md) or [streamed from a remote server or the cloud](./streaming.md).
 
 ## Examples
 
-You can try the Neuroglancer Precomputed support with the following datasets. Load them in WEBKNOSSOS as a [remote dataset](./streaming.md): 
-
+You can try the Neuroglancer Precomputed support with the following datasets. Load them in WEBKNOSSOS as a [remote dataset](./streaming.md):
 
 - Mouse Cortex EM data hosted on Google Cloud Storage
     - `gs://iarpa_microns/minnie/minnie65/em`
@@ -20,8 +19,7 @@ You can try the Neuroglancer Precomputed support with the following datasets. Lo
     - `s3://janelia-cosem-datasets/jrc_hela-3/neuroglancer/em/fibsem-uint8.precomputed` 
     - Source: [Open Organelle Project](https://openorganelle.janelia.org/datasets/jrc_hela-3)
 
-
-## Neuroglancer Precomputed folder structure
+## Neuroglancer Precomputed Folder Structure
 
 WEBKNOSSOS expects the following file structure for Neuroglancer Precomputed datasets:
 
@@ -38,7 +36,8 @@ my_dataset.precomputed             # One root folder per dataset
 For details see the [Neuroglancer spec](https://github.com/google/neuroglancer/blob/e13f1f4c62918f2ea07b12f2116bdcb6767b1499/src/datasource/precomputed/README.md).
 
 ## Performance Considerations
-To get the best streaming performance for Neuroglancer Precomputed datasets consider the following settings.
+
+For the best streaming performance of Neuroglancer Precomputed datasets, consider the following settings:
 
 - Use chunk sizes of 32 - 128 voxels^3
 - Enable sharding

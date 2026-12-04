@@ -10,7 +10,7 @@ The context menu for a segment in the XY viewport
 The right-click opens the context menu with most tools. There are a few exceptions:
 
 - The Measurement tool uses right-click to finish or reset a measurement.
-- With *Classic Controls* enabled, right-click places a node when using the Skeleton tool. Use ++shift++ + Right Click to open the context menu. With the Brush tool and the Trace tool, right-click erases. See [Keyboard & Mouse Shortcuts](./keyboard_shortcuts.md#classic-controls).
+- With `Classic Controls` enabled, right-click places a node when using the Skeleton tool. Use ++shift++ + Right Click to open the context menu. With the Brush tool and the Trace tool, right-click erases. See [Keyboard & Mouse Shortcuts](./keyboard_shortcuts.md#classic-controls).
 
 Which items are shown depends on what you clicked, the active tool, and whether you can edit the annotation. For example, editing actions are hidden when you only view a dataset or a read-only annotation. Hover over a grayed-out item to see why it is unavailable.
 
@@ -35,17 +35,17 @@ The context menu for a skeleton node
 | Delete Edge to Active Node & Split Tree | Deletes the edge between the active node and the clicked node, splitting the tree. Disabled if the two nodes are not connected directly. |
 | Delete this Node | Deletes the clicked node. |
 | Delete this Node & Reconnect Neighbors | Deletes the clicked node and connects its two neighbors with a new edge, so that the tree is not split. Disabled unless the node has exactly two neighbors. Not shown for agglomerate trees. |
-| Mark as Branchpoint / Unmark as Branchpoint | Toggles whether the node is a [branchpoint](../skeleton_annotation/operations.md). |
+| Mark as Branchpoint / Unmark as Branchpoint | Toggles whether the node is a [branch point](../skeleton_annotation/tools.md#branch-points). |
 | Extract shortest Path to this Node | Copies the shortest path between the active node and the clicked node into a new tree. Both nodes must be in the same tree. |
 | Path Length to this Node | Shows the length of the shortest path between the active node and the clicked node. Both nodes must be in the same tree. |
 | Path Length of this Tree | Shows the total length of all edges in the tree. |
 | Hide this Tree | Hides the tree. You can show it again in the Skeleton tab. |
 
-The items from *Create Edge & Merge with this Tree* to *Extract shortest Path to this Node* are only available if you can edit the annotation. In a [collaborative annotation with simultaneous editing](../sharing/annotation_sharing.md#simultaneous-editing-experimental), they are only shown for agglomerate trees. *Extract shortest Path to this Node* and *Path Length to this Node* are not shown when you right-click the active node itself.
+The items from `Create Edge & Merge with this Tree` to `Extract shortest Path to this Node` are only available if you can edit the annotation. In a [collaborative annotation with simultaneous editing](../sharing/annotation_sharing.md#simultaneous-editing-experimental), they are only shown for agglomerate trees. `Extract shortest Path to this Node` and `Path Length to this Node` are not shown when you right-click the active node itself.
 
 If you right-click a node in the 3D viewport that lies on a mesh, the [mesh items](#meshes-in-the-3d-viewport) are listed as well.
 
-For more on working with trees, see [Skeleton Operations](../skeleton_annotation/operations.md).
+For more on working with trees, see [Merging and Splitting Trees](../skeleton_annotation/tools.md#merging-and-splitting-trees).
 
 ## Segments and Empty Space
 
@@ -58,17 +58,17 @@ Right-click anywhere in a data viewport that is not a node to see this menu. The
 | Activate Segment (ID) | Makes the clicked segment the active segment, so that further brushing or filling uses its ID. Disabled if the annotation has no volume layer or the segment is already active. |
 | Only show this Segment | Hides all other segments, including those not in the [Segments list](../volume_annotation/segments_list.md). |
 | Toggle visibility of this Segment | Hides or shows the clicked segment. |
-| Show all Segments | Shows all segments again, for example after *Only show this Segment*. |
+| Show all Segments | Shows all segments again, for example after `Only show this Segment`. |
 | Focus in Segment List | Adds the segment to the Segments list, if it is not listed yet, and selects it there. |
 | Load Mesh (precomputed) | Loads the segment's mesh from the active mesh file. Disabled if the dataset has no mesh file. A warning icon means that the segmentation data has changed since the mesh file was created, so the mesh may not match. See [Loading Meshes](../meshes/loading_meshes.md#precomputed-meshes). |
 | Compute Mesh (ad-hoc) | Computes a mesh for the segment on the fly. See [Loading Meshes](../meshes/loading_meshes.md#ad-hoc-meshes). |
 | Fill Segment (flood-fill region) | Relabels the clicked region with the active segment ID. Only shown if you can edit the annotation and the Fill tool is available, for example not while the view is rotated. See [Volume Flood Fills](../volume_annotation/tools.md#volume-flood-fills). |
 
-*Activate Segment*, *Only show this Segment*, *Toggle visibility of this Segment* and *Show all Segments* are only shown if there is a segment at the clicked position.
+`Activate Segment`, `Only show this Segment`, `Toggle visibility of this Segment` and `Show all Segments` are only shown if there is a segment at the clicked position.
 
 ### Skeleton, Agglomerate and Synapse Items
 
-The following items require a skeleton layer and that you can edit the annotation. *Import Synapses* is the only exception: It also works when only viewing a dataset.
+The following items require a skeleton layer and that you can edit the annotation. `Import Synapses` is the only exception: It also works when only viewing a dataset.
 
 | Item | Description |
 |------|-------------|
@@ -82,9 +82,9 @@ The following items require a skeleton layer and that you can edit the annotatio
 | Split from all neighboring segments | Cuts the clicked supervoxel from all its neighbors in the agglomerate. |
 | Import Synapses | Loads the synapses of the clicked segment from the active connectome file. Without a connectome file, a warning icon is shown, and clicking the item explains why it is not available. See [Synapse and Connectome Viewer](../connectome_viewer.md). |
 
-*Create Node here* and *Create new Tree here* are disabled while the skeleton layer is transformed and in annotations with simultaneous editing.
+`Create Node here` and `Create new Tree here` are disabled while the skeleton layer is transformed and in annotations with simultaneous editing.
 
-*Merge with active segment*, *Split from active segment* and *Split from all neighboring segments* are only shown if an agglomerate mapping is active, and they can only be used with the [Proofreading tool](../proofreading/proofreading_tool.md). With other tools, they are grayed out.
+`Merge with active segment`, `Split from active segment` and `Split from all neighboring segments` are only shown if an agglomerate mapping is active, and they can only be used with the [Proofreading tool](../proofreading/proofreading_tool.md). With other tools, they are grayed out.
 
 ### Bounding Box Items
 
@@ -99,7 +99,7 @@ Right-clicking close to the edge of a visible [bounding box](./object_info.md#bo
 | Hide Bounding Box | Hides the bounding box. You can show it again in the Bounding Boxes tab. |
 | Delete Bounding Box | Deletes the bounding box. |
 
-If you cannot edit the annotation, only *Hide Bounding Box* is available.
+If you cannot edit the annotation, only `Hide Bounding Box` is available.
 
 ## Meshes in the 3D Viewport
 
@@ -107,7 +107,7 @@ Right-click a mesh in the 3D viewport to open the mesh menu.
 
 | Item | Description |
 |------|-------------|
-| Select Segment (ID) | Makes the segment of the mesh the active segment. With the Proofreading tool, this selects the clicked supervoxel instead. The item then reads *Select Supervoxel (within Segment ID)*. If the supervoxel is already selected, the item changes to *Deselect Supervoxel*. |
+| Select Segment (ID) | Makes the segment of the mesh the active segment. With the Proofreading tool, this selects the clicked supervoxel instead. The item then reads `Select Supervoxel (within Segment ID)`. If the supervoxel is already selected, the item changes to `Deselect Supervoxel`. |
 | Hide Mesh | Hides the mesh. You can show it again in the Segments list. |
 | Reload Mesh | Reloads the mesh, for example after the segmentation has changed. |
 | Jump to Position | Moves the current position to the clicked point on the mesh. |
@@ -132,10 +132,10 @@ The bottom part of the menu shows information about the clicked position.
 
 | Entry | Description |
 |-------|-------------|
-| Load segment statistics | Shown when you click a segment or mesh, and the segmentation layer supports statistics. Saves the annotation and then loads the statistics listed below. The menu stays open. After loading, the item reads *Reload segment statistics*. |
+| Load segment statistics | Shown when you click a segment or mesh, and the segmentation layer supports statistics. Saves the annotation and then loads the statistics listed below. The menu stays open. After loading, the item reads `Reload segment statistics`. |
 | Node with Id … in Tree … | The IDs of the clicked node and its tree. Only shown for nodes. |
 | Position | The coordinates of the clicked node or position. Not shown in the 3D viewport. |
 | Distance | The distance from the active node to the clicked node or position, in physical units and in voxels. Only shown if there is an active node. |
 | Segment ID | The ID of the clicked segment or mesh. |
 | Segment Name | The name of the segment, if it has one in the Segments list. |
-| Surface Area, Volume, Bounding Box | The segment statistics, shown after clicking *Load segment statistics*. Only the values the segmentation layer can provide are shown. The bounding box is given as top-left corner and size, in voxels. See [Segment Statistics](../volume_annotation/segments_statistics.md). |
+| Surface Area, Volume, Bounding Box | The segment statistics, shown after clicking `Load segment statistics`. Only the values the segmentation layer can provide are shown. The bounding box is given as top-left corner and size, in voxels. See [Segment Statistics](../volume_annotation/segments_list.md#segment-statistics). |

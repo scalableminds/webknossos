@@ -12,18 +12,17 @@ The WEBKNOSSOS toolbar contains many useful features for quick access such as Sa
 ### Save and Undo
 The save and undo functions help you manage your annotation work:
 
-- The **Save** button preserves your current work. While WEBKNOSSOS automatically saves every 30 seconds, you can manually save at any time using the keyboard shortcut ++ctrl++ / ++cmd++ + ++s++.
+- The `Save` button preserves your current work. While WEBKNOSSOS automatically saves every 30 seconds, you can manually save at any time using the keyboard shortcut ++ctrl++ / ++cmd++ + ++s++.
 
-- The **Undo/Redo** buttons let you reverse or restore recent changes. The undo function (++ctrl++ / ++cmd++ + ++z++) can revert most changes made in your current session, while redo (++ctrl++ / ++cmd++ + ++y++) restores previously undone changes. For accessing older versions of your work, use the [version history](#version-history).
+- The `Undo/Redo` buttons let you reverse or restore recent changes. The undo function (++ctrl++ / ++cmd++ + ++z++) can revert most changes made in your current session, while redo (++ctrl++ / ++cmd++ + ++y++) restores previously undone changes. For accessing older versions of your work, use the [version history](#version-history).
 
 ### Position Control
 The position control allows precise navigation within your dataset. You can:
 
-- Enter specific coordinates to jump directly to any location
-- Copy position values by clicking on the pushpin icon.
-- Rotate the viewports and toggle flight mode with the rotation button next to the position input (see [Rotating the Viewports](#rotating-the-viewports))
-- The position information is automatically included when sharing your view with colleagues
-- Quick Share: Generate an immediate sharing link that includes your current view settings. This is ideal for rapid collaboration or when you need to quickly show something to a colleague.
+- enter specific coordinates to jump directly to any location,
+- copy the position by clicking the pushpin icon,
+- rotate the viewports and toggle flight mode with the rotation button next to the position input (see [Rotating the Viewports](#rotating-the-viewports)),
+- create a sharing link with `Quick Share`. The link includes your current position and view settings, which is ideal for quickly showing something to a colleague.
 
 ### Rotating the Viewports
 Rotation isn't limited to [flight mode](../skeleton_annotation/modes.md). In orthogonal (plane) mode, you can rotate the three viewport planes to follow structures that don't run parallel to the dataset axes.
@@ -60,35 +59,31 @@ These entries are only shown when an annotation is open. Some of them additional
 
 - **Version History**: Browse the complete version history of your annotation, preview older versions, and restore them. See [Version History](#version-history) below. Not available in sandbox mode.
 
-- **Lock Annotation**: Lock your current annotation in a read-only mode to protect it from any accidental changes. The annotation remains read-only until you unlock it (from the [Annotation dashboard](../dashboard/annotations.md)). This can be useful when publishing your work or sharing with larger communities. Only the owner of the annotation sees this entry.
+- **Lock Annotation**: Lock your current annotation in a read-only mode to protect it from any accidental changes. The annotation remains read-only until you unlock it (from the [Annotation dashboard](../dashboard/index.md#annotations)). This can be useful when publishing your work or sharing with larger communities. Only the owner of the annotation sees this entry.
 
 - **Disable Saving**: Temporarily disable automatic saving in WEBKNOSSOS. Any changes you make will not be saved. This can reduce bandwidth and resource usage when working with large annotations that don't need to be persisted. Only available for annotations you can edit that are not part of a task.
 
-- **Archive**: When you need to declutter your dashboard, you can archive annotations you're not actively working on. Archived items remain accessible on your [Annotations dashboard](../dashboard/annotations.md#archived-annotations) by setting the **Status** filter to **Archived**. For tasks, this entry reads `Finish and go to Dashboard`.
+- **Archive**: When you need to declutter your dashboard, you can archive annotations you're not actively working on. Archived items remain accessible on your [Annotations dashboard](../dashboard/index.md#archived-annotations) by setting the `Status` filter to `Archived`. For tasks, this entry reads `Finish and go to Dashboard`.
 
 ### Share & Export
 
 - **Share**: Create customized sharing links that capture your current view, including position, rotation, and zoom level. You can set specific access permissions to control who can view or edit your work. Learn more about [sharing options](../sharing/annotation_sharing.md).
 
-- **Download**: Export your work in standard formats:
+- **Download**: Download your annotation or export image data. Skeleton annotations are saved as [NML files](../data/nml.md), volume annotations as Zarr or WKW data. See [Exporting Data](../data/export_ui.md).
 
-    - Skeleton annotations are saved as [NML files](../data/concepts.md#nml-files)
-    - Volume annotations are exported as [WKW files](../data/wkw.md)
-    - All associated data and metadata are included in the download
-
-- **Zarr Links**: Generate streaming links that allow other applications to access your annotation's image data. This is particularly useful when integrating WEBKNOSSOS with external analysis tools.
+- **Zarr Links**: Generate [streaming links](../data/export_ui.md#streaming-through-zarr-links) that allow other applications to access the image data of your dataset or annotation. This is particularly useful when integrating WEBKNOSSOS with external analysis tools.
 
 - **Screenshot**: Capture and download a snapshot of your current viewports as a JPEG image.
 
-- **Create Animation**: Produce professional video clips that showcase your dataset. These animations can be valuable for presentations or documentation. Read more about [creating animations](../automation/animations.md).
+- **Create Animation**: Render a video clip that showcases your dataset, e.g., for presentations or documentation. Read more about [creating animations](../automation/animations.md).
 
 ### Customize
 
-- **Layout**: Modify the layout of the WEBKNOSSOS user interface and resize, reorder and adjust viewports and panels to your preferences. Customize the number of columns, show or hide specific tabs, and adjust the size of the sidebar. Save and restore your preferred configurations.
+- **Layout**: Modify the layout of the WEBKNOSSOS user interface: resize, reorder, and adjust viewports and panels to your preferences. Customize the number of columns, show or hide specific tabs, and adjust the size of the sidebar. Save and restore your preferred configurations.
 
 - **Configure Shortcuts**: Change the keyboard shortcuts to your liking. See [Customizing Shortcuts](./keyboard_shortcuts.md#customizing-shortcuts).
 
-- **User Scripts**: Run custom JavaScript snippets that use the [frontend API](https://webknossos.org/assets/docs/frontend-api/index.html) to automate tasks in the annotation view.
+- **User Scripts**: Run custom JavaScript snippets that use the [frontend API](../../frontend-api/index.md) to automate tasks in the annotation view.
 
 ### Version History
 WEBKNOSSOS keeps a version history of every annotation. Each saved change creates a new version. Unlike undo/redo, which only covers your current session, the version history lets you go back to any earlier state of the annotation. It is also the way to revert changes where undo isn't available, e.g., proofreading actions or edits during [simultaneous editing](../sharing/annotation_sharing.md#simultaneous-editing-experimental).
@@ -113,8 +108,7 @@ Close the panel with the `X` button to return to the newest version and continue
 
 ### View Mode
 
-Datasets can be viewed in different view modes.
-Read more about these [here](../skeleton_annotation/modes.md)
+Datasets can be viewed in different view modes. Read more about [orthogonal and flight mode](../skeleton_annotation/modes.md).
 
 ### Toolkits
 
@@ -123,12 +117,12 @@ By default, all tools are available, but it is also possible to only show a subs
 These tool subsets are called "toolkits".
 Some of these also fine-tune the behavior of the tools so that they are tailored towards a specific use case.
 
-Currently, there are four toolkits available:
+Currently, there are four toolkits:
 
-- All Tools: This toolkit contains all available tools and is the default.
-- Read Only: Only non-editing tools are available (the Move tool, the Voxel Pipette tool and the Measurement tool).
-- Volume: Only volume tools are listed here.
-- Split Segments: This toolkit allows splitting a labeled segment into two parts. Tools in this toolkit behave a bit differently to streamline this workflow. Read more about this toolkit [here](../proofreading/split_segments_toolkit.md).
+- **All Tools**: Contains all available tools. This is the default.
+- **Read Only**: Only non-editing tools are available (the Move tool, the Voxel Pipette tool, and the Measurement tool).
+- **Volume**: Only volume tools are available.
+- **Split Segments**: Splits a labeled segment into two parts. The tools in this toolkit behave slightly differently to streamline this workflow. Read more about the [Split Segments toolkit](../proofreading/split_segments_toolkit.md).
 
 ![Toolkit Selection](../images/toolkit_dropdown.jpg)
 /// caption
@@ -159,26 +153,25 @@ For detailed information, see the [skeleton annotation guide](../skeleton_annota
 WEBKNOSSOS provides several tools for volume annotation:
 
 ![Trace Tool](./images/trace-tool.jpg){align=left width="60"} 
-**Trace Tool**: Create precise boundary definitions by drawing outlines around structures. This tool is particularly useful when accuracy is crucial. For added precision consider using a [pen input device](../volume_annotation/pen_tablets.md). 
+**Trace Tool**: Draw outlines around structures to label them precisely. This tool is particularly useful when accuracy is crucial. For added precision, consider using a [pen input device](../volume_annotation/pen_tablets.md).
 
 ![Brush Tool](./images/brush-tool.jpg){align=left width="60"} 
 **Brush Tool**: Paint directly onto the dataset to mark regions of interest. The brush size is adjustable to match your needs. If you draw around objects in one continuous motion, the inside will be filled automatically.
 
 ![Quick Select Tool](./images/quickselect-tool.jpg){align=left width="60"} 
-**Quick Select**: Annotate a segment automatically by drawing a rectangular selection over it. You can also single-click near the center of a structure for fast selection. As an alternative to the AI mode you can use a threshold-based mode for selections. 
+**Quick Select**: Annotate a segment automatically by drawing a rectangular selection over it. You can also single-click near the center of a structure for fast selection. As an alternative to the AI mode, you can use a threshold-based mode.
 
-And many other tools. For detailed information, see the [volume annotation guide](../volume_annotation/tools.md).
+For all other volume tools, see the [volume annotation guide](../volume_annotation/tools.md).
 
 ### Measurement and Analysis
 ![Measurement Tool](./images/measure-tool.jpg){align=left width="60"}
-**Measurement Tool**: Use line measurement to calculate distances between points of interest and area measurement to estimate 2D areas. See also [statistics for volume annotations](../volume_annotation/segments_statistics.md). 
+**Measurement Tool**: Use line measurement to calculate distances between points of interest and area measurement to estimate 2D areas. See also [statistics for volume annotations](../volume_annotation/segments_list.md#segment-statistics).
 
 ![Voxel Pipette Tool](../ui/images/segment-picker-tool.jpg){align=left width="60"} 
 **Voxel Pipette**: Hover over your data to inspect values at a specific voxel. The tooltip shows intensity values for color layers and the segment ID for the visible segmentation layer. Click to pin the tooltip and copy values. Press ++shift++ while clicking to activate the hovered segment ID. This is an alternative to selecting the segment ID in the [Segments list](../volume_annotation/segments_list.md) sidebar or context menu.
 
 ![AI Analysis Tools](./images/ai-analysis-tools.jpg){align=left width="60"}
-**AI Analysis**: Launch automated segmentation processes using various analysis workflows. The AI tools can significantly speed up your annotation work. Learn more about [AI-assisted analysis](../automation/ai_segmentation.md).
-
+**AI Analysis**: Run AI segmentation, train your own AI models, or align your data. These AI workflows can significantly speed up your work. Learn more about [AI-assisted analysis](../automation/ai_segmentation.md).
 
 ![Bounding Box Tool](./images/boundingbox-tool.jpg){align=left width="60"}
 **Bounding Box Tool**: Create a bounding box to define a region of interest for analysis, subdivide a dataset into smaller regions for built-in automated workflows, or quickly export a region of interest.

@@ -42,7 +42,7 @@ To switch between mesh files:
 2. Select the desired mesh file from the dropdown.
 3. If a newly generated mesh file is missing, click the reload button next to the dropdown to refresh the list.
 
-![If you have more than one mesh file precomputed, e.g. based on different magnifications, they can be selected from a dropdown.](../images/segments_tab.jpeg)
+![If you have more than one mesh file precomputed, e.g., based on different magnifications, they can be selected from a dropdown.](../images/segments_tab.jpeg)
 /// caption
 If more than one mesh file is available, e.g., based on different magnifications, you can select it from a dropdown.
 ///
@@ -53,7 +53,7 @@ Instead of computing meshes one by one, you can precompute meshes for all segmen
 
 1. Click the plus (`+`) button at the top of the Segments tab.
 2. Choose the mesh quality. We recommend the default medium quality for a good balance between visual fidelity, compute time, and GPU memory usage.
-3. Choose a mapping, or keep the default "None" (see below).
+3. Choose a mapping, or keep the default `None` (see below).
 4. Start the job. You can continue working while the mesh file is computed.
 5. Track progress or cancel the job on the [`Processing Jobs` page](../automation/jobs.md) in the `Analysis` menu. You will also get an email when the mesh file is ready.
 6. Once the job has finished, the new mesh file becomes available automatically if the page is still open. Otherwise, it is available on page reload.

@@ -1,14 +1,14 @@
-# Importing & Exporting Skeletons
+# Importing and Exporting Skeletons
 
-WEBKNOSSOS makes it easy to import or export skeleton annotations as [NML](../data/concepts.md#nml-files) or CSV files.
+You can import and export skeleton annotations as [NML](../data/nml.md) files and export them as CSV files.
 
 ## Export Skeleton Annotations
 
-There are several ways for downloading your annotations:
+There are two ways to download your annotations:
 
-1. There is a `Download` button in the overflow menu next to the prominent `Save` button in the toolbar at the top of the screen.
+1. Select `Menu > Download` in the toolbar at the top of the screen.
     ![Download of skeleton annotations via the ´Download´ button in the toolbar.](../images/tracing_ui_download_toolbar.jpeg)
-2. If you need more fine-grained control over which trees to download, use the `Download Visible Trees` option. From the Skeleton Tab, open the `More actions` menu (☰ icon at the end of the toolbar) and select `Download Visible Trees NML` or `Download Visible Trees CSV`. All visible trees (checkmark in front of the name) will be downloaded as an NML or CSV file. This is especially useful if you need to only download a single tree of an otherwise much larger annotation.
+2. To choose which trees to download, open the `More actions` menu (☰ icon at the end of the toolbar) in the Skeleton tab and select `Download Visible Trees NML` or `Download Visible Trees CSV`. All visible trees (checkmark in front of the name) are downloaded as an NML or CSV file. This is especially useful if you only need a single tree of a much larger annotation.
     ![Skeletons can be exported and downloaded as NML files from the annotation view. Either download all or only selected trees.](../images/tracing_ui_download.jpeg)
 
 NML and CSV export files contain:
@@ -21,25 +21,24 @@ NML and CSV export files contain:
 - Edge data showing how nodes are connected within their respective trees 
 
 ## Import Skeleton Annotations
-Importing a skeleton annotation can be achieved using one of two ways:
 
-1. If you already have an annotation open you can easily add more skeletons to it by _drag and dropping_ an NML file onto your browser window. Otherwise, use the `Import NML` option next to `Download Visible Trees`. This will merge the NML file's content with the already open annotation.
+There are two ways to import a skeleton annotation:
 
-2. To import a skeleton annotation as a completely new WEBKNOSSOS annotation, drag and drop the NML file anywhere on your user dashboard. Alternately, navigate to your user dashboard and use the `Upload Annotation` button within the "Annotations" section.
+1. **Into an open annotation**: Drag and drop an NML file onto the browser window, or use the `Import NML` option next to `Download Visible Trees`. The content of the NML file is merged into the open annotation.
+2. **As a new annotation**: Drag and drop the NML file anywhere on your dashboard, or use the `Upload Annotation` button in the `Annotations` tab of the dashboard.
 
 ![Skeletons can be imported by drag and drop in the annotation view or from the dashboard](../images/tracing_ui_import.jpeg)
 /// caption
 Skeletons can be imported by drag and drop in the annotation view or from the dashboard
 ///
 
-If you are looking to import/export annotations through Python code, check out our [WEBKNOSSOS Python library](https://docs.webknossos.org/webknossos-py/).
+To import or export annotations with Python, use the [WEBKNOSSOS Python library](https://docs.webknossos.org/webknossos-py/).
 
-## Merging skeleton annotations
+## Merging Skeleton Annotations
 
-There are two ways for merging annotations:
+There are two ways to merge annotations:
 
-1. While in the annotation UI, _drag and drop_ an NML file onto your browser window to import a skeleton. The imported skeleton will be merged with the currently open annotation.
-    ![1. Select the Merge operation from the menu](../images/tracing_ui_merge_1.jpeg)
-
-2. If you would like to merge your current annotation with another existing annotation, select the `Merge` operation from the overflow menu next to the `Save` button (see image). Either enter the ID of an existing explorative annotation or select a whole project and proceed to merge the selection with your currently open annotation. The resulting annotation can either be created as a new explorative annotation or the merge will happen in your current annotation.
-    ![2. Merging can be done with the whole WEBKNOSSOS project or using the ID of an existing explorative annotation](../images/tracing_ui_merge_2.jpeg)
+1. **Import an NML file**: Drag and drop an NML file onto the browser window while an annotation is open. The imported skeleton is merged into the open annotation.
+2. **Merge with existing annotations**: Select `Menu > Merge Annotation` in the toolbar. Either enter the ID of an existing explorative annotation or select a whole project to merge with the open annotation. You can create the result as a new explorative annotation or merge it into the open annotation.
+    ![Select the Merge operation from the menu](../images/tracing_ui_merge_1.jpeg)
+    ![Merging can be done with the whole WEBKNOSSOS project or using the ID of an existing explorative annotation](../images/tracing_ui_merge_2.jpeg)

@@ -1,16 +1,18 @@
 # Tasks
 
-The task system is designed for automated task distribution to a (large) group of annotators based on several criteria, e.g., experience, access rights, etc. For fine-grained control, manual task assignments are also possible.
+The task system distributes tasks automatically to a (large) group of annotators based on several criteria, e.g., experience and access rights. For fine-grained control, you can also assign tasks manually.
+
+To set up tasks, you create a task type, a project, and then the tasks themselves.
 
 ## Creating a Task Type
 
 First, a _Task Type_ needs to be created:
 
-1. Open `Task Management > Task Types` and click on `Add Task Type`.
-2. Fill out the form to create the Task Type:
-   - Note that the `Description` field supports Markdown formatting.
-   - If you don't have a sophisticated team structure, select the [default Team](../users/organizations.md).
-   - Take a look at the additional settings to configure the new _Task&nbsp;Type_ (see below).
+1. Open `Task Management > Task Types` and click `Add Task Type`.
+2. Fill out the form to create the task type:
+    - The `Description` field supports Markdown formatting.
+    - If you don't have a sophisticated team structure, select the [default team](../users/teams.md).
+    - Configure the additional options of the task type (see below).
 
 ### Task Type Options
 
@@ -26,7 +28,7 @@ First, a _Task Type_ needs to be created:
 | `Restrict Magnifications` | Limits annotating to a range of magnifications, given as power-of-two numbers in `Minimum` and `Maximum` (e.g., `1` and `2` for the finest and second finest magnification). Annotators are warned and can't annotate when zoomed outside the allowed range. For task types with volume annotations, the volume layer only stores data in the allowed magnifications. Can't be changed after the task type was created. |
 | `Add Recommended User Settings` | Suggests viewer settings to annotators (see below). |
 
-#### Recommended Configuration
+### Recommended Configuration
 
 With `Add Recommended User Settings`, you can define viewer settings as JSON that annotators should use for the tasks, e.g., a specific zoom or brush size. Use the buttons below the editor to remove orthogonal-only, flight, or volume-only settings that are irrelevant for your task type.
 
@@ -71,43 +73,43 @@ The following settings are supported:
 Create a Task Type
 ///
 
-Next, you need to set up a [Project](../tasks_projects/projects.md). Once you have created your project, you are ready to create _Tasks_:
-
 ## Creating a Task
 
-1. Open `Task Management > Tasks` and click on `Add Task`.
-2. Fill out the form to create the Task.
-   - Enter the starting positions in the lower part of the form.
-   - Alternatively, you can upload an NML file that contains nodes that will be used as starting positions.
+Before creating tasks, [set up a project](./projects.md). Then:
 
-Tasks can also be created in bulk using the advanced CSV text input. Not recommended for beginners.
+1. Open `Task Management > Tasks` and click `Add Task`.
+2. Fill out the form to create the task:
+    - Enter the starting positions in the lower part of the form.
+    - Alternatively, upload an NML file whose nodes are used as starting positions.
+
+Advanced users can also create tasks in bulk with the CSV text input.
 
 ![Create a Task](../images/tasks_task.jpeg)
 /// caption
 Create a Task
 ///
 
-Optionally, you can specify a required _Experience_ for a _Task_. In that case, the _Task_ is only assigned to users who have at least the required _Experience_ value in that domain. Without a required _Experience_, any member of the project's team can get the _Task_. You can assign an [Experience](../users/new_users.md) to a user on the `Users` page.
+Optionally, you can specify a required experience for a task. In that case, the task is only assigned to users who have at least the required experience value in that domain. Without a required experience, any member of the project's team can get the task. You can assign [experience levels](../users/new_users.md#experience-levels) to users on the `Users` page.
 
 ![Assigning Experiences to users](../images/users_experience.jpeg)
 /// caption
 Assigning Experiences to users
 ///
 
-After your _Task_ is created, other users in your organization can request _Tasks_ from their dashboard (_Tasks_ tab).
-If there are no other projects with high priorities, they will eventually get your _Task_ assigned.
-Alternatively, you can manually assign a task to individual users (see below).
-Once a user is done working on a task, they can mark the task as `Finished`.
+After you created the task, other users in your organization can request tasks from their dashboard (`Tasks` tab).
+Unless other projects have a higher priority, they get your task assigned.
+Alternatively, you can [assign a task to individual users manually](#manual-task-assignment).
+Once users are done working on a task, they mark it as `Finished`.
 
 ![Requesting Tasks in the Dashboard](../images/dashboard_tasks.jpeg)
 /// caption
 Requesting Tasks in the Dashboard
 ///
 
-Finally, you can collect and review the completed data of all annotations within a project:
+Finally, collect and review the completed annotations of a project:
 
-1. Navigate to the `Project` page
-2. Select to _View_ or _Download_ all the combined annotations.
+1. Navigate to the `Project` page.
+2. Select `View` or `Download` to see all annotations combined.
 
 ![Download all Tasks of a Project](../images/tasks_download.jpeg)
 /// caption
@@ -118,49 +120,39 @@ Download all Tasks of a Project
 
 ## Automatic Task Assignment
 
-When users request a new task from their dashboard ("Tasks" tab), a set of criteria is matched to assign them to a fitting task:
+When users request a new task from their dashboard (`Tasks` tab), WEBKNOSSOS picks a fitting task based on these criteria:
 
-- Available _Tasks_ are assigned to users that are members of the specified team and, if the _Task_ requires an _Experience_, have at least the required _Experience_ value
-- Multiple _Task_ Instances will be assigned to different users
-- _Tasks_ from _Projects_ with high priority are assigned first
-- _Tasks_ from paused _Projects_ are not assigned at all
-- If there are multiple _Tasks_ with the same priority, they will be chosen at random
+- Tasks are only assigned to members of the project's team and, if the task requires an experience, to users with at least the required experience value.
+- The instances of a task are assigned to different users.
+- Tasks of projects with a higher priority are assigned first.
+- Tasks of paused projects are not assigned at all.
+- Among tasks with the same priority, WEBKNOSSOS picks one at random.
 
-# User Experience Levels 
-For a fine-grained assignment to [annotation tasks](../tasks_projects/tasks.md), each user can have one or more experience levels assigned to them. Based on their respective experience level, tasks may or may not be distributed to them.
-
-Assign/Remove experience levels by selecting one/several users and clicking on the `Change Experience` button. In the pop-up window, you can select any existing experience from the dropdown or type the domain name of a new experience domain in the dropdown input. 
-
-Each experience domain is combined with a numeric value indicating the proficiency of the respective user.  
-E.g., a seasoned annotator may have the experiences `nuclei: 10` and  `mitochondria: 7`, while a rookie could start at `nuclei: 1` to codify that they have not worked on mitochondria annotation at all and just started with their first nuclei reconstruction project. 
-
-Experience domains are referenced during task type and project creation and task distributing respectively. 
-Domain names and values are arbitrary and can be customized to make sense for your organization. 
-
+See [Experience Levels](../users/new_users.md#experience-levels) for how to assign experiences to users.
 
 ## Manual Task Assignment
 
-In contrast to the automated task distribution system, an admin user can also manually assign a task instance to users.
-Note, manual assignments bypass the assignment criteria enforced by the automated system and allow for fine-grained and direct assignments to individual users.
+Instead of relying on the automatic distribution, admins can also assign a task instance to a user manually.
+Manual assignments bypass the criteria of the automatic distribution.
 
-Manual assignments can be done by:
+To assign a task manually:
 
-1. Navigate to the task list
-2. Search for your task by setting the appropriate filters
-3. Click on "Manually Assign to User"
-4. Select a user for the assignment from the dropdown
-5. Confirm the assignment with "ok"
+1. Navigate to the task list.
+2. Search for your task by setting the appropriate filters.
+3. Click `Manually Assign to User`.
+4. Select a user from the dropdown.
+5. Confirm the assignment with `OK`.
 
 The user is notified about the manual assignment by email, including a link to start the task.
 
-Existing, active and finished task instances can also be transferred to other users, e.g. for proofreading, continued annotation or to change ownership:
+You can also transfer active and finished task instances to other users, e.g., for proofreading, to continue the annotation, or to change ownership:
 
-1. Navigate to the task list
-2. Search for your task by setting the appropriate filters
-3. Expand the list entry for selected task - plus icon - and locate the respective task instance
-4. From the `Actions` menu on the right-hand side, select "Transfer"
-5. Select a user for the task transferal from the dropdown
-6. Confirm the task transfer with "ok"
+1. Navigate to the task list.
+2. Search for your task by setting the appropriate filters.
+3. Expand the task with the plus icon and locate the task instance.
+4. From the `Actions` menu on the right-hand side, select `Transfer`.
+5. Select the new user from the dropdown.
+6. Confirm the transfer with `OK`.
 
 The new owner of a transferred annotation is notified by email.
 
@@ -177,9 +169,9 @@ Right after finishing a task, annotators can undo this themselves: the viewer sh
 
 After that, an admin or team manager has to reopen the task instance:
 
-1. Navigate to the task list
-2. Search for your task by setting the appropriate filters
-3. Expand the list entry for selected task - plus icon - and locate the finished task instance
-4. From the `Actions` menu on the right-hand side, select "Reopen"
+1. Navigate to the task list.
+2. Search for your task by setting the appropriate filters.
+3. Expand the task with the plus icon and locate the finished task instance.
+4. From the `Actions` menu on the right-hand side, select `Reopen`.
 
 The task instance becomes active again and reappears in the annotator's task dashboard.

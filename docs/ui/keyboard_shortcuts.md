@@ -9,7 +9,7 @@ All shortcuts shown here are the **default bindings**. Keyboard-only shortcuts c
 ## Customizing Shortcuts
 
 All keyboard shortcuts that do not involve mouse buttons can be freely customized per user account.
-Open the shortcut configuration via **`Menu` → "Configure Shortcuts"** in the toolbar of the annotation or dataset view.
+Open the shortcut configuration via `Menu` → `Configure Shortcuts` in the toolbar of the annotation or dataset view.
 
 From there you can:
 
@@ -18,7 +18,7 @@ From there you can:
 - **Add** additional alternative bindings for any action (useful if you want two different keys or key combinations to trigger the same action).
 - **Remove** bindings you never use.
 - **Reset** all shortcuts to their defaults at any time, or restore an individual shortcut's default after you removed all of its bindings.
-- A few actions ship **without a default binding** and stay inactive until you assign a key yourself. They are marked with *"No default binding — set your own"* and offer no restore button.
+- A few actions ship **without a default binding** and stay inactive until you assign a key yourself. They are marked with `No default binding — set your own` and offer no restore button.
 - **Multi-stroke sequences**: Shortcuts can consist of more than one consecutive keystroke. For example, a two-stroke binding like ++ctrl+k++ followed by ++b++ is recorded just like any other shortcut — press and release the first chord, then the second. The recorder captures the full sequence automatically.
 
 Shortcut changes are saved to your user account and persist across devices and browsers.
@@ -55,7 +55,7 @@ Shortcut changes are saved to your user account and persist across devices and b
 | ++ctrl++ / ++cmd++ + ++p++                         | Open the [command palette](./index.md#command-palette) |
 
 !!! info "n-dimensional datasets"
-    Datasets with additional axes (e.g. a time axis `t`) can be navigated along their **first additional axis** with the actions *"Move Forward/Backward Along the First Additional Axis"*. They work in both plane and flight mode and ship **without a default binding**, so you have to assign your own keys via [Customizing Shortcuts](#customizing-shortcuts) first. Because most single keys are already taken, a combination such as ++shift++ + ++t++ is a good choice. Alternatively, use the coordinate input and its sliders in the action bar.
+    Datasets with additional axes (e.g., a time axis `t`) can be navigated along their **first additional axis** with the actions `Move Forward Along the First Additional Axis (e.g. Time (t); nD Datasets Only)` and `Move Backward Along the First Additional Axis (e.g. Time (t); nD Datasets Only)`. They work in both plane and flight mode and ship **without a default binding**, so you have to assign your own keys via [Customizing Shortcuts](#customizing-shortcuts) first. Because most single keys are already taken, a combination such as ++shift++ + ++t++ is a good choice. Alternatively, use the coordinate input and its sliders in the action bar.
 
 ## Skeleton Annotation Mode
 
@@ -103,7 +103,7 @@ The following keyboard shortcuts are available in plane mode regardless of the a
 | ++ctrl++ / ++cmd++ + ++comma++                                  | Navigate to previous Node (Mark as Active) |
 | ++ctrl++ / ++cmd++ + ++i++                                      | Copy Segment ID under Cursor               |
 
-Note that you can enable *Classic Controls* which will behave slightly different and more explicit for the mouse actions:
+Note that you can enable `Classic Controls` which will behave slightly different and more explicit for the mouse actions:
 
 | Key Binding            | Operation                         |
 |------------------------|-----------------------------------|
@@ -146,7 +146,7 @@ Note that you can enable *Classic Controls* which will behave slightly different
 | ++shift++ + Mousewheel or ++shift++ + ++i++ / ++o++ | Change Brush Size (Brush Mode)                                                                    |
 | ++v++                                               | Interpolate current segment between last labeled and current slice                                |
 
-Note that you can enable *Classic Controls* which won't open a context menu on right-click, but instead erases when the Brush tool or the Trace tool is activated.
+Note that you can enable `Classic Controls` which won't open a context menu on right-click, but instead erases when the Brush tool or the Trace tool is activated.
 
 | Key Binding                           | Operation                                                                         |
 |---------------------------------------|-----------------------------------------------------------------------------------|
@@ -249,7 +249,7 @@ This video demonstrates an annotation workflow using some keyboard shortcuts:
 
 ## Classic Controls
 
-Note that you can enable *Classic Controls* in the left sidebar.
+Note that you can enable `Classic Controls` in the left sidebar.
 Classic controls are provided for backward compatibility for long-time users and are not recommended for new user accounts.
 Hence, Classic controls are disabled by default, and WEBKNOSSOS uses a more intuitive behavior which assigns the most important functionality to the left mouse button (e.g., moving around, selecting/creating/moving nodes). The right mouse button always opens a context-sensitive menu for more complex actions, such as merging two trees.
 With classic controls, several mouse controls are modifier-driven and may also use the right-click for actions, such as erasing volume data.

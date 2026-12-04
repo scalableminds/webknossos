@@ -19,7 +19,7 @@ Additional icons mark agglomerate skeletons created while [proofreading](../proo
 - **Double-click** the name to rename the tree. Press ++enter++ to save or ++escape++ to cancel.
 - **Right-click** the row to open the [tree context menu](#tree-context-menu).
 
-The **active tree**, i.e. the one that new nodes are added to, is marked with a colored bar at the left edge of its row and a bold name.
+The **active tree**, i.e., the one that new nodes are added to, is marked with a colored bar at the left edge of its row and a bold name.
 When you hover over a row, the node count is replaced by a `···` (More actions) button that opens the same menu as a right-click.
 
 ### Tree Context Menu
@@ -44,8 +44,8 @@ The menu header shows the tree's ID and its number of nodes.
 
 ## Tree Groups
 
-Trees can be nested and organized in so-called `Tree Groups`.
-Tree groups can have a name and are used to structure and label your annotation even further.
+You can organize trees in nested `Tree Groups`.
+Tree groups have a name and help to structure and label your annotation.
 Each group row shows the number of trees it contains, including those of its subgroups.
 Trees that are not in a group belong to the top-level `Root` group.
 
@@ -110,7 +110,7 @@ Click the magnifier icon or press ++ctrl+shift+f++ while the Skeleton tab is ope
 The search is case-insensitive and matches any part of the name.
 
 - Press ++enter++ or ++shift+enter++ to jump to the next or previous match. The matching tree becomes the active tree, and its parent groups are expanded.
-- Click `Select all matches (except groups)` to select all matching trees at once, e.g. to move them into a group via drag and drop or to delete them.
+- Click `Select all matches (except groups)` to select all matching trees at once, e.g., to move them into a group via drag and drop or to delete them.
 - Press ++escape++ to close the search.
 
 ## Details Panel
@@ -141,16 +141,16 @@ To remove a property, click the `×` button at the end of its row.
 Metadata cannot be edited in read-only annotations.
 
 Tree metadata is included in [NML exports](./import_export.md) and restored when you import an NML file.
-See the [NML format description](../data/concepts.md#metadata-entries) for how the entries are stored.
+See the [NML format description](../data/nml.md#metadata-entries) for how the entries are stored.
 Segments support the same kind of metadata, see the [Segments list](../volume_annotation/segments_list.md#segment-metadata).
 
 ## Tree Colors
 
 A random color is assigned to each tree upon creation.
 Colors can be shuffled for a single tree or for all trees in a skeleton.
-Right-click on a tree to bring up several actions, e.g. `Shuffle Tree Color`.
+Right-click a tree for actions such as `Shuffle Tree Color`.
 To recolor several trees at once, right-click a tree group and select `Change Tree Group Color` or `Shuffle Tree Group Colors`, or select `Shuffle All Tree Colors` from the `More actions` menu at the end of the Skeleton tab's toolbar.
-All nodes have the same color as their parent tree and can not be changed individually.
+All nodes have the color of their tree. Their color can't be changed individually.
 The active node, branch points, and nodes that have comments assigned to them are highlighted with a slight variation of the tree's color.
 
 ![Trees are randomly assigned colors upon creation.

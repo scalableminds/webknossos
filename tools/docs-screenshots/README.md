@@ -4,7 +4,7 @@ Regenerates the screenshots in `docs/` with Playwright against a **local** WEBKN
 
 ## Quick start
 
-Prerequisites: WEBKNOSSOS running locally (incl. datastore and tracingstore) with the dev setup's initial data, which includes the documentation dataset `l4dense_motta_et_al_demo_v2` (reading its S3 buckets requires matching `datastore.dataVaults.credentials`), and a local Chrome.
+Prerequisites: WEBKNOSSOS running locally (incl. datastore and tracingstore) with the dev setup's initial data, which includes the public documentation dataset `l4dense_motta_et_al_demo` (streamed from static.webknossos.org, no credentials needed), and a local Chrome.
 
 ```sh
 # Check image coverage and run the unit tests (no server needed).

@@ -17,7 +17,7 @@ To access the download panel:
 The "Download" dialog for exporting and downloading annotations and dataset layers. WEBKNOSSOS offers downloads as Tiff stacks, the native WEBKNOSSOS file formats, and through the Python library.
 ///
 
-To export skeleton trees, nodes, and edges as CSV files, use the `Skeleton` (Trees) tab in the right-hand sidebar rather than the `Download` dialog.
+To export skeleton trees, nodes, and edges as CSV files, use the Skeleton tab in the right-hand sidebar rather than the `Download` dialog.
 
 ## Exporting TIFF / OME-Zarr cutouts
 

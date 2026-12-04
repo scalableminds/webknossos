@@ -1,13 +1,13 @@
 # Segments List
 
-The right-hand side panel offers a `Segments` tab that lists segments and lets you edit them.
+The right-hand side panel offers a Segments tab that lists segments and lets you edit them.
 A segment is added to the list as soon as you click it in the data viewport or create it with the volume tools.
 
 With the segments list you can:
 
 - jump to a segment (this uses the position at which the segment was initially registered)
 - rename a segment and attach [metadata](#segment-metadata) to it
-- toggle the visibility of a segment (the visibility of unlisted segments is controlled with the `Hide unlisted segments` setting in the `Layers` tab of the left sidebar)
+- toggle the visibility of a segment (the visibility of unlisted segments is controlled with the `Hide unlisted segments` setting in the Layers tab of the left sidebar)
 - [load 3D meshes](../meshes/loading_meshes.md) for segments (ad-hoc and, if available, precomputed) and download them
 - change the color of a segment, and if its mesh is visible, the mesh's opacity using the opacity slider of the color picker
 - activate a segment ID so that you can annotate with it
@@ -72,7 +72,7 @@ All segments that are not in a group belong to the top-level `Root` group.
 
 There are two ways to create a group:
 
-- To create a new top-level group, click the `Create new Group` button (the folder icon with a plus) at the top of the `Segments` tab.
+- To create a new top-level group, click the `Create new Group` button (the folder icon with a plus) at the top of the Segments tab.
 - To create a subgroup, right-click an existing group and select `Create new group` from the context menu. The new group is created inside the group you clicked.
 
 Drag and drop segments onto a group to move them there. If the dragged segment is part of a multi-selection, all selected segments are moved.
@@ -101,7 +101,7 @@ The batch actions apply to all segments of the group and its subgroups.
 
 ## Toolbar
 
-The toolbar at the top of the `Segments` tab contains these buttons:
+The toolbar at the top of the Segments tab contains these buttons:
 
 - **Search** (magnifier icon, or ++ctrl+shift+f++ while the tab is open): Searches segment and group names. Press ++enter++ / ++shift+enter++ to jump to the next / previous match. The `Select all matches (except groups)` button selects all matching segments at once, e.g. to apply a batch action to them via the context menu.
 - **Create new Group** (folder icon with a plus): Creates a new top-level group.

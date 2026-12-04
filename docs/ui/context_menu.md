@@ -9,8 +9,8 @@ The context menu for a segment in the XY viewport
 
 The right-click opens the context menu with most tools. There are a few exceptions:
 
-- The **Measurement** tools use right-click to finish or reset a measurement.
-- With *Classic Controls* enabled, right-click places a node when using the Skeleton tool. Use ++shift++ + Right Click to open the context menu. With the Brush and Trace tools, right-click erases. See [Keyboard & Mouse Shortcuts](./keyboard_shortcuts.md#classic-controls).
+- The Measurement tool uses right-click to finish or reset a measurement.
+- With *Classic Controls* enabled, right-click places a node when using the Skeleton tool. Use ++shift++ + Right Click to open the context menu. With the Brush tool and the Trace tool, right-click erases. See [Keyboard & Mouse Shortcuts](./keyboard_shortcuts.md#classic-controls).
 
 Which items are shown depends on what you clicked, the active tool, and whether you can edit the annotation. For example, editing actions are hidden when you only view a dataset or a read-only annotation. Hover over a grayed-out item to see why it is unavailable.
 

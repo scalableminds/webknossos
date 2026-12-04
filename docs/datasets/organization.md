@@ -16,7 +16,7 @@ In addition to the folder organization, datasets can also be tagged.
 Use the tags column to do so or select a dataset with a click and use the right sidebar.
 To add a tag, click into the `Tags` cell of the dataset's row and type the new tag; to remove one, click the × on the tag.
 
-You also have the possibility to add metadata for your dataset in the info tab on the right. You'll be able to add text, numbers, or multi-text items as key-value pairs and keep your datasets organized and manageable.
+You also have the possibility to add metadata for your dataset in the right sidebar. You'll be able to add text, numbers, or multi-text items as key-value pairs and keep your datasets organized and manageable.
 
 ![Adding metadata](../images/metadata_dataset.gif)
 /// caption

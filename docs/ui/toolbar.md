@@ -126,7 +126,7 @@ Some of these also fine-tune the behavior of the tools so that they are tailored
 Currently, there are four toolkits available:
 
 - All Tools: This toolkit contains all available tools and is the default.
-- Read Only: Only non-editing tools are available (Move, Voxel Pipette, and measurement tools).
+- Read Only: Only non-editing tools are available (the Move tool, the Voxel Pipette tool and the Measurement tool).
 - Volume: Only volume tools are listed here.
 - Split Segments: This toolkit allows splitting a labeled segment into two parts. Tools in this toolkit behave a bit differently to streamline this workflow. Read more about this toolkit [here](../proofreading/split_segments_toolkit.md).
 
@@ -185,4 +185,4 @@ And many other tools. For detailed information, see the [volume annotation guide
 
 To create a bounding box, select the tool and then click and drag with the mouse on one of the 2D viewports. You can resize the bounding box by dragging its corners or edges.
 
-All created bounding boxes are listed in the **BBoxes** tab in the right-hand sidebar. From there, you can manage your bounding boxes, for example, by renaming, deleting, or jumping to them. Read more about the sidebar tabs in the [Object Info and Lists](./object_info.md) documentation.
+All created bounding boxes are listed in the BBoxes tab in the right-hand sidebar. From there, you can manage your bounding boxes, for example, by renaming, deleting, or jumping to them. Read more about the sidebar tabs in the [Object Info and Lists](./object_info.md) documentation.

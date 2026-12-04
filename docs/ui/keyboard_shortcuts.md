@@ -51,7 +51,7 @@ Shortcut changes are saved to your user account and persist across devices and b
 | ++shift++ + ++1++                                  | Switch to Plane (Orthogonal) View Mode |
 | ++shift++ + ++2++                                  | Switch to Flight View Mode            |
 | ++k++ , ++l++                                      | Toggle left/right Sidebars            |
-| ++delete++ / ++backspace++                         | Remove the selected segments from the list (only while the segment list in the `Segments` tab has focus) |
+| ++delete++ / ++backspace++                         | Remove the selected segments from the list (only while the list in the Segments tab has focus) |
 | ++ctrl++ / ++cmd++ + ++p++                         | Open the [command palette](./index.md#command-palette) |
 
 !!! info "n-dimensional datasets"
@@ -146,7 +146,7 @@ Note that you can enable *Classic Controls* which will behave slightly different
 | ++shift++ + Mousewheel or ++shift++ + ++i++ / ++o++ | Change Brush Size (Brush Mode)                                                                    |
 | ++v++                                               | Interpolate current segment between last labeled and current slice                                |
 
-Note that you can enable *Classic Controls* which won't open a context menu on right-click, but instead erases when the brush/trace tool is activated.
+Note that you can enable *Classic Controls* which won't open a context menu on right-click, but instead erases when the Brush tool or the Trace tool is activated.
 
 | Key Binding                           | Operation                                                                         |
 |---------------------------------------|-----------------------------------------------------------------------------------|

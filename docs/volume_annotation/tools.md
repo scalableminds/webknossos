@@ -12,7 +12,7 @@ Volume annotation in WEBKNOSSOS lets you label and segment 3D structures in your
 ![Adding labels with the Brush tool](../images/volume_brush.gif)
 
 ![Eraser (Trace/Brush)](../ui/images/eraser-tool.jpg){align=left width="60"} 
- **Eraser (Trace/Brush)**: Remove existing labels by drawing over them. Functions identically to the Trace/Brush tools, with adjustable size using ++shift++ + _Mousewheel_.
+ **Eraser (Trace/Brush)**: Remove existing labels by drawing over them. Functions identically to the Trace tool and the Brush tool, with adjustable size using ++shift++ + _Mousewheel_.
 ![Removing labels with the Eraser tool](../images/volume_delete.gif)
 
 ![Fill Tool](../ui/images/fill-tool.jpg){align=left width="60"} 
@@ -53,10 +53,10 @@ The following interactions and modes become available when working with some of 
 **Change Brush Size**: Changes the size and radius of the brushing tool. Presets of small, medium and large brush sizes are available which can be modified to suit your workflows. ![youtube-video](https://www.youtube.com/embed/JkpSTKuNZKg)
 
 ![Overwrite Everything Modifier](./images/overwrite-everything-modifier.jpg){align=left width="60"} 
-**Overwrite Everything**: When using the brush or trace tool for labeling, you can annotate any voxel without considering whether it has already been labeled as a different segment or if it is unlabelled. This allows you to draw over existing segments.
+**Overwrite Everything**: When using the Brush tool or the Trace tool for labeling, you can annotate any voxel without considering whether it has already been labeled as a different segment or if it is unlabelled. This allows you to draw over existing segments.
 
 ![Overwrite Empty Voxels Modifier](./images/overwrite-empty-modifier.jpg){align=left width="60"} 
-**Only Overwrite Empty Areas**: In contrast to the `Overwrite Everything` mode, this mode forces the brush & trace tools to only label voxels without any segment ID ("empty areas"). This is useful when annotating segments that directly touch each other to avoid accidental overwrites. In case of erasing, only the current segment ID is overwritten. Both modes share one toggle button in the toolbar: its icon shows the current mode and the button is highlighted while `Only Overwrite Empty Areas` is active. Holding ++ctrl++ / ++cmd++ temporarily switches to the other mode.
+**Only Overwrite Empty Areas**: In contrast to the `Overwrite Everything` mode, this mode forces the Brush tool and the Trace tool to only label voxels without any segment ID ("empty areas"). This is useful when annotating segments that directly touch each other to avoid accidental overwrites. In case of erasing, only the current segment ID is overwritten. Both modes share one toggle button in the toolbar: its icon shows the current mode and the button is highlighted while `Only Overwrite Empty Areas` is active. Holding ++ctrl++ / ++cmd++ temporarily switches to the other mode.
 
 ![Interpolation Button](./images/interpolation-modifier.jpg){align=left width="60"} 
 **Interpolation**: Annotate a segment, skip a few slices, and annotate the same segment again. Now, you can fill in the slices between the two labeled slices automatically. Read more on the [interpolation](#volume-interpolation) below. 
@@ -88,7 +88,7 @@ Because each edit is also written to the finer magnifications, a single stroke w
 | Brush, Eraser (Brush) | the finest mag of the layer and mags up to 8× coarser |
 | Trace, Eraser (Trace), Fill | the finest mag of the layer and mags up to 2× coarser |
 
-For a layer whose finest mag is `1-1-1`, the brush works up to `8-8-8`, while the trace and fill tools only work in `1-1-1` and `2-2-2`. If the layer doesn't contain `2-2-2`, the trace and fill tools only work in `1-1-1`. When a tool is disabled, its toolbar button shows a hint to zoom in. [Interpolation](#volume-interpolation) follows the limit of the active tool.
+For a layer whose finest mag is `1-1-1`, the brush works up to `8-8-8`, while the Trace tool and the Fill tool only work in `1-1-1` and `2-2-2`. If the layer doesn't contain `2-2-2`, the Trace tool and the Fill tool only work in `1-1-1`. When a tool is disabled, its toolbar button shows a hint to zoom in. [Interpolation](#volume-interpolation) follows the limit of the active tool.
 
 !!! tip
     If you want to annotate large structures while zoomed out, create the volume layer with [restricted magnifications](#restricting-magnifications). If the finest mag of the layer is `4-4-4`, all tools work in `4-4-4` and coarser mags within their limits, and annotating is much faster because no full-resolution data needs to be written.
@@ -100,7 +100,7 @@ By default, a volume layer contains every magnification of the dataset, and each
 Restricting a volume layer to a range of magnifications means that labels are only stored in those magnifications. This is useful when:
 
 - **You annotate large structures** such as nuclei, cell bodies or organelles, which don't need full-resolution outlines. Excluding `1-1-1` (or the two finest mags) reduces the data that has to be updated and uploaded with each stroke, so the brush stays responsive and the annotation stays small.
-- **You want to annotate while zoomed out.** The volume tools can only be used [up to a certain zoom level](#zoom-limits-of-the-tools), counted from the finest magnification of the layer. If the finest mag of the layer is `4-4-4`, the trace and fill tools as well as interpolation work in `4-4-4` instead of being disabled.
+- **You want to annotate while zoomed out.** The volume tools can only be used [up to a certain zoom level](#zoom-limits-of-the-tools), counted from the finest magnification of the layer. If the finest mag of the layer is `4-4-4`, the Trace tool and the Fill tool as well as interpolation work in `4-4-4` instead of being disabled.
 
 WEBKNOSSOS also suggests restricting magnifications when you annotate a large area in a fine magnification.
 
@@ -116,7 +116,7 @@ On the dataset dashboard, click the three-dot menu next to **New Annotation** fo
 
 #### When adding a new volume annotation layer
 
-In an open annotation, go to the **Layers** tab on the left sidebar and click **Add Volume Annotation Layer** at the bottom of the layer list. The same setting is available there.
+In an open annotation, go to the Layers tab on the left sidebar and click **Add Volume Annotation Layer** at the bottom of the layer list. The same setting is available there.
 
 ## Quick-select tool
 The Quick Select tool supports two modes: AI-based segmentation and threshold-based segmentation. Draw a selection around your target structure, and WEBKNOSSOS will generate a segment proposal.
@@ -154,7 +154,7 @@ If AI Quick Select is not available in your deployment, Quick Select runs in thr
 
 The Volume Interpolation feature accelerates your annotation workflow by automatically filling in intermediate slices:
 
-1. Label your structure in one slice (e.g., at z=10) with the Brush, Trace or Quick Select tool
+1. Label your structure in one slice (e.g., at z=10) with the Brush tool, the Trace tool or the Quick Select tool
 2. Skip several slices and label the same segment again (e.g., at z=14)
 3. Press the "Interpolate" button in the toolbar or use shortcut ++v++ to automatically generate labels for the slices in between
 

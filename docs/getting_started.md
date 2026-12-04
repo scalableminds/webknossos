@@ -63,11 +63,11 @@ WEBKNOSSOS will launch the main annotation page allowing you to navigate your da
 
 You can perform various actions depending on the current tool - selectable in the toolbar at the top of the screen.
 Note that the most important controls are always shown in the status bar at the bottom of your screen.
-The first tool is the _Move_ tool which allows navigating the dataset by moving the mouse while holding the left mouse button.
-With the _Skeleton_ tool, a left mouse click can be used to place markers in the data, called nodes.
+The first tool is the Move tool which allows navigating the dataset by moving the mouse while holding the left mouse button.
+With the Skeleton tool, a left mouse click can be used to place markers in the data, called nodes.
 Additionally, the left mouse button can also be used to navigate around, select or drag nodes.
-The _Brush_ and _Trace_ tools allow to "paint" voxels to create volumetric annotations.
-For a full rundown on the other annotations tools, such as _Eraser_, _Voxel Pipette_, _Fill_ please refer to documentation on [skeleton](./skeleton_annotation/tools.md) and [volume](./volume_annotation/tools.md) annotations.
+The Brush tool and the Trace tool let you "paint" voxels to create volumetric annotations.
+For a full rundown on the other annotation tools, such as the Eraser tool, the Voxel Pipette tool and the Fill tool, please refer to documentation on [skeleton](./skeleton_annotation/tools.md) and [volume](./volume_annotation/tools.md) annotations.
 
 To open a context-sensitive menu with various actions, such as merging two trees or flood-filling a segment, use a right mouse click.
 Use the mouse wheel or press ++space++ to move along the 3rd axis.

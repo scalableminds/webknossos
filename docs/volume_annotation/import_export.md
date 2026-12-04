@@ -28,7 +28,7 @@ When annotating a volume layer, you can work on top of an existing segmentation 
 
 Once you are done annotating, you can permanently combine both layers into a single, self-contained segmentation in a new dataset. Your annotation edits take precedence wherever you made changes; the original fallback segmentation fills in the rest. This process is sometimes referred to as **materialization**.
 
-To start it, go to the `Layers` tab in the left sidebar, hover over the three-dot menu next to the name of the volume layer, and select `Merge this volume annotation with its fallback layer`.
+To start it, go to the Layers tab in the left sidebar, hover over the three-dot menu next to the name of the volume layer, and select `Merge this volume annotation with its fallback layer`.
 
 ![Layer menu entry to open the materialize volume annotation dialog](../images/materialize_volume_annotation_icon.jpg)
 /// caption

@@ -24,7 +24,7 @@ The active node is always highlighted with a circle and can be moved by dragging
 ## Creating Annotations
 
 ### New Trees
-- Select the **Skeleton** tool from the toolbar
+- Select the Skeleton tool from the toolbar
 - Create a new tree using the toolbar button or press ++c++
 - Each tree can represent a different structure or part of your annotation
 - Trees are listed and can be managed in the [right sidebar](trees_list.md)

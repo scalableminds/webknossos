@@ -119,7 +119,7 @@ Keep these limitations in mind when re-uploading:
 
 To get a standalone segmentation layer with all your merges and splits applied, materialize the proofreading annotation into a new dataset:
 
-1. In the `Layers` tab of the left sidebar, hover over the three-dot menu next to the name of the proofread volume layer.
+1. In the Layers tab of the left sidebar, hover over the three-dot menu next to the name of the proofread volume layer.
 2. Select `Merge this volume annotation with its fallback layer`.
 3. In the dialog, enter a `New Dataset Name` and select a `Bounding Box`. For proofreading annotations, only the region inside the selected bounding box is exported. If you don't have one yet, [create a bounding box](../ui/object_info.md#creating-bounding-boxes) first.
 4. Click `Start Materializing this Volume Annotation`.

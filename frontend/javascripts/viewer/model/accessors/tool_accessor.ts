@@ -41,6 +41,7 @@ const _AnnotationToolHelper = {
   AREA_MEASUREMENT: "AREA_MEASUREMENT",
 } as const;
 
+// The documentation shows the icons and descriptions of the tools (see docs/ui/ui_elements.yml). Keep both in sync.
 class MoveTool extends AbstractAnnotationTool {
   static id = _AnnotationToolHelper.MOVE;
   static readableName = "Move Tool";

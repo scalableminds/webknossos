@@ -29,6 +29,7 @@ on:
 jobs:
   autodeploy:
     runs-on: ubuntu-22.04
+    timeout-minutes: 10 # the hook call itself is capped at 5 min
     permissions:
       deployments: write
     steps:

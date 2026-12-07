@@ -45,6 +45,7 @@ import models.dataset.DatasetDAOLike
 
 import java.io.InputStream
 import javax.inject.Inject
+import javax.xml.parsers.{SAXParser, SAXParserFactory}
 import scala.collection.{immutable, mutable}
 import scala.concurrent.ExecutionContext
 import scala.util.Try
@@ -154,13 +155,30 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
       bookmarks
     )
 
+  // XML.load reuses a thread-local SAX parser and registers the first parse's handler as its error handler and
+  // entity resolver for good. That handler holds the whole document, so each thread would keep the first NML it
+  // parsed in memory until the thread dies. A fresh parser per NML is dropped with its document.
+  // The features are the defaults scala-xml sets on its own parser.
+  private def newSaxParser(): SAXParser = {
+    val factory = SAXParserFactory.newInstance()
+    factory.setFeature("http://javax.xml.XMLConstants/feature/secure-processing", true)
+    factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
+    factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+    factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+    factory.setFeature("http://xml.org/sax/features/external-general-entities", false)
+    factory.setFeature("http://xml.org/sax/features/resolve-dtd-uris", false)
+    factory.setXIncludeAware(false)
+    factory.setNamespaceAware(false)
+    factory.newSAXParser()
+  }
+
   private def getParametersFromNML(
       nmlInputStream: InputStream,
       name: String,
       sharedParsingParameters: SharedParsingParameters
   ): Box[NmlParsedParameters] =
     try {
-      val nmlData = XML.load(nmlInputStream)
+      val nmlData = XML.withSAXParser(newSaxParser()).load(nmlInputStream)
       for {
         parameters <- Box.fromOption((nmlData \ "parameters").headOption) ?~> Msg.Nml.parametersNotFound
         timestamp = parseTime(parameters \ "time")

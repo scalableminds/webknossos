@@ -324,6 +324,8 @@ class WkConf @Inject() (configuration: Configuration, certificateValidationServi
     val uri: String = get[String]("segmentAnything.uri")
     val user: String = get[String]("segmentAnything.user")
     val password: String = get[String]("segmentAnything.password")
+    val apiKey: String = get[String]("segmentAnything.apiKey")
+    val maxRequestSizeBytes: Int = get[Int]("segmentAnything.maxRequestSizeBytes")
   }
 
   val children: List[Object] =

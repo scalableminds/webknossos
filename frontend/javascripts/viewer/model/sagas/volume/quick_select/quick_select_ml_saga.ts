@@ -1,13 +1,16 @@
 import { getSamMask, sendAnalyticsEvent } from "admin/rest_api";
-import { estimateBBoxInMask } from "libs/find_bounding_box_in_nd";
-import { V3 } from "libs/mjs";
+import {
+  estimateBBoxInMask,
+  findNearestTrueInMask,
+  hasTrueInBBox,
+} from "libs/find_bounding_box_in_nd";
+import { V2, V3 } from "libs/mjs";
 import Toast from "libs/toast";
 import { map3, sleep } from "libs/utils";
 import range from "lodash-es/range";
 import ndarray, { type NdArray } from "ndarray";
 import { call, cancel, fork, put } from "typed-redux-saga";
 import type { AdditionalCoordinate, APIDataset } from "types/api_types";
-import { WkDevFlags } from "viewer/api/wk_dev";
 import type { OrthoView, TypedArrayWithoutBigInt, Vector3 } from "viewer/constants";
 import type {
   ComputeQuickSelectForPointAction,
@@ -17,22 +20,36 @@ import BoundingBox from "viewer/model/bucket_data_handling/bounding_box";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select } from "viewer/model/sagas/effect_generators";
 import type { WebknossosState } from "viewer/store";
-import { getPlaneExtentInVoxelFromStore } from "../../../accessors/view_mode_accessor";
 import { setGlobalProgressAction } from "../../../actions/ui_actions";
 import Dimensions from "../../../dimensions";
 import { finalizeQuickSelectForSlice, prepareQuickSelect } from "./quick_select_heuristic_saga";
 
-const MAXIMUM_MASK_BASE = 1024;
+// The SAM server's micro-sam2 models are never shown more than a 768-voxel square
+// (that is what they were trained on). Sending exactly that square means that the
+// server doesn't need to crop and that the model sees the data at a scale that
+// doesn't depend on the zoom level of the viewport.
+const SAM_TILE_SIZE = 768;
+// The largest tile the back-end accepts. Only used if the user's rectangle
+// (plus some context around it) doesn't fit into SAM_TILE_SIZE. The server
+// widens its 768-voxel square to such a rectangle on its own.
+const MAXIMUM_SAM_TILE_SIZE = 1024;
+// Minimum number of voxels between the user's rectangle and the tile border
+// so that the model sees some context around the selection.
+const MINIMUM_CONTEXT_MARGIN = 32;
 
 // This should tend to be smaller because the progress rendering at the end of the animation
 // can cope very well with faster operations (the end of the progress bar will finish very slowly).
 // Abruptly terminating progress bars on the other hand can feel weird.
 const EXPECTED_DURATION_PER_SLICE_MS = 500;
 
-// The 1024**2 binary mask typically only contains data in the middle (where the user
-// drew a bounding box). Starting from there, we increase the bounding box in steps until
+// The binary mask typically only contains data in the middle (where the user
+// drew a bounding box or clicked). Starting from there, we increase the bounding box in steps until
 // the borders only contain zeros. The increment for that is defined in the following constant.
 const MAXIMUM_PADDING_ERROR = 100;
+
+// If a click lands just outside of the predicted segment (e.g., on its membrane),
+// the segment is still selected if it is at most this many voxels away.
+const MAXIMUM_CLICK_SNAP_DISTANCE = 16;
 
 function* getMask(
   dataset: APIDataset,
@@ -47,20 +64,12 @@ function* getMask(
   const trans = (vec: Vector3) => Dimensions.transDim(vec, activeViewport);
   const centerMag1 = V3.round(userBoxMag1.getCenter());
 
-  const viewportExtentInMag = yield* select((state) => {
-    const [width, height] = getPlaneExtentInVoxelFromStore(
-      state,
-      state.flycam.zoomStep,
-      activeViewport,
-    );
-    const [u, v] = Dimensions.getIndices(activeViewport);
-
-    return Math.ceil(Math.max(width / mag[u], height / mag[v]));
-  });
-  const maskSizeBase = Math.min(MAXIMUM_MASK_BASE, viewportExtentInMag + 100);
-  const maskSize = (
-    WkDevFlags.sam.useLocalMask ? [maskSizeBase, maskSizeBase, 0] : [1024, 1024, 0]
-  ) as Vector3;
+  const userBoxSizeUV = trans(userBoxMag1.fromMag1ToMag(mag).getSize());
+  const tileSize =
+    Math.max(userBoxSizeUV[0], userBoxSizeUV[1]) + 2 * MINIMUM_CONTEXT_MARGIN <= SAM_TILE_SIZE
+      ? SAM_TILE_SIZE
+      : MAXIMUM_SAM_TILE_SIZE;
+  const maskSize: Vector3 = [tileSize, tileSize, 0];
 
   const sizeInMag1 = V3.scale3(trans(maskSize), mag);
   const maskTopLeftMag1 = V3.alignWithMag(V3.sub(centerMag1, V3.scale(sizeInMag1, 0.5)), mag);
@@ -78,10 +87,9 @@ function* getMask(
   });
 
   if (!maskBoxMag1.containsBoundingBox(userBoxMag1)) {
-    // This is unlikely as the mask size of 1024**2 is quite large.
-    // The UX can certainly be optimized in case users run into this problem
-    // more often.
-    throw new Error("Selected bounding box is too large for AI selection.");
+    throw new Error(
+      `The selected rectangle is too large for AI selection (it must be smaller than ${MAXIMUM_SAM_TILE_SIZE} voxels in the current magnification). Zoom out further or draw a smaller rectangle.`,
+    );
   }
 
   const userBoxInMag = userBoxMag1.fromMag1ToMag(mag);
@@ -261,14 +269,41 @@ export default function* performQuickSelect(
       min: userBoxRelativeToMaskInMag.getMinUV(activeViewport),
       max: userBoxRelativeToMaskInMag.getMaxUV(activeViewport),
     };
+    const clickPositionInMask =
+      action.type === "COMPUTE_QUICK_SELECT_FOR_POINT"
+        ? V2.clone(currentEstimationInputForBBoxEstimation.min)
+        : null;
     for (const mask of masks) {
       const targetW = alignedUserBoxMag1.min[thirdDim] + labeledMag[thirdDim] * wOffset;
 
-      const { min: minUV, max: maxUV } = estimateBBoxInMask(
+      let { min: minUV, max: maxUV } = estimateBBoxInMask(
         mask,
         currentEstimationInputForBBoxEstimation,
         MAXIMUM_PADDING_ERROR,
       );
+      if (
+        wOffset === 0 &&
+        clickPositionInMask != null &&
+        !hasTrueInBBox(mask, { min: minUV, max: maxUV })
+      ) {
+        // The estimation only grows from the initial bbox. If a click lands just
+        // outside of the predicted segment (e.g., on its membrane), nothing would be
+        // annotated. Start from the closest predicted voxel near the click instead.
+        // This is limited to the clicked section and to a small radius so that
+        // unrelated segments elsewhere in the tile are never annotated.
+        const nearestInMask = findNearestTrueInMask(
+          mask,
+          clickPositionInMask,
+          MAXIMUM_CLICK_SNAP_DISTANCE,
+        );
+        if (nearestInMask != null) {
+          ({ min: minUV, max: maxUV } = estimateBBoxInMask(
+            mask,
+            { min: nearestInMask, max: [nearestInMask[0] + 1, nearestInMask[1] + 1] },
+            MAXIMUM_PADDING_ERROR,
+          ));
+        }
+      }
       // Use the estimated bbox as input for the next iteration so that
       // moving segments don't "exit" the used bbox at the some point in W.
       currentEstimationInputForBBoxEstimation.min = minUV;

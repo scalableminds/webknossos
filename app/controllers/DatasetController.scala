@@ -122,7 +122,7 @@ object SAMInteractionType extends ExtendedEnumeration {
 
 case class SegmentAnythingMaskParameters(
     mag: Vec3Int,
-    surroundingBoundingBox: BoundingBox, // in mag1 (when converted to target mag, size must be 1024×1024×depth with depth <= 12)
+    surroundingBoundingBox: BoundingBox, // in mag1 (when converted to target mag, size must be n×n×depth with n <= 1024 and depth <= 50)
     additionalCoordinates: Option[Seq[AdditionalCoordinate]] = None,
     interactionType: SAMInteractionType.SAMInteractionType,
     // selectionTopLeft and selectionBottomRight are required as input in case of bounding box interaction type.
@@ -713,7 +713,7 @@ class DatasetController @Inject() (
             intensityMin,
             intensityMax
           ) ?~> Msg.SegmentAnything.getMaskFailed
-          _ = Instant.logSince(beforeMask, "Fetching SAM masks from torchserve", logger)
+          _ = Instant.logSince(beforeMask, "Fetching SAM masks from SAM server", logger)
           _ = logger.debug(s"Received ${mask.length} bytes of mask from SAM server, forwarding to front-end...")
         } yield Ok(mask)
       }

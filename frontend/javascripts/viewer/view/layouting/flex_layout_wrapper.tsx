@@ -13,7 +13,7 @@ import type React from "react";
 import { Fragment, PureComponent } from "react";
 import { connect } from "react-redux";
 import type { Dispatch } from "redux";
-import { getAntdTheme } from "theme";
+import { getActiveThemeVariant, getAntdTheme, type ThemeVariant } from "theme";
 import type { BorderTabType, OrthoView } from "viewer/constants";
 import { BorderTabs, FlightViews, OrthoViews } from "viewer/constants";
 import {
@@ -77,6 +77,7 @@ type StateProps = {
   displayScalebars: boolean;
   isUpdateTracingAllowed: boolean;
   isBlocked: boolean;
+  themeVariant: ThemeVariant;
 };
 type OwnProps = {
   layoutKey: LayoutKeys;
@@ -895,7 +896,7 @@ class FlexLayoutWrapper extends PureComponent<Props, State> {
             classNameMapper={this.classNameMapper}
           />
         </div>
-        <ConfigProvider theme={getAntdTheme("dark")}>
+        <ConfigProvider theme={getAntdTheme("dark", this.props.themeVariant)}>
           <Footer className="statusbar-footer">
             <Statusbar />
           </Footer>
@@ -910,6 +911,7 @@ function mapStateToProps(state: WebknossosState): StateProps {
     displayScalebars: state.userConfiguration.displayScalebars,
     isUpdateTracingAllowed: mayEditAnnotation(state),
     isBlocked: isUserInterfaceBlocked(state),
+    themeVariant: getActiveThemeVariant(state),
   };
 }
 

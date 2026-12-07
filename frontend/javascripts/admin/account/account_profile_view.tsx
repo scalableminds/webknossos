@@ -66,6 +66,12 @@ function AccountProfileView() {
       icon: selectedTheme === "dark" ? <CheckOutlined /> : null,
       onClick: () => setSelectedTheme("dark"),
     },
+    {
+      key: "christmas",
+      label: "Christmas",
+      icon: selectedTheme === "christmas" ? <CheckOutlined /> : null,
+      onClick: () => setSelectedTheme("christmas"),
+    },
   ];
 
   const profileItems: SettingsCardProps[] = [

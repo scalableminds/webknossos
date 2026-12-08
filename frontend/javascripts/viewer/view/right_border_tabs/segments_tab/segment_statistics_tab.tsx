@@ -1,10 +1,22 @@
-import { DownloadOutlined, ReloadOutlined } from "@ant-design/icons";
-import { Alert, Button, Empty, Flex, Tag, Tooltip, Typography } from "antd";
+import { DownloadOutlined, FilterOutlined, ReloadOutlined } from "@ant-design/icons";
+import {
+  Alert,
+  Button,
+  Empty,
+  Flex,
+  Select,
+  Space,
+  Splitter,
+  Tag,
+  Tooltip,
+  Typography,
+} from "antd";
 import { useWkSelector } from "libs/react_hooks";
 import { pluralize } from "libs/utils";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import type { APISegmentationLayer } from "types/api_types";
+import { LongUnitToShortUnitMap } from "viewer/constants";
 import { getVisibleSegmentationLayer } from "viewer/model/accessors/dataset_accessor";
 import {
   getAdditionalCoordinatesAsString,
@@ -21,10 +33,20 @@ import type { Segment, SegmentGroup, SegmentStatisticsScope } from "viewer/store
 import { findGroup, MISSING_GROUP_ID } from "../shared/tree_hierarchy_view_helpers";
 import { useSegmentStatisticsRows } from "./hooks/use_segment_statistics_rows";
 import { exportStatisticsToCSV } from "./segment_statistics_helpers";
+import { SegmentStatisticsRail } from "./segment_statistics_rail";
 import { SegmentStatisticsTable } from "./segment_statistics_table";
+import { buildGroupedTableRows, toSegmentTableRows } from "./segment_statistics_tree";
+import {
+  filterRows,
+  type GroupBy,
+  getColumnSpecs,
+  resolveUnit,
+  useStatisticsView,
+} from "./segment_statistics_view";
 import { getSegmentsOfGroupRecursively } from "./segments_view_helper";
 
 const MAX_SEGMENT_COUNT_FOR_AUTOMATIC_COMPUTATION = 50;
+const RAIL_WIDTH = 272;
 
 function getScopeLabel(scope: SegmentStatisticsScope, segmentGroups: SegmentGroup[]): string {
   if (scope.kind === "group") {
@@ -115,6 +137,57 @@ function SegmentStatisticsTabContent({ layer }: { layer: APISegmentationLayer })
       refreshToken,
     });
 
+  const view = useStatisticsView();
+  const datasetUnit = useWkSelector(
+    (state) => LongUnitToShortUnitMap[state.dataset.dataSource.scale.unit],
+  );
+  const columnSpecs = useMemo(() => getColumnSpecs(statisticSpecs), [statisticSpecs]);
+  const visibleColumnSpecs = useMemo(
+    () => columnSpecs.filter((spec) => !view.hiddenColumnKeys.has(spec.key)),
+    [columnSpecs, view.hiddenColumnKeys],
+  );
+  const units = useMemo(
+    () =>
+      Object.fromEntries(
+        columnSpecs.map((spec) => [
+          spec.key,
+          resolveUnit(spec.value, rows, datasetUnit, view.chosenUnits[spec.key]),
+        ]),
+      ),
+    [columnSpecs, rows, datasetUnit, view.chosenUnits],
+  );
+  const filteredRows = useMemo(
+    () => filterRows(rows, columnSpecs, view.ranges),
+    [rows, columnSpecs, view.ranges],
+  );
+  // For a group scope, the nesting starts at the chosen group. Otherwise, each of its ancestors
+  // would get a row that merely repeats the statistics of the chosen group.
+  const rootGroups = useMemo(() => {
+    if (scope?.kind !== "group" || scope.groupId === MISSING_GROUP_ID) {
+      return segmentGroups;
+    }
+    const scopeGroup = findGroup(segmentGroups, scope.groupId);
+    return scopeGroup != null ? [scopeGroup] : segmentGroups;
+  }, [scope, segmentGroups]);
+  const tableRows = useMemo(
+    () =>
+      view.groupBy === "group"
+        ? buildGroupedTableRows(filteredRows, rootGroups, statisticSpecs)
+        : toSegmentTableRows(filteredRows),
+    [view.groupBy, filteredRows, rootGroups, statisticSpecs],
+  );
+  // The stats & filters rail starts collapsed so the table gets the full width by default.
+  const [railWidth, setRailWidth] = useState(0);
+  const lastOpenRailWidthRef = useRef(RAIL_WIDTH);
+  const isRailOpen = railWidth > 0;
+
+  const activeFilterCount = columnSpecs.filter((spec) => view.ranges[spec.key] != null).length;
+  const filteredTitles = columnSpecs
+    .filter((spec) => view.ranges[spec.key] != null && !spec.isLoading && !spec.isError)
+    .map((spec) => spec.title.toLowerCase());
+  // Hidden columns are left out of the export. Specs without a column (e.g. ids) are always kept.
+  const exportedSpecs = statisticSpecs.filter((spec) => !view.hiddenColumnKeys.has(spec.key));
+
   if (!areSegmentStatisticsAvailable && !isAnyStatisticLoading) {
     return (
       <Empty
@@ -129,7 +202,9 @@ function SegmentStatisticsTabContent({ layer }: { layer: APISegmentationLayer })
       <Flex align="center" gap="small" wrap>
         <Typography.Text strong>{layerName}</Typography.Text>
         <Typography.Text type="secondary">
-          {segments.length} {pluralize("segment", segments.length)}
+          {filteredTitles.length > 0
+            ? `${filteredRows.length} of ${segments.length} ${pluralize("segment", segments.length)} · filtered by ${filteredTitles.join(", ")}`
+            : `${segments.length} ${pluralize("segment", segments.length)}`}
         </Typography.Text>
         {scope != null ? (
           <Tag closable onClose={() => dispatch(setSegmentStatisticsScopeAction(null))}>
@@ -137,6 +212,30 @@ function SegmentStatisticsTabContent({ layer }: { layer: APISegmentationLayer })
           </Tag>
         ) : null}
         <div style={{ flex: 1 }} />
+        {segmentGroups.length > 0 ? (
+          <Space size="small">
+            <Typography.Text type="secondary">Group by</Typography.Text>
+            <Select<GroupBy>
+              value={view.groupBy}
+              onChange={view.setGroupBy}
+              style={{ width: 160 }}
+              options={[
+                { value: "group", label: "Segment groups" },
+                { value: "none", label: "No grouping" },
+              ]}
+            />
+          </Space>
+        ) : null}
+        <Tooltip title={isRailOpen ? "Hide stats & filters" : "Show stats & filters"}>
+          <Button
+            icon={<FilterOutlined />}
+            type={isRailOpen ? "primary" : "default"}
+            aria-pressed={isRailOpen}
+            onClick={() => setRailWidth(isRailOpen ? 0 : lastOpenRailWidthRef.current)}
+          >
+            {activeFilterCount > 0 ? `Filters (${activeFilterCount})` : "Filters"}
+          </Button>
+        </Tooltip>
         <Tooltip title="Recompute the statistics, e.g. after editing segments">
           <Button
             icon={<ReloadOutlined />}
@@ -147,17 +246,17 @@ function SegmentStatisticsTabContent({ layer }: { layer: APISegmentationLayer })
         </Tooltip>
         <Button
           icon={<DownloadOutlined />}
-          disabled={!isComputationConfirmed || isAnyStatisticLoading || rows.length === 0}
+          disabled={!isComputationConfirmed || isAnyStatisticLoading || filteredRows.length === 0}
           onClick={() =>
             exportStatisticsToCSV(
-              rows,
-              statisticSpecs,
+              filteredRows,
+              exportedSpecs,
               tracingId || datasetName,
               getCsvFilenameSuffix(scope),
             )
           }
         >
-          Export to CSV
+          {`Export ${filteredRows.length} ${pluralize("row", filteredRows.length)}`}
         </Button>
       </Flex>
       {hasAdditionalCoordinates(additionalCoordinates) ? (
@@ -191,7 +290,44 @@ function SegmentStatisticsTabContent({ layer }: { layer: APISegmentationLayer })
           showIcon
         />
       ) : null}
-      <SegmentStatisticsTable rows={rows} statisticSpecs={statisticSpecs} layerName={layer.name} />
+      <Splitter
+        style={{ flex: 1, minHeight: 0 }}
+        onResize={([nextRailWidth]) => {
+          if (nextRailWidth > 0 && railWidth > 0) {
+            lastOpenRailWidthRef.current = nextRailWidth;
+          }
+          setRailWidth(nextRailWidth);
+        }}
+        onCollapse={([isCollapsed]) => {
+          if (!isCollapsed) {
+            setRailWidth(lastOpenRailWidthRef.current);
+          }
+        }}
+      >
+        <Splitter.Panel size={railWidth} min={220} max={420} collapsible destroyOnHidden>
+          <SegmentStatisticsRail columnSpecs={columnSpecs} units={units} rows={rows} view={view} />
+        </Splitter.Panel>
+        <Splitter.Panel>
+          <Flex
+            vertical
+            style={{
+              height: "100%",
+              minHeight: 0,
+              paddingInlineStart: isRailOpen ? 8 : 0,
+            }}
+          >
+            <SegmentStatisticsTable
+              rows={filteredRows}
+              tableRows={tableRows}
+              columnSpecs={visibleColumnSpecs}
+              units={units}
+              sort={view.sort}
+              onSortChange={view.setSort}
+              layerName={layer.name}
+            />
+          </Flex>
+        </Splitter.Panel>
+      </Splitter>
     </Flex>
   );
 }

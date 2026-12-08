@@ -1,43 +1,52 @@
-### Uploading through the web UI
-The easiest way to get started with working on your datasets is through the WEBKNOSSOS web interface. You can directly upload your dataset through the browser.
+# Uploading Datasets
 
-1. From the *Datasets* tab in the user dashboard, click the *Add Dataset* button.
-2. Drag and drop your data (a folder, a zip archive or image files) into the upload section, or use *Choose folder* / *Choose files*.
+You can upload datasets [through the web UI](#uploading-through-the-web-ui) or [with the Python library](#uploading-through-python).
+To use data that is already hosted elsewhere without copying it, [stream it from a remote server or the cloud](./streaming.md) instead.
+
+## Uploading through the Web UI
+
+The easiest way to get started is to upload your dataset directly in the browser:
+
+1. From the `Datasets` tab in the user dashboard, click the `Add Dataset` button.
+2. Drag and drop your data (a folder, a zip archive or image files) into the upload section, or use `Choose folder` / `Choose files`.
    WEBKNOSSOS recognizes the format of your data from its file names and tells you whether it is ready to view or will be converted after the upload.
-   Click *How should my folder look?* to see the expected folder structure for each format.
+   Click `How should my folder look?` to see the expected folder structure for each format.
 3. Check the dataset details, which are filled in automatically:
     - the *name* (proposed from the folder, archive or file names)
     - the target *folder*
     - additional *teams* that should have access to the dataset
     - the *voxel size* and its *unit* (e.g., nanometers), only if your data needs to be converted
-4. Click the *Upload* button
+4. Click the `Upload` button.
 
 ![youtube-video](https://www.youtube.com/embed/ZvUJrv86w8w?start=17)
 
+### Supported File Formats
+
 Internally, WEBKNOSSOS uses the [Zarr3](./zarr.md) format by default to display your data.
-If your data is already in a data format like [WKW](./wkw.md), [Zarr or Zarr3](./zarr.md) you can simply drag your folder (or zip archive of that folder) into the upload view.
+If your data is already in [WKW](./wkw.md), [Zarr, or Zarr3](./zarr.md) format, drag your folder (or a ZIP archive of that folder) into the upload view.
 
-If your data is not in WKW or Zarr format, you can either:
+If your data is in another format, you can either:
 
-- upload the data in a supported file format and WEBKNOSSOS will automatically import or convert it ([webknossos.org](https://webknossos.org) only). 
-Depending on the size of the dataset, the conversion will take some time. 
-You can check the progress at the [`Jobs`](../automation/jobs.md) page or the "Datasets" tab in the dashboard.
-WEBKNOSSOS will also send you an email notification.
-- Convert your data manually to WKW. For this, we provide the following software tools and libraries:
-    - The [WEBKNOSSOS CLI](https://docs.webknossos.org/cli/) is a CLI tool that can convert many formats to WKW. 
-    - For other file formats, the [WEBKNOSSOS Python library](https://docs.webknossos.org/webknossos-py/) can be an option for custom scripting.
+- **Upload it as is**, and WEBKNOSSOS converts it automatically ([webknossos.org](https://webknossos.org) only).
+  Depending on the size of the dataset, the conversion takes some time.
+  You can check the progress on the [`Jobs`](../automation/jobs.md) page or in the `Datasets` tab of the dashboard, and WEBKNOSSOS sends you an email when it is done.
+- **Convert it yourself**, for example with:
+    - the [WEBKNOSSOS CLI](https://docs.webknossos.org/cli/), which converts many formats, or
+    - the [WEBKNOSSOS Python library](https://docs.webknossos.org/webknossos-py/) for custom conversion scripts.
 
-In particular, the following file formats are supported for uploading (and conversion):
+The following file formats are supported for uploading (and conversion):
 
 - [WKW dataset](./wkw.md)
 - [OME-Zarr datasets](./zarr.md)
 - [Image file sequence](./image_stacks.md#single-layer-image-file-sequence) in one folder (TIFF, JPEG, PNG, DM3, DM4)
 - [Multi Layer file sequence](./image_stacks.md#multi-layer-image-file-sequence) containing multiple folders with image sequences that are interpreted as separate layers
-- [Single-file images](./image_stacks.md#single-file-images) (OME-Tiff, TIFF, PNG, czi, raw, etc)
+- [Single-file images](./image_stacks.md#single-file-images) (OME-TIFF, TIFF, PNG, CZI, RAW, etc.)
 - [Neuroglancer Precomputed datasets](./neuroglancer_precomputed.md)
 - [N5 datasets](./n5.md)
 
-We support a variety of data types for the uploaded data. To make sure that your data can be uploaded to WEBKNOSSOS take a look into this table of supported data types for color and segmentation layers:
+### Supported Data Types
+
+The following table lists the supported data types for color and segmentation layers:
 
 |   dtype    | Color Layers  |       Segmentation Layers   |
 |------------|------------|------------|
@@ -55,6 +64,41 @@ We support a variety of data types for the uploaded data. To make sure that your
 |    float   |       ✓     |        ✗                   |
 |    double  |       ✗     |        ✗                   |
 
-¹ While rendering of negative segment IDs is supported currently, interaction with segments (including annotating them) is only supported for positive IDs.
+¹ Negative segment IDs are rendered, but you can only interact with (and annotate) segments with positive IDs.
 
-Once the data is uploaded (and potentially converted), you can further configure a dataset's [Settings](../datasets/settings.md) and double-check layer properties, fine tune access rights & permissions, or set default values for rendering.
+Once the data is uploaded (and converted, if necessary), you can configure the dataset's [settings](../datasets/settings.md), e.g., to double-check layer properties, fine-tune access rights, or set default values for rendering.
+
+## Uploading through Python
+
+To automate dataset uploads, use the [WEBKNOSSOS Python library](https://docs.webknossos.org/webknossos-py/). It lets you create, manage, and upload datasets.
+
+The following example creates a dataset from a folder of images, optimizes it, and uploads it to WEBKNOSSOS:
+
+```python
+from pathlib import Path
+
+import webknossos as wk
+
+
+def main() -> None:
+    # Log in using your API token from https://webknossos.org/account/token
+    wk.login(token="YOUR_API_TOKEN")
+
+    dataset = wk.Dataset.from_images(
+        Path("./testdata/tiff"),
+        "tiff_dataset_upload",
+        voxel_size=(12, 12, 12),
+    )
+    dataset.compress()
+    dataset.downsample()
+
+    remote_dataset = dataset.upload()
+    url = remote_dataset.url
+    print(f"Successfully uploaded {url}")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+Uploading requires authentication with an API token; you can find it in your [user profile settings](../users/password.md#authentication-token). For more examples, refer to the [Python library documentation](https://docs.webknossos.org/webknossos-py/index.html).

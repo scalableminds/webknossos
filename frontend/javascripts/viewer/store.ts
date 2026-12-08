@@ -7,6 +7,7 @@ import type {
   AdditionalAxis,
   AnnotationCollaborationMode,
   AnnotationLayerDescriptor,
+  APIAnnotationBookmark,
   APIAnnotationType,
   APIAnnotationVisibility,
   APIConnectomeFile,
@@ -65,6 +66,8 @@ import { eventEmitterMiddleware } from "./model/helpers/event_emitter_middleware
 import OrganizationReducer from "./model/reducers/organization_reducer";
 import type { TreeGroup, TreeMap } from "./model/types/tree_types";
 import type { StartAiJobDrawerState } from "./view/ai_jobs/constants";
+import type { LandmarkPairInfo } from "./view/layer_registration/helpers/layer_registration_helpers";
+import type { LayerRegistrationViewState } from "./view/layer_registration/layer_registration_protocol";
 
 export type UserBoundingBoxForServer = {
   boundingBox: BoundingBoxObject;
@@ -119,6 +122,10 @@ export type Annotation = {
   readonly restrictions: RestrictionsAndSettings;
   readonly visibility: AnnotationVisibility;
   readonly annotationLayers: Array<AnnotationLayerDescriptor>;
+  readonly bookmarks: Array<APIAnnotationBookmark>;
+  // The largest bookmark id the annotation ever had when it was loaded, also counting deleted
+  // bookmarks.
+  readonly largestBookmarkIdOnLoad: number;
   readonly tags: Array<string>;
   readonly stats: TracingStats | null | undefined;
   readonly description: string;
@@ -658,6 +665,8 @@ type UiInformation = {
   readonly showRenderAnimationModal: boolean;
   readonly activeTool: AnnotationTool;
   readonly activeUserBoundingBoxId: number | null | undefined;
+  // Asks the bookmarks tab to jump to this bookmark and to start renaming it.
+  readonly bookmarkIdToFocus: number | null;
   readonly storedLayouts: Record<string, any>;
   readonly isImportingMesh: boolean;
   readonly isInAnnotationView: boolean;
@@ -693,6 +702,11 @@ type BaseMeshInformation = {
 export type AdHocMeshInformation = BaseMeshInformation & {
   readonly isPrecomputed: false;
   readonly mappingType: MappingType | null | undefined;
+  // The index of the mag the mesh was computed in.
+  readonly magIndex: number;
+  // Whether the mesh was meshed per unmapped segment (supervoxel), so that its supervoxels can be
+  // selected in the 3D viewport. Only meshes computed with an editable mapping are.
+  readonly isSplitByUnmappedSegment: boolean;
 };
 export type PrecomputedMeshInformation = BaseMeshInformation & {
   readonly isPrecomputed: true;
@@ -780,6 +794,8 @@ export type LocalAnnotationState = {
   // updateUserBoundingBoxes in annotation_reducer.ts), so their id reservations are
   // tracked here on the annotation level instead of per segmentation layer.
   readonly idReservationsForBoundingBoxes: IdReservation[];
+  // Bookmarks belong to the annotation, see ANNOTATION_SCOPED_TRACING_ID.
+  readonly idReservationsForBookmarks: IdReservation[];
 };
 
 export type StoreDataset = APIDataset & {
@@ -809,6 +825,14 @@ export type OperationContextState = {
   }>;
 };
 
+// What the layer registration page tells a landmark iframe (see
+// layer_registration_landmark_iframe.ts). The page sends each part with the cross-origin command of
+// the same name. Null until it did, and always null outside of the landmark iframes.
+export type LayerRegistrationLandmarkIframeState = {
+  readonly viewState: LayerRegistrationViewState | null;
+  readonly landmarkPairInfo: LandmarkPairInfo | null;
+};
+
 export type WebknossosState = {
   readonly datasetConfiguration: DatasetConfiguration;
   readonly userConfiguration: UserConfiguration;
@@ -832,6 +856,7 @@ export type WebknossosState = {
   readonly localSkeletonState: LocalSkeletonState;
   readonly localAnnotationState: LocalAnnotationState;
   readonly operationContext: OperationContextState;
+  readonly layerRegistrationLandmarkIframe: LayerRegistrationLandmarkIframeState;
 };
 const sagaMiddleware = createSagaMiddleware();
 export type Reducer = (state: WebknossosState, action: Action) => WebknossosState;

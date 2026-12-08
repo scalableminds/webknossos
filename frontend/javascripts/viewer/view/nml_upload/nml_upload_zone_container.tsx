@@ -19,6 +19,10 @@ export type NmlImportOptions = {
   createGroupForEachFile: boolean; // Whether to wrap each file's trees in a new group.
   targetGroupId: number;
   newGroupName?: string; // If createGroupForEachFile is set -> the name of the wrapping group.
+  // Whether the segment ids of imported volume data should be shifted so that they don't clash
+  // with the existing ones. Only relevant for imports into an existing annotation that contain
+  // volume data. Defaults to true.
+  remapSegmentIds?: boolean;
 };
 
 function OverlayDropZone({ children }: { children: React.ReactNode }) {
@@ -55,6 +59,7 @@ export default function NmlUploadZoneContainer({
   const [createGroupForEachFile, setCreateGroupForEachFile] = useState<boolean>(false);
   const [targetGroupId, setTargetGroupId] = useState<number>(MISSING_GROUP_ID);
   const [newGroupName, setNewGroupName] = useState<string>("");
+  const [remapSegmentIds, setRemapSegmentIds] = useState<boolean>(true);
 
   // Only show a picker for an existing tree group when there is actually a tracing to
   // look up tree groups from (i.e. not in the dashboard) and the drop will update it
@@ -91,6 +96,7 @@ export default function NmlUploadZoneContainer({
       // Propose the file name as the name of a potential new group. Only relevant for
       // single-file drops, because a new group per file is always named after its file.
       setNewGroupName(files.length === 1 ? stripFileExtension(files[0].name) : "");
+      setRemapSegmentIds(true);
       dispatch(setDropzoneModalVisibilityAction(false));
     },
     [dispatch],
@@ -103,6 +109,7 @@ export default function NmlUploadZoneContainer({
         createGroupForEachFile,
         targetGroupId,
         newGroupName: files.length === 1 ? newGroupName.trim() : undefined,
+        remapSegmentIds,
       });
     } finally {
       if (isMounted()) {
@@ -110,7 +117,15 @@ export default function NmlUploadZoneContainer({
         setFiles([]);
       }
     }
-  }, [onImport, files, createGroupForEachFile, targetGroupId, newGroupName, isMounted]);
+  }, [
+    onImport,
+    files,
+    createGroupForEachFile,
+    targetGroupId,
+    newGroupName,
+    remapSegmentIds,
+    isMounted,
+  ]);
 
   // This react component wraps its children and lays a dropzone over them.
   // That way, files can be dropped over the entire view.
@@ -170,6 +185,8 @@ export default function NmlUploadZoneContainer({
             setTargetGroupId={setTargetGroupId}
             newGroupName={newGroupName}
             setNewGroupName={setNewGroupName}
+            remapSegmentIds={remapSegmentIds}
+            setRemapSegmentIds={setRemapSegmentIds}
           />
 
           {children}

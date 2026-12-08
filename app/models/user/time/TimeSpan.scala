@@ -146,6 +146,7 @@ class TimeSpanDAO @Inject() (sqlClient: SqlClient)(implicit ec: ExecutionContext
               AND $projectQuery
               AND a.typ IN ${SqlToken.tupleFromList(annotationTypes)}
               AND a.state IN ${SqlToken.tupleFromList(annotationStates)}
+              ORDER BY ts.created, ts._id
             """.as[
             (
                 String,

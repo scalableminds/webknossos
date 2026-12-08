@@ -19,11 +19,9 @@ trait WKWCompressionHelper {
   protected def error(msg: String, expected: Any, actual: Any): String =
     s"""Error processing WKW file: $msg [expected: $expected, actual: $actual]."""
 
-  private lazy val lz4Decompressor = LZ4Factory.nativeInstance().fastDecompressor()
+  private lazy val lz4FastCompressor = LZ4Factory.fastestInstance().fastCompressor()
 
-  private lazy val lz4FastCompressor = LZ4Factory.nativeInstance().fastCompressor()
-
-  private lazy val lz4HighCompressor = LZ4Factory.nativeInstance().highCompressor()
+  private lazy val lz4HighCompressor = LZ4Factory.fastestInstance().highCompressor()
 
   protected def compressChunk(targetChunkType: ChunkType.Value)(rawChunk: Array[Byte]): Box[Array[Byte]] = {
     val result = targetChunkType match {
@@ -41,28 +39,6 @@ trait WKWCompressionHelper {
     }
     result
   }
-
-  protected def decompressChunk(sourceChunkType: ChunkType.Value, numBytesPerChunk: Int)(
-      compressedChunk: Array[Byte]
-  ): Box[Array[Byte]] = {
-    val result = sourceChunkType match {
-      case ChunkType.LZ4 | ChunkType.LZ4HC =>
-        val rawChunk: Array[Byte] = Array.ofDim[Byte](numBytesPerChunk)
-        for {
-          bytesDecompressed <- tryo(lz4Decompressor.decompress(compressedChunk, rawChunk, numBytesPerChunk))
-          _ <- Box.fromBool(bytesDecompressed == compressedChunk.length) ?~> error(
-            "Decompressed unexpected number of bytes",
-            compressedChunk.length,
-            bytesDecompressed
-          )
-        } yield rawChunk
-      case ChunkType.Raw =>
-        Full(compressedChunk)
-      case _ =>
-        Failure(error("Invalid sourceChunkType for decompression"))
-    }
-    result
-  }
 }
 
 object WKWFile extends WKWCompressionHelper {
@@ -75,7 +51,9 @@ object WKWFile extends WKWCompressionHelper {
       header <- WKWHeader(dataStream, readJumpTable = true).toFox
       blockIterator = header.blockLengths.flatMap { blockLength =>
         val data: Array[Byte] = IOUtils.toByteArray(dataStream, blockLength)
-        if (header.isCompressed) decompressChunk(header.blockType, header.numBytesPerChunk)(data) else Full(data)
+        // Same decompressor (and size checks) as for reading WKW datasets
+        if (header.isCompressed) tryo(header.compressorImpl.decompress(data)) ?~> error("Could not decompress chunk")
+        else Full(data)
       }
       result <- f(header, blockIterator)
     } yield result

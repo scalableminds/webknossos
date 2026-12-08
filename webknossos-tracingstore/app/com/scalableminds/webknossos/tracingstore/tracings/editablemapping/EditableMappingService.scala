@@ -30,7 +30,10 @@ import com.scalableminds.webknossos.datastore.services.mesh.{
   AdHocMesh,
   AdHocMeshRequest,
   AdHocMeshService,
-  AdHocMeshServiceHolder
+  AdHocMeshServiceHolder,
+  AdHocMeshSplitByUnmappedSegmentRequest,
+  SegmentSurfaceWithVolume,
+  SegmentSurfaceRequest
 }
 import com.scalableminds.webknossos.datastore.services.BinaryDataService
 import com.scalableminds.webknossos.tracingstore.tracings.volume.{ReversionHelper, TSDatasetErrorLoggingService}
@@ -446,8 +449,25 @@ class EditableMappingService @Inject() (
 
   def createAdHocMesh(editableMappingLayer: EditableMappingLayer, request: WebknossosAdHocMeshRequest)(using
       tc: TokenContext
-  ): Fox[AdHocMesh] = {
-    val adHocMeshRequest = AdHocMeshRequest(
+  ): Fox[AdHocMesh] =
+    if (request.splitByUnmappedSegment) createAdHocMeshSplitByUnmappedSegment(editableMappingLayer, request)
+    else adHocMeshService.requestAdHocMeshViaActor(adHocMeshRequestFor(editableMappingLayer, request))
+
+  // Measures the surface of a segment in the interior of the request's cuboid, see NativeSegmentSurface.
+  def measureAdHocSurface(
+      editableMappingLayer: EditableMappingLayer,
+      request: WebknossosAdHocMeshRequest,
+      interiorStart: Vec3Int,
+      interiorEnd: Vec3Int
+  )(using tc: TokenContext): Fox[SegmentSurfaceWithVolume] =
+    adHocMeshService.requestSurfaceViaActor(
+      SegmentSurfaceRequest(adHocMeshRequestFor(editableMappingLayer, request), interiorStart, interiorEnd)
+    )
+
+  private def adHocMeshRequestFor(editableMappingLayer: EditableMappingLayer, request: WebknossosAdHocMeshRequest)(using
+      tc: TokenContext
+  ): AdHocMeshRequest =
+    AdHocMeshRequest(
       datasetId = None,
       dataSourceId = None,
       dataLayer = editableMappingLayer,
@@ -460,8 +480,22 @@ class EditableMappingService @Inject() (
       findNeighbors = request.findNeighbors,
       annotationVersion = request.annotationVersion
     )
-    adHocMeshService.requestAdHocMeshViaActor(adHocMeshRequest)
-  }
+
+  // Meshes the unmapped data of the fallback layer per unmapped segment. The editable mapping is only used to find
+  // the unmapped segments of the agglomerate.
+  private def createAdHocMeshSplitByUnmappedSegment(
+      layer: EditableMappingLayer,
+      request: WebknossosAdHocMeshRequest
+  )(using tc: TokenContext): Fox[AdHocMesh] =
+    for {
+      remoteFallbackLayer <- remoteFallbackLayerForVolumeTracing(layer.tracing, layer.annotationId)
+      agglomerateIdsForSegmentIds = (segmentIds: Set[Long]) =>
+        layer.agglomerateIdsForSegmentIds(segmentIds, remoteFallbackLayer)
+      unmappedLayer = layer.copy(applyMapping = false)
+      mesh <- adHocMeshService.requestAdHocMeshSplitByUnmappedSegmentViaActor(
+        AdHocMeshSplitByUnmappedSegmentRequest(adHocMeshRequestFor(unmappedLayer, request), agglomerateIdsForSegmentIds)
+      )
+    } yield mesh
 
   def getAgglomerateGraphForId(tracingId: String, version: Long, agglomerateId: Long): Fox[AgglomerateGraph] =
     for {

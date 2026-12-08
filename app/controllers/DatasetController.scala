@@ -122,7 +122,7 @@ object SAMInteractionType extends ExtendedEnumeration {
 
 case class SegmentAnythingMaskParameters(
     mag: Vec3Int,
-    surroundingBoundingBox: BoundingBox, // in mag1 (when converted to target mag, size must be 1024×1024×depth with depth <= 12)
+    surroundingBoundingBox: BoundingBox, // in mag1 (when converted to target mag, size must be n×n×depth with n <= 1024 and depth <= 50)
     additionalCoordinates: Option[Seq[AdditionalCoordinate]] = None,
     interactionType: SAMInteractionType.SAMInteractionType,
     // selectionTopLeft and selectionBottomRight are required as input in case of bounding box interaction type.
@@ -325,13 +325,19 @@ class DatasetController @Inject() (
       recursive: Option[Boolean],
       // Optional filtering: List only datasets with names matching this search query
       searchQuery: Option[String],
+      // Optional filtering: List only datasets that have all of these tags (pass the parameter once per tag)
+      tags: List[String],
+      // Optional sorting, one of DatasetSortBy. If not set, the order is unspecified.
+      sortBy: Option[String],
       // return only the first n matching datasets.
       limit: Option[Int],
       // include the number of active explorational annotations the requesting user can list per dataset
       includeAnnotationInfo: Option[Boolean]
   ): Action[AnyContent] = sil.UserAwareAction.fox { implicit request =>
     for {
-      _ <- Fox.successful(())
+      sortByOpt <- Fox.runOptional(sortBy)(s =>
+        DatasetSortBy.fromString(s).toFox ?~> Msg.Dataset.invalidSortBy(s) ~> BAD_REQUEST
+      )
       organizationIdOpt =
         if (onlyMyOrganization.getOrElse(false))
           request.identity.map(_._organization)
@@ -346,6 +352,8 @@ class DatasetController @Inject() (
         searchQuery,
         request.identity.map(_._id),
         recursive.getOrElse(false),
+        tags = tags.filter(_.nonEmpty),
+        sortByOpt = sortByOpt,
         limitOpt = limit,
         requestingUserOrga = request.identity.map(_._organization),
         includeAnnotationInfo = includeAnnotationInfo.getOrElse(false)
@@ -654,7 +662,7 @@ class DatasetController @Inject() (
           usableDataSource <- datasetService.usableDataSourceFor(dataset)
           dataLayer <- usableDataSource.dataLayers.find(_.name == dataLayerName).toFox ?~> Msg.Dataset.noLayers
           datastoreClient <- datasetService.clientFor(dataset)(using GlobalAccessContext)
-          targetMagSelectedBbox: BoundingBox = request.body.surroundingBoundingBox / request.body.mag
+          targetMagSelectedBbox <- request.body.surroundingBoundingBox.toMagWithValidation(request.body.mag).toFox
           _ <- Fox.fromBool(
             targetMagSelectedBbox.size.sorted.z <= 1024 && targetMagSelectedBbox.size.sorted.y <= 1024
           ) ?~> s"Target-mag selected bbox must be smaller than 1024×1024×depth (or transposed), got ${targetMagSelectedBbox.size}"
@@ -705,7 +713,7 @@ class DatasetController @Inject() (
             intensityMin,
             intensityMax
           ) ?~> Msg.SegmentAnything.getMaskFailed
-          _ = Instant.logSince(beforeMask, "Fetching SAM masks from torchserve", logger)
+          _ = Instant.logSince(beforeMask, "Fetching SAM masks from SAM server", logger)
           _ = logger.debug(s"Received ${mask.length} bytes of mask from SAM server, forwarding to front-end...")
         } yield Ok(mask)
       }

@@ -10,6 +10,7 @@ import { memo } from "react";
 import { useDispatch } from "react-redux";
 import type { Vector4 } from "viewer/constants";
 import { getVisibleSegmentationLayer } from "viewer/model/accessors/dataset_accessor";
+import { AnnotationTool } from "viewer/model/accessors/tool_accessor";
 import {
   getActiveSegmentationTracing,
   getMeshesForCurrentAdditionalCoordinates,
@@ -18,7 +19,7 @@ import {
   getSelectedIds,
 } from "viewer/model/accessors/volumetracing_accessor";
 import { updateTemporarySettingAction } from "viewer/model/actions/settings_actions";
-import type { MeshInformation, Segment } from "viewer/store";
+import type { MeshInformation, Segment, WebknossosState } from "viewer/store";
 import ButtonComponent from "viewer/view/components/button_component";
 import { InlineEditableName } from "../shared/inline_editable_name";
 import {
@@ -94,16 +95,37 @@ const MESH_CHIP_APPEARANCE: Record<MeshChipState, ButtonAppearance> = {
   computing: { color: "gold", variant: "filled" },
 };
 
-function getMeshChipTooltip(mesh: MeshInformation): string {
+function getMeshChipTooltip(mesh: MeshInformation, unsplitAdHocMeshHint: string | null): string {
   const kind = mesh.isPrecomputed ? "precomputed" : "ad-hoc";
+  const hint = unsplitAdHocMeshHint != null ? ` ${unsplitAdHocMeshHint}` : "";
   switch (getMeshChipState(mesh)) {
     case "computing":
       return "Computing mesh… Click to cancel.";
     case "visible":
-      return `Mesh visible · ${kind}. Click to hide it.`;
+      return `Mesh visible · ${kind}. Click to hide it.${hint}`;
     case "hidden":
-      return `Mesh loaded · hidden · ${kind}. Click to show it.`;
+      return `Mesh loaded · hidden · ${kind}. Click to show it.${hint}`;
   }
+}
+
+// While proofreading, explains why the supervoxels of an ad-hoc mesh can't be selected in the 3D
+// viewport: only ad-hoc meshes computed with an editable mapping are split by supervoxel (see
+// ad_hoc_mesh_saga.ts).
+function getUnsplitAdHocMeshHint(
+  state: WebknossosState,
+  mesh: MeshInformation | undefined,
+): string | null {
+  if (
+    mesh == null ||
+    mesh.isPrecomputed ||
+    mesh.isSplitByUnmappedSegment ||
+    state.uiInformation.activeTool !== AnnotationTool.PROOFREAD
+  ) {
+    return null;
+  }
+  return getActiveSegmentationTracing(state)?.hasEditableMapping
+    ? "Its supervoxels can't be selected in the 3D viewport, because it was computed before the first proofreading action. Refresh the mesh to enable this."
+    : "Its supervoxels can only be selected in the 3D viewport after the first proofreading action and a refresh of the mesh.";
 }
 
 /*
@@ -123,6 +145,7 @@ function MeshControl({
   mesh: MeshInformation | undefined;
   actions: SegmentRowActions;
 }) {
+  const unsplitAdHocMeshHint = useWkSelector((state) => getUnsplitAdHocMeshHint(state, mesh));
   if (mesh == null) {
     const meshLoadMenuItems = actions.getMeshLoadMenuItems(segment);
     if (meshLoadMenuItems != null) {
@@ -163,7 +186,11 @@ function MeshControl({
   const state = getMeshChipState(mesh);
 
   return (
-    <FastTooltip title={getMeshChipTooltip(mesh)} placement={ACTION_TOOLTIP_PLACEMENT} asChild>
+    <FastTooltip
+      title={getMeshChipTooltip(mesh, unsplitAdHocMeshHint)}
+      placement={ACTION_TOOLTIP_PLACEMENT}
+      asChild
+    >
       <ButtonComponent
         {...MESH_CHIP_APPEARANCE[state]}
         size="small"

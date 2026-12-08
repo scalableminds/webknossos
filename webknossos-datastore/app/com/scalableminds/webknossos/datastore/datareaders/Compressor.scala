@@ -9,8 +9,8 @@ import com.scalableminds.webknossos.datastore.datareaders.precomputed.compressed
   CompressedSegmentation32,
   CompressedSegmentation64
 }
-import org.apache.commons.compress.compressors.lz4.{BlockLZ4CompressorInputStream, BlockLZ4CompressorOutputStream}
 import org.apache.commons.compress.compressors.zstandard.{ZstdCompressorInputStream, ZstdCompressorOutputStream}
+import net.jpountz.lz4.{LZ4Exception, LZ4Factory}
 import play.api.libs.json.{Format, JsResult, JsValue, Json}
 
 import java.awt.image.{BufferedImage, DataBufferByte}
@@ -101,27 +101,47 @@ class NullCompressor extends Compressor {
   override def decompress(input: Array[Byte]): Array[Byte] = input
 }
 
-class Lz4Compressor extends Compressor {
+/** Raw LZ4 block (no frame, no size prefix), as stored in WKW chunks. The block does not record its decompressed size,
+  * so the reader has to pass it in (for WKW, the chunk size from the header).
+  */
+class Lz4Compressor(decompressedSize: Long) extends Compressor {
   override def getId: String = "LZ4Compressor"
 
-  override def compress(input: Array[Byte]): Array[Byte] = {
-    val is = new BufferedInputStream(new ByteArrayInputStream(input));
-    val os = new ByteArrayOutputStream()
-    val cos = new BlockLZ4CompressorOutputStream(os)
-    try passThrough(is, cos)
-    finally if (cos != null) cos.close()
-    os.toByteArray
-  }
+  override def compress(input: Array[Byte]): Array[Byte] = Lz4Compressor.compressor.compress(input)
 
+  @throws[IOException]
   override def decompress(input: Array[Byte]): Array[Byte] = {
-    val is = new BufferedInputStream(new ByteArrayInputStream(input));
-    val os = new ByteArrayOutputStream()
-    val cis = new BlockLZ4CompressorInputStream(is)
-    try passThrough(cis, os, Compressor.maxDecompressedBytes)
-    finally if (cis != null) cis.close()
-    os.toByteArray
+    if (decompressedSize < 0)
+      throw new IOException(s"$getId: invalid decompressed size $decompressedSize")
+    assertDecompressedSizeWithinLimit(decompressedSize)
+    // Each input byte of an LZ4 block yields at most 255 output bytes. Checked before allocating, so that a tiny corrupt
+    // chunk cannot make us allocate a buffer of the (up to 1 GiB) size the header claims.
+    if (decompressedSize > Lz4Compressor.maxExpansionRatio * input.length)
+      throw new IOException(
+        s"$getId: ${input.length} input bytes cannot decompress to the expected $decompressedSize bytes"
+      )
+    val output = new Array[Byte](decompressedSize.toInt)
+    // The safe decompressor fails unless the block ends exactly at the end of the input, and never writes past output.
+    val bytesWritten =
+      try Lz4Compressor.decompressor.decompress(input, 0, input.length, output, 0, output.length)
+      catch {
+        case e: LZ4Exception => throw new IOException(s"$getId: corrupt input: ${e.getMessage}", e)
+      }
+    if (bytesWritten != output.length)
+      throw new IOException(s"$getId: decompressed $bytesWritten bytes, expected ${output.length}")
+    output
   }
 
+}
+
+object Lz4Compressor {
+  private val maxExpansionRatio = 255L
+
+  // Native (JNI) implementation if lz4-java is on the system class path (as in production) or its native library is
+  // already loaded, pure Java otherwise (e.g. under sbt). Both are thread-safe.
+  private lazy val factory = LZ4Factory.fastestInstance()
+  private lazy val compressor = factory.fastCompressor()
+  private lazy val decompressor = factory.safeDecompressor()
 }
 
 class ZlibCompressor(val properties: Map[String, CompressionSetting]) extends Compressor {

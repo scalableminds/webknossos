@@ -3,6 +3,7 @@ import Toast from "libs/toast";
 import messages from "messages";
 import type { Channel } from "redux-saga";
 import { actionChannel, call, delay, put, take } from "typed-redux-saga";
+import type { APIAnnotationBookmark } from "types/api_types";
 import { enforceSkeletonTracing } from "viewer/model/accessors/skeletontracing_accessor";
 import { AnnotationTool } from "viewer/model/accessors/tool_accessor";
 import { getUserBoundingBoxesFromState } from "viewer/model/accessors/tracing_accessor";
@@ -13,11 +14,15 @@ import {
 } from "viewer/model/accessors/volumetracing_accessor";
 import type { Action } from "viewer/model/actions/actions";
 import type {
+  SetBookmarkCreatedAtVersionAction,
+  SetBookmarkThumbnailSavedAtVersionAction,
   SetCollaborationModeAction,
   UserBoundingBoxAction,
 } from "viewer/model/actions/annotation_actions";
 import {
   AllUserBoundingBoxActions,
+  BookmarkUndoRelevantActions,
+  setBookmarksAction,
   setUserBoundingBoxesAction,
 } from "viewer/model/actions/annotation_actions";
 import type { RedoAction, UndoAction } from "viewer/model/actions/save_actions";
@@ -32,12 +37,12 @@ import {
   type BatchUpdateGroupsAndSegmentsAction,
   cancelQuickSelectAction,
   type FinishAnnotationStrokeAction,
-  type ImportVolumeTracingAction,
   type RemoveSegmentAction,
   type SetSegmentGroupsAction,
   setSegmentGroupsAction,
   setSegmentsAction,
   type UpdateSegmentAction,
+  type VolumeDataImportedAction,
 } from "viewer/model/actions/volumetracing_actions";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select } from "viewer/model/sagas/effect_generators";
@@ -54,6 +59,7 @@ import type {
 } from "viewer/store";
 import { isConcurrentCollaborationMode } from "../accessors/annotation_accessor";
 import type BucketSnapshot from "../bucket_data_handling/bucket_snapshot";
+import { applyBookmarkVersionAction } from "../reducers/reducer_helpers";
 import { ensureWkInitialized } from "./ready_sagas";
 
 const UndoRedoRelevantBoundingBoxActions = AllUserBoundingBoxActions.filter(
@@ -80,18 +86,31 @@ type BoundingBoxUndoState = {
   type: "bounding_box";
   data: Array<UserBoundingBox>;
 };
+type BookmarkUndoState = {
+  type: "bookmarks";
+  data: Array<APIAnnotationBookmark>;
+};
 type WarnUndoState = {
   type: "warning";
   reason: string;
 };
-type UndoState = SkeletonUndoState | VolumeUndoState | BoundingBoxUndoState | WarnUndoState;
+type UndoState =
+  | SkeletonUndoState
+  | VolumeUndoState
+  | BoundingBoxUndoState
+  | BookmarkUndoState
+  | WarnUndoState;
 type RelevantActionsForUndoRedo = {
   setCollaborationModeAction?: SetCollaborationModeAction;
   skeletonUserAction?: SkeletonTracingAction;
   addBucketToUndoAction?: AddBucketToUndoAction;
   finishAnnotationStrokeAction?: FinishAnnotationStrokeAction;
   userBoundingBoxAction?: UserBoundingBoxAction;
-  importVolumeTracingAction?: ImportVolumeTracingAction;
+  bookmarkAction?: Action;
+  bookmarkVersionAction?:
+    | SetBookmarkCreatedAtVersionAction
+    | SetBookmarkThumbnailSavedAtVersionAction;
+  volumeDataImportedAction?: VolumeDataImportedAction;
   undo?: UndoAction;
   redo?: RedoAction;
   updateSegment?: UpdateSegmentAction;
@@ -113,9 +132,16 @@ function unpackRelevantActionForUndo(action: Action): RelevantActionsForUndoRedo
     return {
       finishAnnotationStrokeAction: action,
     };
-  } else if (action.type === "IMPORT_VOLUMETRACING") {
+  } else if (
+    action.type === "SET_BOOKMARK_CREATED_AT_VERSION" ||
+    action.type === "SET_BOOKMARK_THUMBNAIL_SAVED_AT_VERSION"
+  ) {
     return {
-      importVolumeTracingAction: action,
+      bookmarkVersionAction: action,
+    };
+  } else if (action.type === "VOLUME_DATA_IMPORTED") {
+    return {
+      volumeDataImportedAction: action,
     };
   } else if (action.type === "UNDO") {
     return {
@@ -144,6 +170,10 @@ function unpackRelevantActionForUndo(action: Action): RelevantActionsForUndoRedo
   } else if ((UndoRedoRelevantBoundingBoxActions as string[]).includes(action.type)) {
     return {
       userBoundingBoxAction: action as any as UserBoundingBoxAction,
+    };
+  } else if (BookmarkUndoRelevantActions.includes(action.type)) {
+    return {
+      bookmarkAction: action,
     };
   }
   if (SkeletonTracingSaveRelevantActions.includes(action.type)) {
@@ -175,6 +205,7 @@ function* manageUndoStates(): Saga<never> {
   let previousAction: Action | null | undefined = null;
   let prevSkeletonUndoData: SkeletonUndoData | null = null;
   let prevUserBoundingBoxes: Array<UserBoundingBox> = [];
+  let prevBookmarks: Array<APIAnnotationBookmark> = [];
   const volumeInfoById: Record<
     string, // volume tracing id
     {
@@ -195,6 +226,7 @@ function* manageUndoStates(): Saga<never> {
   // Initialization of the local state variables from above.
   prevSkeletonUndoData = yield* select(getSkeletonUndoData);
   prevUserBoundingBoxes = yield* select(getUserBoundingBoxesFromState);
+  prevBookmarks = yield* select((state) => state.annotation.bookmarks);
   const volumeTracings = yield* select((state) => getVolumeTracings(state.annotation));
   for (const volumeTracing of volumeTracings) {
     volumeInfoById[volumeTracing.tracingId] = {
@@ -233,10 +265,14 @@ function* manageUndoStates(): Saga<never> {
   const channel: Channel<Action> = yield* actionChannel([
     ...SkeletonTracingSaveRelevantActions,
     ...UndoRedoRelevantBoundingBoxActions,
+    ...BookmarkUndoRelevantActions,
+    // Versions assigned by the server when saving. Not undoable, but the snapshots need them.
+    "SET_BOOKMARK_CREATED_AT_VERSION",
+    "SET_BOOKMARK_THUMBNAIL_SAVED_AT_VERSION",
     "ADD_BUCKET_TO_UNDO",
     "SET_SEGMENT_GROUPS",
     "FINISH_ANNOTATION_STROKE",
-    "IMPORT_VOLUMETRACING",
+    "VOLUME_DATA_IMPORTED",
     "UPDATE_SEGMENT",
     "REMOVE_SEGMENT",
     "UNDO",
@@ -265,7 +301,9 @@ function* manageUndoStates(): Saga<never> {
       addBucketToUndoAction,
       finishAnnotationStrokeAction,
       userBoundingBoxAction,
-      importVolumeTracingAction,
+      bookmarkAction,
+      bookmarkVersionAction,
+      volumeDataImportedAction,
       undo,
       redo,
       updateSegment,
@@ -286,13 +324,23 @@ function* manageUndoStates(): Saga<never> {
           reason: messages["undo.collaboration_mode_changed"],
         } as WarnUndoState);
       }
-    } else if (importVolumeTracingAction) {
+    } else if (bookmarkVersionAction) {
+      // The bookmark snapshots were taken before the bookmarks were saved. Without the versions,
+      // undo/redo would unset them again (prevBookmarks is updated below).
+      for (const undoState of [...undoStack, ...redoStack]) {
+        if (undoState.type === "bookmarks") {
+          undoState.data = applyBookmarkVersionAction(undoState.data, bookmarkVersionAction);
+        }
+      }
+    } else if (volumeDataImportedAction) {
       redoStack.splice(0);
       undoStack.splice(0);
       undoStack.push({
         type: "warning",
         reason: messages["undo.import_volume_tracing"],
       } as WarnUndoState);
+      // The import may have changed the segment lists (they are merged on the server).
+      yield* call(setPrevSegmentsAndGroupsToCurrent);
     } else if (undo) {
       if (!(yield* call(areCurrentBucketSnapshotsEmpty))) {
         yield* call([Toast, Toast.warning], "Cannot undo at the moment. Please try again.");
@@ -314,6 +362,7 @@ function* manageUndoStates(): Saga<never> {
               redoStack,
               prevSkeletonUndoData,
               prevUserBoundingBoxes,
+              prevBookmarks,
               "undo",
             );
 
@@ -348,6 +397,7 @@ function* manageUndoStates(): Saga<never> {
             undoStack,
             prevSkeletonUndoData,
             prevUserBoundingBoxes,
+            prevBookmarks,
             "redo",
           );
 
@@ -420,6 +470,17 @@ function* manageUndoStates(): Saga<never> {
         }
 
         previousAction = userBoundingBoxAction;
+      } else if (bookmarkAction) {
+        // Bookmark changes replayed during rebasing (e.g. of this user) are incorporated with the
+        // same actions, but must not be undone. Undo is not available in live collaboration, so
+        // the undo stack does not need to account for changes of other users.
+        const isRebasingOrForwarding = yield* select(
+          (state) => state.save.rebaseRelevantServerAnnotationState.isRebasingOrForwarding,
+        );
+        if (!isRebasingOrForwarding) {
+          shouldClearRedoState = true;
+          undoStack.push({ type: "bookmarks", data: prevBookmarks });
+        }
       } else if (updateSegment || removeSegment) {
         // Updates to the segment list shouldn't necessarily create new undo states. In particular,
         // no new undo state is created when the updateSegment action is a byproduct of another
@@ -518,6 +579,7 @@ function* manageUndoStates(): Saga<never> {
     // We need the updated tracing here
     prevSkeletonUndoData = yield* select(getSkeletonUndoData);
     prevUserBoundingBoxes = yield* select(getUserBoundingBoxesFromState);
+    prevBookmarks = yield* select((state) => state.annotation.bookmarks);
   }
 }
 
@@ -610,6 +672,7 @@ function* applyStateOfStack(
   stackToPushTo: Array<UndoState>,
   prevSkeletonUndoData: SkeletonUndoData | null,
   prevUserBoundingBoxes: Array<UserBoundingBox> | null | undefined,
+  prevBookmarks: Array<APIAnnotationBookmark>,
   direction: "undo" | "redo",
 ): Saga<void> {
   if (sourceStack.length <= 0) {
@@ -681,6 +744,12 @@ function* applyStateOfStack(
 
     const newBoundingBoxes = stateToRestore.data;
     yield* put(setUserBoundingBoxesAction(newBoundingBoxes));
+  } else if (stateToRestore.type === "bookmarks") {
+    stackToPushTo.push({
+      type: "bookmarks",
+      data: prevBookmarks,
+    });
+    yield* put(setBookmarksAction(stateToRestore.data));
   } else if (stateToRestore.type === "warning") {
     Toast.info(stateToRestore.reason);
   }

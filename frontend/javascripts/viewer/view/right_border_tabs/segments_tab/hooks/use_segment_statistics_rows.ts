@@ -62,6 +62,7 @@ export function useSegmentStatisticsRows({
     isBoundingBoxAvailable,
     isVolumeAvailable,
     isSurfaceAreaAvailable,
+    isSphericityAvailable,
     availableFileMetrics,
     volumes,
     boundingBoxes,
@@ -185,6 +186,7 @@ export function useSegmentStatisticsRows({
         {
           key: "voxelCount",
           title: "Voxel Count",
+          category: "Size",
           value: {
             kind: "number",
             unit: "vx",
@@ -199,6 +201,7 @@ export function useSegmentStatisticsRows({
         {
           key: "volume",
           title: "Volume",
+          category: "Size",
           value: { kind: "number", unit: { dimension: 3 }, get: (row) => row.volumeInUnit3 },
           isLoading: volumes.isLoading,
           isError: volumes.isError,
@@ -212,6 +215,7 @@ export function useSegmentStatisticsRows({
       specs.push({
         key: "surfaceArea",
         title: "Surface Area",
+        category: "Size",
         value: { kind: "number", unit: { dimension: 2 }, get: (row) => row.surfaceAreaInUnit2 },
         isLoading: surfaceAreas.isLoading,
         isError: surfaceAreas.isError,
@@ -224,7 +228,13 @@ export function useSegmentStatisticsRows({
       specs.push({
         key: "maxDistance",
         title: "Max Distance",
-        value: { kind: "number", unit: { dimension: 1 }, get: (row) => row.maxDistanceInUnit },
+        category: "Shape",
+        value: {
+          kind: "number",
+          unit: { dimension: 1 },
+          aggregation: "max",
+          get: (row) => row.maxDistanceInUnit,
+        },
         isLoading: maxDistances.isLoading,
         isError: maxDistances.isError,
         csvHeaders: [`maxDistanceIn${capitalizedUnit}`],
@@ -232,11 +242,18 @@ export function useSegmentStatisticsRows({
       });
     }
 
-    if (availableFileMetrics.sphericity) {
+    if (isSphericityAvailable) {
       specs.push({
         key: "sphericity",
         title: "Sphericity",
-        value: { kind: "number", unit: "0–1", fractionDigits: 3, get: (row) => row.sphericity },
+        category: "Shape",
+        value: {
+          kind: "number",
+          unit: "0–1",
+          fractionDigits: 3,
+          aggregation: "mean",
+          get: (row) => row.sphericity,
+        },
         isLoading: sphericities.isLoading,
         isError: sphericities.isError,
         csvHeaders: ["sphericity"],
@@ -249,6 +266,7 @@ export function useSegmentStatisticsRows({
         {
           key: "principalExtents",
           title: "Principal Extents",
+          category: "Shape",
           value: {
             kind: "vector",
             unit: { dimension: 1 },
@@ -270,50 +288,41 @@ export function useSegmentStatisticsRows({
     }
 
     if (isBoundingBoxAvailable) {
-      specs.push(
-        {
-          key: "boundingBoxTopLeft",
-          title: "Bounding Box Position",
-          value: {
-            kind: "vector",
-            unit: "vx",
-            fractionDigits: 0,
-            sortBy: "first",
-            isPosition: true,
-            get: (row) => row.boundingBoxTopLeft,
-          },
-          isLoading: boundingBoxes.isLoading,
-          isError: boundingBoxes.isError,
-          csvHeaders: ["X", "Y", "Z"].map((axis) => `boundingBoxTopLeftPosition${axis}`),
-          getCsvValues: (row) => row.boundingBoxTopLeft ?? emptyVector,
+      specs.push({
+        key: "boundingBox",
+        title: "Bounding Box",
+        category: "Location",
+        // The table shows the top-left corner above the size and sorts by the volume of the box.
+        value: {
+          kind: "vector",
+          unit: "vx",
+          fractionDigits: 0,
+          sortBy: "product",
+          getPosition: (row) => row.boundingBoxTopLeft,
+          get: (row) => row.boundingBoxSize,
         },
-        {
-          key: "boundingBoxSize",
-          title: "Bounding Box Size",
-          value: {
-            kind: "vector",
-            unit: "vx",
-            fractionDigits: 0,
-            sortBy: "product",
-            get: (row) => row.boundingBoxSize,
-          },
-          isLoading: boundingBoxes.isLoading,
-          isError: boundingBoxes.isError,
-          csvHeaders: ["X", "Y", "Z"].map((axis) => `boundingBoxSize${axis}`),
-          getCsvValues: (row) => row.boundingBoxSize ?? emptyVector,
-        },
-      );
+        isLoading: boundingBoxes.isLoading,
+        isError: boundingBoxes.isError,
+        csvHeaders: [
+          ...["X", "Y", "Z"].map((axis) => `boundingBoxTopLeftPosition${axis}`),
+          ...["X", "Y", "Z"].map((axis) => `boundingBoxSize${axis}`),
+        ],
+        getCsvValues: (row) => [
+          ...(row.boundingBoxTopLeft ?? emptyVector),
+          ...(row.boundingBoxSize ?? emptyVector),
+        ],
+      });
     }
 
     if (availableFileMetrics.centerOfMass) {
       specs.push({
         key: "centerOfMass",
         title: "Center of Mass",
+        category: "Location",
         value: {
           kind: "vector",
           unit: "vx",
           fractionDigits: 0,
-          sortBy: "first",
           isPosition: true,
           get: (row) => row.centerOfMass?.map(Math.round) as Vector3 | undefined,
         },
@@ -332,6 +341,7 @@ export function useSegmentStatisticsRows({
     isBoundingBoxAvailable,
     isVolumeAvailable,
     isSurfaceAreaAvailable,
+    isSphericityAvailable,
     volumes.isLoading,
     volumes.isError,
     surfaceAreas.isLoading,

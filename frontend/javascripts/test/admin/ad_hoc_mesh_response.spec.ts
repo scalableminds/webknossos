@@ -1,6 +1,4 @@
-import { parseAdHocMeshResponse } from "admin/api/ad_hoc_mesh_response";
-import { mergeVertices } from "libs/BufferGeometryUtils";
-import { BufferAttribute, BufferGeometry } from "three";
+import { parseAdHocMeshResponse, type UnmappedSegmentParts } from "admin/api/ad_hoc_mesh_response";
 import { describe, expect, it } from "vitest";
 
 // An octahedron around the origin: six vertices, eight outward-facing triangles.
@@ -20,108 +18,118 @@ function indexedBody(
   return body.buffer;
 }
 
-function triangleSoup(
-  vertices: ArrayLike<number>,
-  indices: ArrayLike<number>,
-): Float32Array<ArrayBuffer> {
-  const soup = new Float32Array(indices.length * 3);
-  for (let i = 0; i < indices.length; i++) {
-    for (let axis = 0; axis < 3; axis++) {
-      soup[i * 3 + axis] = vertices[indices[i] * 3 + axis];
-    }
+// Appends unmapped segment parts to a body: the segment ids as 64-bit integers, then the vertex
+// counts and the index counts as 32-bit integers.
+function withUnmappedSegmentParts(
+  body: ArrayBuffer,
+  { segmentIds, vertexCounts, indexCounts }: UnmappedSegmentParts,
+): ArrayBuffer {
+  const parts = [
+    new BigUint64Array(segmentIds),
+    new Uint32Array(vertexCounts),
+    new Uint32Array(indexCounts),
+  ].map((array) => new Uint8Array(array.buffer));
+  const result = new Uint8Array(body.byteLength + parts.reduce((sum, p) => sum + p.length, 0));
+  result.set(new Uint8Array(body));
+  let offset = body.byteLength;
+  for (const part of parts) {
+    result.set(part, offset);
+    offset += part.length;
   }
-  return soup;
+  return result.buffer;
 }
 
-// The position and normal of each triangle corner.
-function corners(geometry: BufferGeometry): number[][] {
-  geometry.computeVertexNormals();
-  const position = geometry.getAttribute("position");
-  const normal = geometry.getAttribute("normal");
-  const index = geometry.getIndex();
-  const count = index != null ? index.count : position.count;
-  const result = [];
-  for (let i = 0; i < count; i++) {
-    const vertex = index != null ? index.getX(i) : i;
-    result.push([
-      position.getX(vertex),
-      position.getY(vertex),
-      position.getZ(vertex),
-      normal.getX(vertex),
-      normal.getY(vertex),
-      normal.getZ(vertex),
-    ]);
-  }
-  return result;
-}
+// An octahedron (segment 5) followed by a single triangle (a segment with the top bit set), so
+// that the parts start at an offset that is not a multiple of 8.
+const twoPartsVertices = [...octahedronVertices, 3, 0, 0, 4, 0, 0, 3, 1, 0];
+const twoPartsIndices = [...octahedronIndices, 6, 7, 8];
+const topBitSegmentId = 2n ** 63n + 1n;
 
 describe("parseAdHocMeshResponse", () => {
   it("parses vertices and 16-bit indices", () => {
     const body = indexedBody(octahedronVertices, octahedronIndices, Uint16Array);
-    const { vertices, indices } = parseAdHocMeshResponse(body, "6");
+    const { vertices, indices } = parseAdHocMeshResponse(body, "6", undefined);
     expect(Array.from(vertices)).toEqual(octahedronVertices);
     expect(indices).toBeInstanceOf(Uint16Array);
-    expect(Array.from(indices!)).toEqual(octahedronIndices);
+    expect(Array.from(indices)).toEqual(octahedronIndices);
     // Separate buffers, so that both can be transferred to a worker.
-    expect(vertices.buffer).not.toBe(indices!.buffer);
+    expect(vertices.buffer).not.toBe(indices.buffer);
   });
 
   it("parses 32-bit indices from 65536 vertices on", () => {
     // 16-bit indices would make vertex 65535 the WebGL 2 primitive restart index.
     const vertexCount = 65536;
     const body = indexedBody(new Array(vertexCount * 3).fill(0), [0, 65535, 3], Uint32Array);
-    const { vertices, indices } = parseAdHocMeshResponse(body, String(vertexCount));
+    const { vertices, indices } = parseAdHocMeshResponse(body, String(vertexCount), undefined);
     expect(vertices.length).toBe(vertexCount * 3);
     expect(indices).toBeInstanceOf(Uint32Array);
-    expect(Array.from(indices!)).toEqual([0, 65535, 3]);
+    expect(Array.from(indices)).toEqual([0, 65535, 3]);
   });
 
   it("parses an empty mesh", () => {
-    const { vertices, indices } = parseAdHocMeshResponse(new ArrayBuffer(0), "0");
+    const { vertices, indices } = parseAdHocMeshResponse(new ArrayBuffer(0), "0", undefined);
     expect(vertices.length).toBe(0);
-    expect(indices!.length).toBe(0);
+    expect(indices.length).toBe(0);
   });
 
-  it("returns a triangle soup without vertex count", () => {
-    const soup = triangleSoup(octahedronVertices, octahedronIndices);
-    const { vertices, indices } = parseAdHocMeshResponse(soup.buffer, undefined);
-    expect(vertices).toEqual(soup);
-    expect(indices).toBeNull();
+  it("rejects a response without vertex count", () => {
+    const body = indexedBody(octahedronVertices, octahedronIndices, Uint16Array);
+    expect(() => parseAdHocMeshResponse(body, undefined, undefined)).toThrow();
   });
 
   it("rejects inconsistent vertex counts", () => {
     const body = indexedBody(octahedronVertices, octahedronIndices, Uint16Array);
     for (const header of ["11", "-1", "abc", "1.5", ""]) {
-      expect(() => parseAdHocMeshResponse(body, header)).toThrow();
+      expect(() => parseAdHocMeshResponse(body, header, undefined)).toThrow();
     }
     // Indices that don't form whole triangles
     const truncated = body.slice(0, body.byteLength - 2);
-    expect(() => parseAdHocMeshResponse(truncated, "6")).toThrow();
+    expect(() => parseAdHocMeshResponse(truncated, "6", undefined)).toThrow();
   });
 
-  it("gives the same geometry as merging the vertices of the triangle soup", () => {
-    const { vertices, indices } = parseAdHocMeshResponse(
-      indexedBody(octahedronVertices, octahedronIndices, Uint16Array),
-      "6",
-    );
-    const indexed = new BufferGeometry();
-    indexed.setAttribute("position", new BufferAttribute(vertices, 3));
-    indexed.setIndex(new BufferAttribute(indices!, 1));
+  it("has no unmapped segment parts without the header", () => {
+    const body = indexedBody(octahedronVertices, octahedronIndices, Uint16Array);
+    expect(parseAdHocMeshResponse(body, "6", undefined).unmappedSegmentParts).toBeNull();
+  });
 
-    const soup = new BufferGeometry();
-    soup.setAttribute(
-      "position",
-      new BufferAttribute(triangleSoup(octahedronVertices, octahedronIndices), 3),
+  it("parses the unmapped segment parts after the indices", () => {
+    const parts: UnmappedSegmentParts = {
+      segmentIds: [5n, topBitSegmentId],
+      vertexCounts: [6, 3],
+      indexCounts: [24, 3],
+    };
+    const body = withUnmappedSegmentParts(
+      indexedBody(twoPartsVertices, twoPartsIndices, Uint16Array),
+      parts,
     );
-    const merged = mergeVertices(soup);
+    const { vertices, indices, unmappedSegmentParts } = parseAdHocMeshResponse(body, "9", "2");
+    expect(Array.from(vertices)).toEqual(twoPartsVertices);
+    expect(Array.from(indices)).toEqual(twoPartsIndices);
+    expect(unmappedSegmentParts).toEqual(parts);
+  });
 
-    const expected = corners(merged);
-    const actual = corners(indexed);
-    expect(actual.length).toBe(expected.length);
-    actual.forEach((corner, i) => {
-      corner.forEach((value, j) => {
-        expect(value).toBeCloseTo(expected[i][j], 6);
-      });
-    });
+  it("rejects unmapped segment parts that don't match the mesh", () => {
+    const indexed = indexedBody(twoPartsVertices, twoPartsIndices, Uint16Array);
+    const parse = (vertexCounts: number[], indexCounts: number[], header: string) =>
+      parseAdHocMeshResponse(
+        withUnmappedSegmentParts(indexed, { segmentIds: [5n, 6n], vertexCounts, indexCounts }),
+        "9",
+        header,
+      );
+    // Consistent: the parts cover all 9 vertices and all 27 indices.
+    expect(() => parse([6, 3], [24, 3], "2")).not.toThrow();
+    // The vertex counts add up to 8, but the mesh has 9 vertices.
+    expect(() => parse([6, 2], [24, 3], "2")).toThrow();
+    // The index counts add up to 30, but the mesh has 27 indices.
+    expect(() => parse([6, 3], [24, 6], "2")).toThrow();
+    // The header claims 3 parts, but the body has 2. The parts would then take 16 bytes of the
+    // indices, and the rest of the indices don't form whole triangles.
+    expect(() => parse([6, 3], [24, 3], "3")).toThrow();
+    // A count can't be negative.
+    expect(() => parse([6, 3], [24, 3], "-1")).toThrow();
+    // Not a number.
+    expect(() => parse([6, 3], [24, 3], "x")).toThrow();
+    // Number("") would be 0, but an empty header is not a count.
+    expect(() => parse([6, 3], [24, 3], "")).toThrow();
   });
 });

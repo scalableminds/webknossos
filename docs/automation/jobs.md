@@ -6,21 +6,22 @@ WEBKNOSSOS will notify you via email upon completion or failure of any job.
 
 Example workflows:
 
-- [AI segmentation](./ai_segmentation.md), e.g. running AI model for nuclei segmentation and mitochondria detection  
+- [AI segmentation](./ai_segmentation.md), e.g., running an AI model for nuclei segmentation or mitochondria detection
 - [converting datasets on upload](../data/upload_ui.md)
 - [mesh file (pre)-computation](../meshes/loading_meshes.md)
 - [applying a merger mode annotation](../proofreading/merger_mode.md)
-- automatic inference of a segmentation layer's large segment ID
+- inferring the largest segment ID of a segmentation layer
 - [dataset & annotation export as TIFF or OME-Zarr files](../data/export_ui.md)
 - [creating engaging animations of datasets](./animations.md)
 - downsampling volume annotations
 
-These workflows are executed in background worker tasks as so-called *processing jobs*. 
+These workflows run in the background as *processing jobs*.
 
 !!! info
     These workflows are exclusive to webknossos.org. Contact [sales](mailto:sales@webknossos.org) for access to the WEBKNOSSOS worker or [Voxelytics](https://voxelytics.com) for the job processing.
 
 ## Listing Processing Jobs
+
 A list of all past and currently running jobs can be found in the analysis menu in the navbar (`Analysis > Processing Jobs`). The list shows your own jobs. Admins see all jobs of their organization.
 
 ![Overview of the Jobs page](../images/jobs.jpeg)
@@ -40,7 +41,7 @@ Depending on the job type and state, the `Action` column offers:
 - **Retry**: Restart a failed or cancelled job. The workflow continues from the failed step and reuses the results of steps that already succeeded. You can retry a job once. If the job costs credits, your organization needs enough credits for the retry, and they are charged again. If a retried job fails again, the failure is likely persistent; [contact support](mailto:support@webknossos.org) (or your administrator on self-hosted instances).
 - **Show Error**: Open the `Job Error Details` with the error message of a failed job.
 
-We constantly monitor job executions. In rare cases, jobs can fail, and we aim to re-run them as quickly as possible. In case you run into any trouble, please [contact us](mailto:support@webknossos.org).
+We constantly monitor job executions. In rare cases, jobs can fail, and we aim to rerun them as quickly as possible. If you run into any trouble, [contact us](mailto:support@webknossos.org).
 
 ## Workflow Reports
 

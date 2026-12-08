@@ -15,13 +15,16 @@ CREATE TYPE webknossos.BOUNDING_BOX AS (
   depth DOUBLE PRECISION
 );
 
+-- Sorts digit sequences by their numeric value (e.g. ds2 before ds10). Case is only a tie-breaker.
+CREATE COLLATION webknossos.natural_sort (provider = icu, locale = 'en-u-kn-true');
+
 
 START TRANSACTION;
 CREATE TABLE webknossos.releaseInformation (
   schemaVersion BIGINT NOT NULL
 );
 
-INSERT INTO webknossos.releaseInformation(schemaVersion) values(193);
+INSERT INTO webknossos.releaseInformation(schemaVersion) values(199);
 COMMIT TRANSACTION;
 
 
@@ -69,6 +72,11 @@ CREATE TABLE webknossos.annotation_sharedTeams(
   PRIMARY KEY (_annotation, _team)
 );
 
+CREATE TABLE webknossos.annotation_layerRegistrations(
+  _annotation TEXT CONSTRAINT _annotation_objectId CHECK (_annotation ~ '^[0-9a-f]{24}$') PRIMARY KEY,
+  fixedLayerName TEXT NOT NULL
+);
+
 CREATE TABLE webknossos.annotation_contributors(
   _annotation TEXT CONSTRAINT _annotation_objectId CHECK (_annotation ~ '^[0-9a-f]{24}$') NOT NULL,
   _user TEXT CONSTRAINT _user_objectId CHECK (_user ~ '^[0-9a-f]{24}$') NOT NULL,
@@ -82,10 +90,10 @@ CREATE TABLE webknossos.annotation_mutexes(
   expiry TIMESTAMP NOT NULL
 );
 
-CREATE TYPE webknossos.ANNOTATION_ID_DOMAIN AS ENUM ('Segment', 'SegmentGroup', 'Tree', 'Node', 'TreeGroup', 'BoundingBox');
+CREATE TYPE webknossos.ANNOTATION_ID_DOMAIN AS ENUM ('Segment', 'SegmentGroup', 'Tree', 'Node', 'TreeGroup', 'BoundingBox', 'Bookmark');
 CREATE TABLE webknossos.annotation_reserved_ids(
   _annotation TEXT NOT NULL CONSTRAINT _annotation_objectId CHECK (_annotation ~ '^[0-9a-f]{24}$'),
-  tracingId TEXT NOT NULL,
+  tracingId TEXT NOT NULL, -- empty string for annotation-scoped ids (domain Bookmark)
   domain webknossos.ANNOTATION_ID_DOMAIN NOT NULL,
   _user TEXT NOT NULL CONSTRAINT _user_objectId CHECK (_user ~ '^[0-9a-f]{24}$'),
   id BIGINT NOT NULL,
@@ -418,6 +426,7 @@ CREATE TABLE webknossos.organization_notifiedEmailThresholds(
   emailThresholdType webknossos.EMAIL_THRESHOLD_TYPE NOT NULL,
   threshold INT NOT NULL, -- PlanExpiry: lead time in days, StorageWarning: used storage in percent. Deleted again to re-arm the email.
   created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  scansBelowRearmLevel INT NOT NULL DEFAULT 0, -- StorageWarning only: counts consecutive storage scans with usage clearly below the threshold
   PRIMARY KEY (_organization, emailThresholdType, threshold),
   CONSTRAINT validOrganizationId CHECK (_organization ~* '^[A-Za-z0-9\-_. ]+$')
 );
@@ -548,7 +557,7 @@ CREATE TABLE webknossos.multiUser_keyboardShortcutsConfigs(
   PRIMARY KEY (_multiUser),
   CONSTRAINT shortcutsConfigIsJsonObject CHECK(jsonb_typeof(shortcutsConfig) = 'object')
 );
-CREATE TYPE webknossos.THEME AS ENUM ('light', 'dark', 'auto');
+CREATE TYPE webknossos.THEME AS ENUM ('light', 'dark', 'auto', 'christmas');
 CREATE TABLE webknossos.multiUsers(
   _id TEXT CONSTRAINT _id_objectId CHECK (_id ~ '^[0-9a-f]{24}$') PRIMARY KEY,
   email TEXT NOT NULL UNIQUE CHECK (email ~* '^.+@.+$'),
@@ -805,6 +814,7 @@ CREATE TABLE webknossos.voxelytics_artifacts(
     inodeCount INT8 NOT NULL,
     version TEXT NOT NULL DEFAULT '0',
     metadata JSONB,
+    artifactsStoragePath TEXT,
     PRIMARY KEY (_id),
     UNIQUE (_task, name),
     UNIQUE (_task, path),
@@ -1009,6 +1019,8 @@ ALTER TABLE webknossos.annotations
 ALTER TABLE webknossos.annotation_sharedTeams
     ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE,
     ADD CONSTRAINT team_ref FOREIGN KEY(_team) REFERENCES webknossos.teams(_id) ON DELETE CASCADE DEFERRABLE;
+ALTER TABLE webknossos.annotation_layerRegistrations
+    ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE;
 ALTER TABLE webknossos.annotation_contributors
     ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE,
     ADD CONSTRAINT user_ref FOREIGN KEY(_user) REFERENCES webknossos.users(_id) ON DELETE CASCADE DEFERRABLE;

@@ -3,7 +3,7 @@ import type { ApiResult, RetryOptions } from "admin/api/api_result";
 import { requestResult } from "admin/api/api_result";
 import dayjs from "dayjs";
 import update from "immutability-helper";
-import { toBigInt } from "libs/bigint_helpers";
+import { toBigInt, unsignedBigIntReplacer } from "libs/bigint_helpers";
 import type { RequestOptions, RequestOptionsWithData } from "libs/request";
 import Request from "libs/request";
 import ResumableUpload from "libs/resumable_upload/resumable_upload";
@@ -28,6 +28,7 @@ import {
   AnnotationLayerEnum,
   type AnnotationViewConfiguration,
   type APIAnnotation,
+  type APIAnnotationBookmark,
   type APIAnnotationInfo,
   type APIAnnotationType,
   type APIAnnotationVisibility,
@@ -42,6 +43,7 @@ import {
   type APIDatasetCompact,
   type APIFeatureToggles,
   type APIHistogramData,
+  type APILayerRegistration,
   type APIMagRestrictions,
   type APIMapping,
   type APIMaybeUnimportedDataset,
@@ -73,6 +75,7 @@ import {
   type ExperienceDomainList,
   type LayerLink,
   type MaintenanceInfo,
+  type MetadataEntryProto,
   type SegmentCovarianceMatrix,
   type SegmentStatisticsFileInfo,
   type ServerEditableMapping,
@@ -101,6 +104,7 @@ import type {
   Mapping,
   PartialDatasetConfiguration,
   SaveQueueEntry,
+  SegmentGroup,
   StoreAnnotation,
   UserConfiguration,
   VolumeTracing,
@@ -843,6 +847,37 @@ export function createExplorational(
   return Request.sendJSONReceiveJSON(url, { ...options, data: layers });
 }
 
+export async function createLayerRegistration(
+  datasetId: string,
+  layerRegistration: APILayerRegistration,
+  options: RequestOptions = {},
+  // Creating an annotation isn't idempotent, so a retry could create a second one.
+  retryOptions: RetryOptions = { retries: 0 },
+): Promise<ApiResult<APIAnnotation>> {
+  return requestResult(
+    (adaptedOptions) =>
+      Request.sendJSONReceiveJSON(`/api/datasets/${datasetId}/layerRegistrations`, {
+        ...adaptedOptions,
+        data: layerRegistration,
+      }),
+    options,
+    retryOptions,
+  );
+}
+
+export async function getLayerRegistrations(
+  datasetId: string,
+  options: RequestOptions = {},
+  retryOptions?: RetryOptions,
+): Promise<ApiResult<Array<APIAnnotationInfo>>> {
+  return requestResult(
+    (adaptedOptions) =>
+      Request.receiveJSON(`/api/datasets/${datasetId}/layerRegistrations`, adaptedOptions),
+    options,
+    retryOptions,
+  );
+}
+
 export async function getTracingsForAnnotation(
   annotation: APIAnnotation,
   version?: number | null | undefined,
@@ -905,7 +940,7 @@ export function releaseAnnotationMutexWithBeacon(annotationId: string, sessionId
 }
 
 export async function getTracingForAnnotationType(
-  annotation: APIAnnotation,
+  annotation: Pick<APIAnnotation, "id" | "tracingStore">,
   annotationLayerDescriptor: AnnotationLayerDescriptor,
   version?: number | null | undefined,
 ): Promise<ServerTracing> {
@@ -1032,6 +1067,61 @@ export async function getAnnotationProto(
   return annotationProto;
 }
 
+export async function getAnnotationBookmarks(
+  tracingStoreUrl: string,
+  annotationId: string,
+  version?: number | null | undefined,
+  options: RequestOptions = {},
+  retryOptions?: RetryOptions,
+): Promise<ApiResult<APIAnnotationBookmark[]>> {
+  const params = new URLSearchParams();
+  if (version != null) {
+    params.set("version", version.toString());
+  }
+  return requestResult(
+    async (adaptedOptions) => {
+      const bookmarksArrayBuffer = await doWithToken((token) => {
+        params.set("token", token);
+        return Request.receiveArraybuffer(
+          `${tracingStoreUrl}/tracings/annotation/${annotationId}/bookmarks?${params}`,
+          {
+            ...adaptedOptions,
+            headers: {
+              Accept: "application/x-protobuf",
+            },
+          },
+        );
+      });
+      const { parseProtoAnnotationBookmarks } = await loadProtoHelpers();
+      return parseProtoAnnotationBookmarks(bookmarksArrayBuffer);
+    },
+    options,
+    retryOptions,
+  );
+}
+
+export function getBookmarkThumbnailUrl(
+  tracingStoreUrl: string,
+  annotationId: string,
+  bookmarkId: number,
+  thumbnailSavedAtVersion: number,
+  size: "small" | "large",
+  options: RequestOptions = {},
+  retryOptions?: RetryOptions,
+): Promise<ApiResult<string>> {
+  // The thumbnails of a bookmark can be replaced (and an undo or revert can point back to older ones),
+  // so thumbnailSavedAtVersion keeps the cached thumbnails apart.
+  return requestResult(
+    () =>
+      doWithToken(
+        async (token) =>
+          `${tracingStoreUrl}/tracings/annotation/${annotationId}/bookmarks/${bookmarkId}/thumbnail?size=${size}&v=${thumbnailSavedAtVersion}&token=${token}`,
+      ),
+    options,
+    retryOptions,
+  );
+}
+
 export function hasSegmentIndexInDataStore(
   dataStoreUrl: string,
   datasetId: string,
@@ -1065,13 +1155,16 @@ export function getSegmentVolumes(
   );
 }
 
-type SegmentStatisticsParametersMeshBased = {
+type SegmentStatisticsParameters = {
   mag: Vector3;
   segmentIds: bigint[];
   mappingName?: string | null;
   additionalCoordinates?: AdditionalCoordinate[] | null;
+  annotationVersion?: number;
+};
+
+type SegmentStatisticsParametersMeshBased = SegmentStatisticsParameters & {
   meshFileName?: string | null;
-  annotationVersion: number | undefined;
 };
 
 export function getSegmentSurfaceArea(
@@ -1143,8 +1236,9 @@ export async function getSegmentStatisticsFileInfo(
 }
 
 /**
- * The statistics-file-backed routes below exist only on the datastore, so they are always requested
- * from there – even for a layer that belongs to a volume annotation.
+ * The statistics-file-backed routes below exist only on the datastore, so they are requested from
+ * there by default – even for a layer that belongs to a volume annotation. Pass `useDataStore: false`
+ * for a route that the store holding the layer can compute.
  */
 function fetchSegmentStatistic<T>(
   layerSourceInfo: LayerSourceInfo,
@@ -1153,11 +1247,24 @@ function fetchSegmentStatistic<T>(
   segmentIds: Array<bigint>,
   additionalCoordinates: AdditionalCoordinate[] | undefined | null,
   mappingName: string | null | undefined,
+  {
+    annotationVersion,
+    useDataStore = true,
+  }: { annotationVersion?: number; useDataStore?: boolean } = {},
 ): Promise<T[]> {
-  const requestUrl = getDataOrTracingStoreUrl({ ...layerSourceInfo, useDataStore: true });
+  const requestUrl = getDataOrTracingStoreUrl(
+    useDataStore ? { ...layerSourceInfo, useDataStore: true } : layerSourceInfo,
+  );
+  const data: SegmentStatisticsParameters = {
+    additionalCoordinates,
+    mag,
+    segmentIds,
+    mappingName,
+    annotationVersion,
+  };
   return doWithToken((token) =>
     Request.sendJSONReceiveJSON(`${requestUrl}/segmentStatistics/${route}?token=${token}`, {
-      data: { additionalCoordinates, mag, segmentIds, mappingName },
+      data,
       method: "POST",
     }),
   );
@@ -1181,13 +1288,19 @@ export function getSegmentMaxDistances(
   );
 }
 
-/** Dimensionless and scale-invariant, in [0, 1]. */
+/**
+ * Dimensionless and scale-invariant: 1 for a ball, smaller for any other shape (tiny segments can
+ * exceed 1 slightly). Read from the statistics file if `fromStatisticsFile` is set (always on the
+ * datastore), otherwise computed from the segment's ad-hoc mesh by the store that holds the layer.
+ */
 export function getSegmentSphericities(
   layerSourceInfo: LayerSourceInfo,
   mag: Vector3,
   segmentIds: Array<bigint>,
   additionalCoordinates: AdditionalCoordinate[] | undefined | null,
   mappingName: string | null | undefined,
+  annotationVersion: number | undefined,
+  fromStatisticsFile: boolean,
 ): Promise<number[]> {
   return fetchSegmentStatistic<number>(
     layerSourceInfo,
@@ -1196,6 +1309,7 @@ export function getSegmentSphericities(
     segmentIds,
     additionalCoordinates,
     mappingName,
+    { annotationVersion, useDataStore: fromStatisticsFile },
   );
 }
 
@@ -1235,24 +1349,49 @@ export function getSegmentCovarianceMatrices(
   );
 }
 
+// The segment list and segment groups that are imported along with volume data. The segment ids
+// refer to the ids in the imported volume data. The server remaps them together with the volume
+// data (if remapSegmentIds is set) and merges the segment items into the existing ones.
+export type ImportedSegmentItems = {
+  segments: Array<{
+    id: bigint;
+    name: string | null | undefined;
+    anchorPosition: Vector3 | null | undefined;
+    additionalCoordinates: AdditionalCoordinate[] | null | undefined;
+    color: Vector3 | null | undefined;
+    groupId: number | null | undefined;
+    creationTime: number | null | undefined;
+    metadata: MetadataEntryProto[];
+    isVisible: boolean;
+  }>;
+  segmentGroups: Array<SegmentGroup>;
+};
+
 export async function importVolumeTracing(
   annotation: StoreAnnotation,
   volumeTracing: VolumeTracing,
   dataFile: File,
   version: number,
-): Promise<bigint> {
-  const largestSegmentId: bigint = await doWithToken((token) =>
+  remapSegmentIds: boolean,
+  segmentItems: ImportedSegmentItems | null,
+): Promise<void> {
+  // The response contains the new largest segment id, but callers fetch the whole updated
+  // tracing instead (see adoptServerStateOfImportedVolumes).
+  await doWithToken((token) =>
     Request.sendMultipartFormReceiveJSON(
       `${annotation.tracingStore.url}/tracings/volume/${volumeTracing.tracingId}/importVolumeData?token=${token}`,
       {
         data: {
           dataFile,
           currentVersion: version,
+          remapSegmentIds,
+          ...(segmentItems != null
+            ? { segmentItems: JSON.stringify(segmentItems, unsignedBigIntReplacer) }
+            : {}),
         },
       },
     ),
   );
-  return largestSegmentId;
 }
 
 export async function downloadWithFilename(downloadUrl: string) {
@@ -1362,31 +1501,61 @@ export async function reserveIdsForAnnotation(
 
 // ### Datasets
 
+export type DatasetSortBy =
+  | "lastUsed"
+  | "createdDesc"
+  | "createdAsc"
+  | "name"
+  | "storage"
+  | "annotationCount"
+  | "searchRelevance";
+
+export type DatasetListOptions = {
+  isActive?: boolean;
+  isUnreported?: boolean;
+  onlyMyOrganization?: boolean;
+  folderId?: string | null;
+  searchQuery?: string | null;
+  includeSubfolders?: boolean;
+  // Datasets must have all of these tags.
+  tags?: string[];
+  sortBy?: DatasetSortBy;
+  limit?: number;
+  includeAnnotationInfo?: boolean;
+};
+
 export async function getDatasets(
-  isUnreported: boolean | null | undefined = null,
-  folderId: string | null = null,
-  searchQuery: string | null = null,
-  includeSubfolders: boolean | null = null,
-  limit: number | null = null,
-  includeAnnotationInfo: boolean = false,
+  options: DatasetListOptions = {},
 ): Promise<Array<APIDatasetCompact>> {
   const params = new URLSearchParams();
-  if (isUnreported != null) {
-    params.set("isUnreported", String(isUnreported));
+  if (options.isActive != null) {
+    params.set("isActive", String(options.isActive));
   }
-  if (folderId != null && folderId !== "") {
-    params.set("folderId", folderId);
+  if (options.isUnreported != null) {
+    params.set("isUnreported", String(options.isUnreported));
   }
-  if (searchQuery != null) {
-    params.set("searchQuery", searchQuery.trim());
+  if (options.onlyMyOrganization) {
+    params.set("onlyMyOrganization", "true");
   }
-  if (limit != null) {
-    params.set("limit", String(limit));
+  if (options.folderId != null && options.folderId !== "") {
+    params.set("folderId", options.folderId);
   }
-  if (includeSubfolders != null) {
-    params.set("includeSubfolders", includeSubfolders ? "true" : "false");
+  if (options.searchQuery != null) {
+    params.set("searchQuery", options.searchQuery.trim());
   }
-  if (includeAnnotationInfo) {
+  if (options.includeSubfolders != null) {
+    params.set("includeSubfolders", options.includeSubfolders ? "true" : "false");
+  }
+  for (const tag of options.tags ?? []) {
+    params.append("tags", tag);
+  }
+  if (options.sortBy != null) {
+    params.set("sortBy", options.sortBy);
+  }
+  if (options.limit != null) {
+    params.set("limit", String(options.limit));
+  }
+  if (options.includeAnnotationInfo) {
     params.set("includeAnnotationInfo", "true");
   }
 
@@ -2301,6 +2470,9 @@ type MeshRequest = {
   mappingType: MappingType | null | undefined;
   findNeighbors: boolean;
   annotationVersion: number;
+  // Mesh the unmapped segments of the agglomerate segmentId separately, so that the result has
+  // unmappedSegmentParts. Only supported for volume tracings with an editable mapping.
+  splitByUnmappedSegment: boolean;
 };
 
 export function computeAdHocMesh(
@@ -2347,13 +2519,17 @@ export function computeAdHocMesh(
               mapping: mappingName,
               voxelSizeFactorInUnit: scaleFactor,
               mag,
-              indexed: true,
               ...rest,
             },
           },
         );
         const neighbors = (parseMaybe(headers.neighbors) as number[] | null) || [];
-        return { ...parseAdHocMeshResponse(buffer, headers["vertex-count"]), neighbors };
+        const geometry = parseAdHocMeshResponse(
+          buffer,
+          headers["vertex-count"],
+          headers["unmapped-segment-count"],
+        );
+        return { ...geometry, neighbors };
       }),
     options,
     retryOptions,

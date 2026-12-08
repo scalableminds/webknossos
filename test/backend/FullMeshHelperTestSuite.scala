@@ -23,12 +23,11 @@ class FullMeshHelperTestSuite extends AnyWordSpec with FullMeshHelper {
       val data = Array.tabulate(dims.x * dims.y * dims.z) { i =>
         if (segmentVoxels.contains((i % dims.x, i / dims.x % dims.y, i / (dims.x * dims.y)))) 1.toByte else 0.toByte
       }
-      val vertices =
-        new NativeAdHocMesher()
-          .mesh(data, 1, dims, 1L, Vec3Float(10, 20, 30), Vec3Float(11.24f, 11.24f, 28f))
-          .triangleSoup
+      val mesh =
+        new NativeAdHocMesher().mesh(data, 1, dims, 1L, Vec3Float(10, 20, 30), Vec3Float(11.24f, 11.24f, 28f))
+      val vertices = mesh.triangleSoup
 
-      val stl = ByteBuffer.wrap(adHocMeshToStl(vertices)).order(ByteOrder.LITTLE_ENDIAN)
+      val stl = ByteBuffer.wrap(adHocMeshToStl(mesh)).order(ByteOrder.LITTLE_ENDIAN)
       def readVec(offset: Int): Vec =
         (stl.getFloat(offset).toDouble, stl.getFloat(offset + 4).toDouble, stl.getFloat(offset + 8).toDouble)
       val numFaces = vertices.length / 9
@@ -54,6 +53,32 @@ class FullMeshHelperTestSuite extends AnyWordSpec with FullMeshHelper {
       assert(directedEdges.forall { case (from, to) => directedEdges.contains((to, from)) })
       val signedVolume = faces.map { case (_, (a, b, c)) => dot(a, cross(b, c)) }.sum / 6
       assert(signedVolume > 0)
+    }
+  }
+
+  "bucketsToMesh" should {
+    "add the buckets below each segment bucket, also diagonally" in {
+      val buckets = bucketsToMesh(Seq(Vec3Int(5, 5, 5)))
+      assert(buckets.toSet == (for {
+        x <- 4 to 5
+        y <- 4 to 5
+        z <- 4 to 5
+      } yield Vec3Int(x, y, z)).toSet)
+    }
+
+    "list each bucket once and leave out buckets below 0" in {
+      val buckets = bucketsToMesh(Seq(Vec3Int(0, 3, 1), Vec3Int(0, 4, 1)))
+      assert(buckets.distinct.length == buckets.length)
+      assert(
+        buckets.toSet == Set(
+          Vec3Int(0, 2, 0),
+          Vec3Int(0, 2, 1),
+          Vec3Int(0, 3, 0),
+          Vec3Int(0, 3, 1),
+          Vec3Int(0, 4, 0),
+          Vec3Int(0, 4, 1)
+        )
+      )
     }
   }
 }

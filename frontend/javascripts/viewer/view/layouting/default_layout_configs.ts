@@ -5,6 +5,7 @@ import { entries, getIsInIframe, keys } from "libs/utils";
  *  - the different layout types which specify which tabs exist in which layout and what their default arrangement is
  *  - a `determineLayout` function which decides which layout type has to be chosen
  */
+import cloneDeep from "lodash-es/cloneDeep";
 import memoize from "lodash-es/memoize";
 import type { BorderTabType, ControlMode, ViewMode } from "viewer/constants";
 import Constants, {
@@ -27,7 +28,7 @@ import type {
 } from "./flex_layout_types";
 
 // Increment this number to invalidate old layoutConfigs in localStorage
-export const currentLayoutVersion = 17;
+export const currentLayoutVersion = 19;
 const layoutHeaderHeight = 20;
 const dummyExtent = 500;
 export const show3DViewportInFlightMode = false;
@@ -227,12 +228,26 @@ const _getDefaultLayouts = () => {
       borderTabs.CommentTabView,
       borderTabs.SegmentsView,
       borderTabs.BoundingBoxTab,
+      borderTabs.BookmarksTab,
       borderTabs.ConnectomeView,
     ],
     rightBorderWidth,
     borderIsOpenByDefault,
   );
   const rightBorderWithoutSkeleton = buildBorder(
+    "right",
+    [
+      borderTabs.DatasetInfoTabView,
+      borderTabs.BoundingBoxTab,
+      borderTabs.SegmentsView,
+      borderTabs.BookmarksTab,
+      borderTabs.ConnectomeView,
+    ],
+    rightBorderWidth,
+    borderIsOpenByDefault,
+  );
+  // Bookmarks belong to annotations, so the bookmarks tab is not shown in view mode.
+  const rightBorderForViewMode = buildBorder(
     "right",
     [
       borderTabs.DatasetInfoTabView,
@@ -258,19 +273,19 @@ const _getDefaultLayouts = () => {
     ],
   ]);
 
-  const buildOrthoLayout = (withSkeleton: boolean, is2D: boolean) =>
+  const buildOrthoLayout = (rightBorder: Border, is2D: boolean) =>
     buildLayout(
       globalLayoutSettings,
-      [leftBorder, withSkeleton ? rightBorderWithSkeleton : rightBorderWithoutSkeleton],
+      [leftBorder, rightBorder],
       is2D ? OrthoMainLayout2d : OrthoMainLayout,
     );
 
-  const OrthoLayout = buildOrthoLayout(true, false);
-  const OrthoLayoutView = buildOrthoLayout(false, false);
-  const VolumeTracingView = buildOrthoLayout(false, false);
-  const OrthoLayout2d = buildOrthoLayout(true, true);
-  const OrthoLayoutView2d = buildOrthoLayout(false, true);
-  const VolumeTracingView2d = buildOrthoLayout(false, true);
+  const OrthoLayout = buildOrthoLayout(rightBorderWithSkeleton, false);
+  const OrthoLayoutView = buildOrthoLayout(rightBorderForViewMode, false);
+  const VolumeTracingView = buildOrthoLayout(rightBorderWithoutSkeleton, false);
+  const OrthoLayout2d = buildOrthoLayout(rightBorderWithSkeleton, true);
+  const OrthoLayoutView2d = buildOrthoLayout(rightBorderForViewMode, true);
+  const VolumeTracingView2d = buildOrthoLayout(rightBorderWithoutSkeleton, true);
   const eventual3DViewportForFlightMode = show3DViewportInFlightMode
     ? [[[OrthoViewports.TDView]]]
     : [];
@@ -279,15 +294,11 @@ const _getDefaultLayouts = () => {
     ...eventual3DViewportForFlightMode,
   ]);
 
-  const buildFlightModeLayout = (withSkeleton: boolean) =>
-    buildLayout(
-      globalLayoutSettings,
-      [leftBorder, withSkeleton ? rightBorderWithSkeleton : rightBorderWithoutSkeleton],
-      FlightModeMainLayout,
-    );
+  const buildFlightModeLayout = (rightBorder: Border) =>
+    buildLayout(globalLayoutSettings, [leftBorder, rightBorder], FlightModeMainLayout);
 
-  const FlightModeLayoutView = buildFlightModeLayout(false);
-  const FlightModeLayout = buildFlightModeLayout(true);
+  const FlightModeLayoutView = buildFlightModeLayout(rightBorderForViewMode);
+  const FlightModeLayout = buildFlightModeLayout(rightBorderWithSkeleton);
   return {
     OrthoLayout,
     OrthoLayoutView,
@@ -301,6 +312,32 @@ const _getDefaultLayouts = () => {
 };
 
 const getDefaultLayouts = memoize(_getDefaultLayouts);
+
+// Marks the tabset that contains the given tab as maximized. Mutates the node in place.
+function markTabsetAsMaximized(node: RowOrTabsetNode, tabId: string): boolean {
+  if (node.type === "tabset") {
+    if (node.children.some((tab) => tab.id === tabId)) {
+      node.maximized = true;
+      return true;
+    }
+    return false;
+  }
+  return node.children.some((child) => markTabsetAsMaximized(child, tabId));
+}
+
+// The layer registration landmark iframes always start with the default layout, independent of the
+// layouts that the user stored, with the XY viewport maximized and both borders closed. Outside
+// of an iframe, the default layout opens the borders. The user can restore the other viewports
+// and open the left border as usual. The right border can't be opened in landmark iframes (see
+// FlexLayoutWrapper.isBorderLocked).
+export const getLayerRegistrationLandmarkIframeLayoutConfig = (layoutKey: Layout): ModelConfig => {
+  const layout = cloneDeep(getDefaultLayouts()[layoutKey]);
+  markTabsetAsMaximized(layout.layout, OrthoViews.PLANE_XY);
+  for (const border of layout.borders) {
+    border.selected = -1;
+  }
+  return layout;
+};
 
 export const resetDefaultLayouts = () => {
   // @ts-expect-error ts-migrate(2722) FIXME: Cannot invoke an object which is possibly 'undefin... Remove this comment to see the full error message

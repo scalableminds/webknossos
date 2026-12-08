@@ -9,8 +9,8 @@ import ucar.ma2.Array as MultiArray
 import javax.inject.Inject
 import scala.concurrent.ExecutionContext
 
-/** Looks up segments in Zarr mesh files up to format version 9. A hash table maps each segment id to the manifest of its
-  * mesh: the bucket of a segment id spans the rows [bucket_offsets[b], bucket_offsets[b + 1]) of buckets, whose
+/** Looks up segments in Zarr mesh files up to format version 9. A hash table maps each segment id to the manifest of
+  * its mesh: the bucket of a segment id spans the rows [bucket_offsets[b], bucket_offsets[b + 1]) of buckets, whose
   * columns are the segment id and the start and end of its manifest in the neuroglancer array. The mesh data of a
   * segment directly precedes its manifest.
   */

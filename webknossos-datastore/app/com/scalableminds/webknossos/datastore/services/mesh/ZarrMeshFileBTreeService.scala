@@ -17,10 +17,10 @@ import scala.concurrent.ExecutionContext
   * the first segment id of each chunk of the layer below, down to the leaves. A row holds the offsets of the segment's
   * mesh data in the neuroglancer array and of its manifest in the manifests array.
   *
-  * The rows are in merge-tree order: the segments of each agglomerate of the mesh file's merge-tree order mappings
-  * form a run of contiguous rows, and the runs of coarser mappings contain those of finer ones. Each row holds the
-  * level of the finest mapping whose run it starts. So the segments of an agglomerate are found as a few runs around
-  * some of its segments, with their manifests and mesh data in a few contiguous byte ranges.
+  * The rows are in merge-tree order: the segments of each agglomerate of the mesh file's merge-tree order mappings form
+  * a run of contiguous rows, and the runs of coarser mappings contain those of finer ones. Each row holds the level of
+  * the finest mapping whose run it starts. So the segments of an agglomerate are found as a few runs around some of its
+  * segments, with their manifests and mesh data in a few contiguous byte ranges.
   */
 class ZarrMeshFileBTreeService @Inject() (arrays: ZarrMeshFileArrays) extends ZarrMeshFileLodHelper {
 
@@ -59,7 +59,9 @@ class ZarrMeshFileBTreeService @Inject() (arrays: ZarrMeshFileArrays) extends Za
         SegmentMeshLookup(segmentMeshMetadata.segmentId, Some(lods))
       }
       segmentIdsWithMeshOrFailed = meshMetadata.map(_.segmentId).toSet
-      lookupsWithoutMesh = distinctSegmentIds.filterNot(segmentIdsWithMeshOrFailed.contains).map(SegmentMeshLookup(_, None))
+      lookupsWithoutMesh = distinctSegmentIds
+        .filterNot(segmentIdsWithMeshOrFailed.contains)
+        .map(SegmentMeshLookup(_, None))
       lookups = (lookupsWithMesh ++ lookupsWithoutMesh).toList
     } yield lookups
   }
@@ -90,7 +92,9 @@ class ZarrMeshFileBTreeService @Inject() (arrays: ZarrMeshFileArrays) extends Za
   ): Fox[Seq[Option[NeuroglancerSegmentManifest]]] =
     for {
       manifestsArray <- arrays.open(meshFileKey, keyManifests)
-      byteRanges = meshMetadata.map(metadata => (metadata.manifestOffset, metadata.manifestOffset + metadata.manifestLength))
+      byteRanges = meshMetadata.map(metadata =>
+        (metadata.manifestOffset, metadata.manifestOffset + metadata.manifestLength)
+      )
       manifestBytes <- arrays.readByteRangeBoxes(manifestsArray, byteRanges) ?~> "Could not read mesh file manifests"
       manifests = manifestBytes.map(_.flatMap(bytes => tryo(NeuroglancerSegmentManifest.fromBytes(bytes))).toOption)
     } yield manifests
@@ -117,7 +121,12 @@ class ZarrMeshFileBTreeService @Inject() (arrays: ZarrMeshFileArrays) extends Za
           val seeds = evenlySpaced(remaining, seedCount)
           for {
             seedIndices <- lookUpSegmentMeshMetadataIndices(meshFileKey, meshFileAttributes, seeds)
-            runMeshMetadata <- readAgglomerateRuns(meshFileKey, seedIndices.values.toSeq.distinct, nLevels, requestedCount)
+            runMeshMetadata <- readAgglomerateRuns(
+              meshFileKey,
+              seedIndices.values.toSeq.distinct,
+              nLevels,
+              requestedCount
+            )
             newMeshMetadata = runMeshMetadata.filter(meshMetadata => remaining.contains(meshMetadata.segmentId))
             // Seeds without a mesh are not looked up again.
             seedsWithoutMesh = seeds.filterNot(seedIndices.contains)
@@ -169,7 +178,9 @@ class ZarrMeshFileBTreeService @Inject() (arrays: ZarrMeshFileArrays) extends Za
         else locateLeafChunks(meshFileKey, nInnerNodeLayers, sortedSegmentIds)
       leavesPerChunk = leavesArray.chunkShape(0).toLong
       width = leavesArray.chunkShape(1)
-      segmentIdsInLeafChunks = sortedSegmentIds.zip(leafChunkNumbers).filter { case (_, chunkNumber) => chunkNumber >= 0 }
+      segmentIdsInLeafChunks = sortedSegmentIds.zip(leafChunkNumbers).filter { case (_, chunkNumber) =>
+        chunkNumber >= 0
+      }
       leafChunks <- arrays.readChunks[Long](leavesArray, segmentIdsInLeafChunks.map(_._2).distinct.toSeq, rank = 2)
       indicesBySegmentId = segmentIdsInLeafChunks.flatMap { case (segmentId, chunkNumber) =>
         val validLeaves = Math.toIntExact(Math.min(leavesPerChunk, nLeaves - chunkNumber * leavesPerChunk))
@@ -203,12 +214,20 @@ class ZarrMeshFileBTreeService @Inject() (arrays: ZarrMeshFileArrays) extends Za
       chunkNumbersAroundSeeds = spansAroundSeeds.flatMap(_.chunkNumbers).distinct.sorted
       chunksAroundSeeds <- arrays.readChunks[Long](meshMetadataArray, chunkNumbersAroundSeeds, rank = 2)
       seedRuns = seedIndices.zip(spansAroundSeeds).flatMap { case (seedIndex, spanAroundSeed) =>
-        chooseRunLevel(layout, chunksAroundSeeds, spanAroundSeed, seedIndex, nLevels, maxChunks)
-          .map { case (level, runOrSpan) => (seedIndex, level, runOrSpan) }
+        chooseRunLevel(layout, chunksAroundSeeds, spanAroundSeed, seedIndex, nLevels, maxChunks).map {
+          case (level, runOrSpan) => (seedIndex, level, runOrSpan)
+        }
       }
       runsAroundSeeds = seedRuns.collect { case (_, _, Right(run)) => run }
       pendingRuns = seedRuns.collect { case (seedIndex, level, Left(span)) => PendingRun(seedIndex, level, span) }
-      (chunks, runs) <- readPendingRuns(meshMetadataArray, layout, maxChunks, pendingRuns, chunksAroundSeeds, runsAroundSeeds)
+      (chunks, runs) <- readPendingRuns(
+        meshMetadataArray,
+        layout,
+        maxChunks,
+        pendingRuns,
+        chunksAroundSeeds,
+        runsAroundSeeds
+      )
       // Runs of different levels may overlap.
       indices = runs.flatMap(_.indices).distinct
       meshMetadata = indices.map(index => segmentMeshMetadataAt(chunks, layout.segmentsPerChunk, layout.width, index))
@@ -228,7 +247,8 @@ class ZarrMeshFileBTreeService @Inject() (arrays: ZarrMeshFileArrays) extends Za
     val readablePendingRuns = pendingRuns.filter(_.span.length <= maxChunks)
     if (readablePendingRuns.isEmpty) Fox.successful((chunks, runs))
     else {
-      val chunkNumbersToRead = readablePendingRuns.flatMap(_.span.chunkNumbers).distinct.filterNot(chunks.contains).sorted
+      val chunkNumbersToRead =
+        readablePendingRuns.flatMap(_.span.chunkNumbers).distinct.filterNot(chunks.contains).sorted
       for {
         newChunks <- arrays.readChunks[Long](meshMetadataArray, chunkNumbersToRead, rank = 2)
         allChunks = chunks ++ newChunks
@@ -237,7 +257,14 @@ class ZarrMeshFileBTreeService @Inject() (arrays: ZarrMeshFileArrays) extends Za
         )
         newRuns = runsOrSpans.collect { case (_, Right(run)) => run }
         stillPendingRuns = runsOrSpans.collect { case (pendingRun, Left(span)) => pendingRun.copy(span = span) }
-        allChunksAndRuns <- readPendingRuns(meshMetadataArray, layout, maxChunks, stillPendingRuns, allChunks, runs ++ newRuns)
+        allChunksAndRuns <- readPendingRuns(
+          meshMetadataArray,
+          layout,
+          maxChunks,
+          stillPendingRuns,
+          allChunks,
+          runs ++ newRuns
+        )
       } yield allChunksAndRuns
     }
   }
@@ -453,12 +480,10 @@ object ZarrMeshFileBTreeService {
       nLevels: Int,
       maxChunks: Long
   ): Option[(Int, Either[ChunkSpan, Run])] =
-    (nLevels - 1 to 0 by -1).iterator
-      .map(level => level -> runAround(layout, chunks, loaded, seedIndex, level))
-      .find {
-        case (_, Right(_))   => true
-        case (_, Left(span)) => span.length <= maxChunks
-      }
+    (nLevels - 1 to 0 by -1).iterator.map(level => level -> runAround(layout, chunks, loaded, seedIndex, level)).find {
+      case (_, Right(_))   => true
+      case (_, Left(span)) => span.length <= maxChunks
+    }
 
   /* Index of the last of the first `length` sorted values at most segmentId (unsigned), -1 if there is none. Value i is
    * at sortedValues(i * stride), e.g. the first column of a C-ordered table with stride columns.

@@ -16,7 +16,8 @@ import javax.inject.Inject
 import scala.concurrent.ExecutionContext
 import scala.reflect.ClassTag
 
-/** Opens the arrays of Zarr mesh files and reads whole chunks and byte ranges of them through the shared chunk cache. */
+/** Opens the arrays of Zarr mesh files and reads whole chunks and byte ranges of them through the shared chunk cache.
+  */
 class ZarrMeshFileArrays @Inject() (chunkCacheService: DSChunkCacheService, dataVaultService: DataVaultService) {
 
   private lazy val openArraysCache = AlfuCache[(MeshFileKey, String), DatasetArray]()

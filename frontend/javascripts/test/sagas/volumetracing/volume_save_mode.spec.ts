@@ -220,7 +220,7 @@ describe("Volume save mode", () => {
     await setup(context, "Concurrent");
     // The layer starts at the origin, so the brush reaches beyond it.
     // can we do 0, 0, 0 and explain that this would cover negative coords when
-    // the code wouldnt exclude out-of-layer-bounds buckets?
+    // the code wouldn’t exclude out-of-layer-bounds buckets?
     brushAt([2, 2, 43]);
     await context.api.tracing.save();
 

@@ -504,6 +504,8 @@ function AnnotationReducer(state: WebknossosState, action: Action): WebknossosSt
         seedAdditionalCoordinates,
         mappingName,
         mappingType,
+        magIndex,
+        isSplitByUnmappedSegment,
         opacity,
         isVisible,
       } = action;
@@ -517,6 +519,8 @@ function AnnotationReducer(state: WebknossosState, action: Action): WebknossosSt
         opacity,
         mappingName,
         mappingType,
+        magIndex,
+        isSplitByUnmappedSegment,
       };
       const additionalCoordinates = state.flycam.additionalCoordinates;
       const additionalCoordKey = getAdditionalCoordinatesAsString(additionalCoordinates);

@@ -23,7 +23,7 @@ sbt builds the crate with cargo (`sbt compile`, via sbt-jni) and packages it as 
    `src/bucket_scanner.rs`. The name encodes the fully qualified Scala class and method, so renaming or moving
    either side breaks the binding (an `UnsatisfiedLinkError` on the first call).
 3. Run `cargo test`, `cargo clippy --all-targets` and `cargo fmt` here, then
-   `sbt "testOnly backend.BucketScannerTestSuite backend.CompressorTestSuite"`.
+   `sbt "testOnly backend.BucketScannerTestSuite backend.CompressorTestSuite backend.NativeAdHocMesherTestSuite"`.
 
 The GitHub workflow `.github/workflows/webknossos_native.yml` runs the cargo checks and unit tests, but only for
 pushes that change this crate.

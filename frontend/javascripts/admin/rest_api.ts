@@ -43,6 +43,7 @@ import {
   type APIDatasetCompact,
   type APIFeatureToggles,
   type APIHistogramData,
+  type APILayerRegistration,
   type APIMagRestrictions,
   type APIMapping,
   type APIMaybeUnimportedDataset,
@@ -844,6 +845,37 @@ export function createExplorational(
   }
 
   return Request.sendJSONReceiveJSON(url, { ...options, data: layers });
+}
+
+export async function createLayerRegistration(
+  datasetId: string,
+  layerRegistration: APILayerRegistration,
+  options: RequestOptions = {},
+  // Creating an annotation isn't idempotent, so a retry could create a second one.
+  retryOptions: RetryOptions = { retries: 0 },
+): Promise<ApiResult<APIAnnotation>> {
+  return requestResult(
+    (adaptedOptions) =>
+      Request.sendJSONReceiveJSON(`/api/datasets/${datasetId}/layerRegistrations`, {
+        ...adaptedOptions,
+        data: layerRegistration,
+      }),
+    options,
+    retryOptions,
+  );
+}
+
+export async function getLayerRegistrations(
+  datasetId: string,
+  options: RequestOptions = {},
+  retryOptions?: RetryOptions,
+): Promise<ApiResult<Array<APIAnnotationInfo>>> {
+  return requestResult(
+    (adaptedOptions) =>
+      Request.receiveJSON(`/api/datasets/${datasetId}/layerRegistrations`, adaptedOptions),
+    options,
+    retryOptions,
+  );
 }
 
 export async function getTracingsForAnnotation(
@@ -2438,6 +2470,9 @@ type MeshRequest = {
   mappingType: MappingType | null | undefined;
   findNeighbors: boolean;
   annotationVersion: number;
+  // Mesh the unmapped segments of the agglomerate segmentId separately, so that the result has
+  // unmappedSegmentParts. Only supported for volume tracings with an editable mapping.
+  splitByUnmappedSegment: boolean;
 };
 
 export function computeAdHocMesh(
@@ -2489,7 +2524,12 @@ export function computeAdHocMesh(
           },
         );
         const neighbors = (parseMaybe(headers.neighbors) as number[] | null) || [];
-        return { ...parseAdHocMeshResponse(buffer, headers["vertex-count"]), neighbors };
+        const geometry = parseAdHocMeshResponse(
+          buffer,
+          headers["vertex-count"],
+          headers["unmapped-segment-count"],
+        );
+        return { ...geometry, neighbors };
       }),
     options,
     retryOptions,

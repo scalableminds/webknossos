@@ -18,6 +18,7 @@ None.
 - New FossilDB version `0.1.47` (`master__566` on Docker Hub) is recommended. It uses a stronger compression by default for new data.
 - FossilDB now needs to be opened with additional column families `annotationBookmarks` and `annotationBookmarkThumbnails`.
 - The external S3 path deletion service (`tools/deletion-service`) was removed and should no longer be deployed. Its role is now taken by the datastore, configurable via `datastore.managedS3PathDeletion`. The config key `externalPathDeletionService.key` was removed. The datastore needs a global S3 credential (`datastore.dataVaults.credentials`) that covers the paths to delete.
+- Ad-hoc meshing requires the datastore and tracingstore to be updated to this release as well. Older datastores and tracingstores return meshes in a format the new frontend no longer reads.
 
 ### Postgres Evolutions
 - [188-job-query-indices.sql](schema/evolutions/188-job-query-indices.sql)

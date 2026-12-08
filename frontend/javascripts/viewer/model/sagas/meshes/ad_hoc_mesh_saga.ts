@@ -341,6 +341,36 @@ function* loadFullAdHocMesh(
   let isInitialRequest = true;
   const { mappingName, mappingType, opacity, isVisible } = meshExtraInfo;
   const clippedPosition = clipPositionToCubeBoundary(startPosition, zoomStep, magInfo);
+
+  const volumeTracing = getVolumeTracingByLayerName(
+    yield* select((state) => state.annotation),
+    layer.name,
+  );
+  // Fetch from datastore if no volumetracing ...
+  let forceUsingDataStore = volumeTracing == null;
+  if (meshExtraInfo.useDataStore != null) {
+    // ... except if the caller specified whether to use the data store ...
+    forceUsingDataStore = meshExtraInfo.useDataStore;
+  } else if (volumeTracing?.hasEditableMapping) {
+    // ... or if an editable mapping is active.
+    forceUsingDataStore = false;
+  } else if (volumeTracing?.volumeBucketDataHasChanged === false && layer.fallbackLayer != null) {
+    // ... or if the volume data was never modified. Then, the volume layer is identical to its
+    // fallback layer, so the data store can serve the request directly. This saves a hop and
+    // honors the mapping of the request (the tracing store would apply the tracing's mapping
+    // to the fallback data instead). Note that `undefined` (older annotations) is not
+    // treated as unchanged.
+    forceUsingDataStore = true;
+  }
+
+  // With an editable mapping (i.e., during proofreading), the unmapped segments (supervoxels) of
+  // the agglomerate are meshed separately, so that they can be selected in the mesh. Like for
+  // precomputed meshes, this doesn't depend on the active tool. Only the tracingstore supports it,
+  // as only it knows the editable mapping. Decided before the mesh is added to the store, which
+  // records it.
+  const shouldSplitByUnmappedSegment =
+    volumeTracing?.hasEditableMapping === true && !forceUsingDataStore;
+
   yield* put(
     addAdHocMeshAction(
       layer.name,
@@ -349,6 +379,8 @@ function* loadFullAdHocMesh(
       additionalCoordinates,
       mappingName,
       mappingType,
+      zoomStep,
+      shouldSplitByUnmappedSegment,
       opacity,
       isVisible,
     ),
@@ -362,25 +394,7 @@ function* loadFullAdHocMesh(
     const cubeSize = marchingCubeSizeInTargetMag();
     const dataset = yield* select((state) => state.dataset);
     const mag = magInfo.getMagByIndexOrThrow(zoomStep);
-
     const annotation = yield* select((state) => state.annotation);
-    const volumeTracing = getVolumeTracingByLayerName(annotation, layer.name);
-    // Fetch from datastore if no volumetracing ...
-    let forceUsingDataStore = volumeTracing == null;
-    if (meshExtraInfo.useDataStore != null) {
-      // ... except if the caller specified whether to use the data store ...
-      forceUsingDataStore = meshExtraInfo.useDataStore;
-    } else if (volumeTracing?.hasEditableMapping) {
-      // ... or if an editable mapping is active.
-      forceUsingDataStore = false;
-    } else if (volumeTracing?.volumeBucketDataHasChanged === false && layer.fallbackLayer != null) {
-      // ... or if the volume data was never modified. Then, the volume layer is identical to its
-      // fallback layer, so the data store can serve the request directly. This saves a hop and
-      // honors the mapping of the request (the tracing store would apply the tracing's mapping
-      // to the fallback data instead). Note that `undefined` (older annotations) is not
-      // treated as unchanged.
-      forceUsingDataStore = true;
-    }
 
     // Segment stats can only be used for segmentation layers that have a segment index
     // and that don't have editable mappings. The segment index endpoint of the data store treats
@@ -447,6 +461,7 @@ function* loadFullAdHocMesh(
         removeExistingMesh && isInitialRequest,
         layerSourceInfo,
         !usePositionsFromSegmentIndex,
+        shouldSplitByUnmappedSegment,
       );
       isInitialRequest = false;
 
@@ -506,6 +521,7 @@ function* maybeLoadMeshChunk(
   removeExistingMesh: boolean,
   layerSourceInfo: LayerSourceInfo,
   findNeighbors: boolean,
+  shouldSplitByUnmappedSegment: boolean,
 ): Saga<Vector3[]> {
   const additionalCoordinates = yield* select((state) => state.flycam.additionalCoordinates);
   const annotationVersion = yield* select((state) => state.annotation.version);
@@ -562,6 +578,7 @@ function* maybeLoadMeshChunk(
       scaleFactor,
       findNeighbors,
       annotationVersion,
+      splitByUnmappedSegment: shouldSplitByUnmappedSegment,
       ...meshExtraInfo,
     },
     {},
@@ -572,23 +589,22 @@ function* maybeLoadMeshChunk(
     ErrorHandling.notify(meshResult.error.cause as Error);
     return [];
   }
-  const { vertices, indices, neighbors } = meshResult.value;
+  const { neighbors, ...geometry } = meshResult.value;
 
   try {
     if (removeExistingMesh) {
       segmentMeshController.removeMeshById(segmentId, layer.name);
     }
 
-    // We await addMeshFromVerticesAsync here, because the mesh saga will remove
+    // We await addAdHocMeshAsync here, because the mesh saga will remove
     // an ad-hoc loaded mesh immediately if it was "empty". Since the check is
     // done by looking at the scene, we await the population of the scene.
     // Theoretically, this could be built differently so that other ad-hoc chunks
-    // can be loaded in parallel to addMeshFromVerticesAsync. However, it's unclear
+    // can be loaded in parallel to addAdHocMeshAsync. However, it's unclear
     // how big the bottleneck really is.
     yield* call(
-      { fn: segmentMeshController.addMeshFromVerticesAsync, context: segmentMeshController },
-      vertices,
-      indices,
+      { fn: segmentMeshController.addAdHocMeshAsync, context: segmentMeshController },
+      geometry,
       segmentId,
       layer.name,
       meshExtraInfo.opacity,

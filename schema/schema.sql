@@ -24,7 +24,7 @@ CREATE TABLE webknossos.releaseInformation (
   schemaVersion BIGINT NOT NULL
 );
 
-INSERT INTO webknossos.releaseInformation(schemaVersion) values(196);
+INSERT INTO webknossos.releaseInformation(schemaVersion) values(199);
 COMMIT TRANSACTION;
 
 
@@ -70,6 +70,11 @@ CREATE TABLE webknossos.annotation_sharedTeams(
   _annotation TEXT CONSTRAINT _annotation_objectId CHECK (_annotation ~ '^[0-9a-f]{24}$') NOT NULL,
   _team TEXT CONSTRAINT _team_objectId CHECK (_team ~ '^[0-9a-f]{24}$') NOT NULL,
   PRIMARY KEY (_annotation, _team)
+);
+
+CREATE TABLE webknossos.annotation_layerRegistrations(
+  _annotation TEXT CONSTRAINT _annotation_objectId CHECK (_annotation ~ '^[0-9a-f]{24}$') PRIMARY KEY,
+  fixedLayerName TEXT NOT NULL
 );
 
 CREATE TABLE webknossos.annotation_contributors(
@@ -421,6 +426,7 @@ CREATE TABLE webknossos.organization_notifiedEmailThresholds(
   emailThresholdType webknossos.EMAIL_THRESHOLD_TYPE NOT NULL,
   threshold INT NOT NULL, -- PlanExpiry: lead time in days, StorageWarning: used storage in percent. Deleted again to re-arm the email.
   created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  scansBelowRearmLevel INT NOT NULL DEFAULT 0, -- StorageWarning only: counts consecutive storage scans with usage clearly below the threshold
   PRIMARY KEY (_organization, emailThresholdType, threshold),
   CONSTRAINT validOrganizationId CHECK (_organization ~* '^[A-Za-z0-9\-_. ]+$')
 );
@@ -551,7 +557,7 @@ CREATE TABLE webknossos.multiUser_keyboardShortcutsConfigs(
   PRIMARY KEY (_multiUser),
   CONSTRAINT shortcutsConfigIsJsonObject CHECK(jsonb_typeof(shortcutsConfig) = 'object')
 );
-CREATE TYPE webknossos.THEME AS ENUM ('light', 'dark', 'auto');
+CREATE TYPE webknossos.THEME AS ENUM ('light', 'dark', 'auto', 'christmas');
 CREATE TABLE webknossos.multiUsers(
   _id TEXT CONSTRAINT _id_objectId CHECK (_id ~ '^[0-9a-f]{24}$') PRIMARY KEY,
   email TEXT NOT NULL UNIQUE CHECK (email ~* '^.+@.+$'),
@@ -1013,6 +1019,8 @@ ALTER TABLE webknossos.annotations
 ALTER TABLE webknossos.annotation_sharedTeams
     ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE,
     ADD CONSTRAINT team_ref FOREIGN KEY(_team) REFERENCES webknossos.teams(_id) ON DELETE CASCADE DEFERRABLE;
+ALTER TABLE webknossos.annotation_layerRegistrations
+    ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE;
 ALTER TABLE webknossos.annotation_contributors
     ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE,
     ADD CONSTRAINT user_ref FOREIGN KEY(_user) REFERENCES webknossos.users(_id) ON DELETE CASCADE DEFERRABLE;

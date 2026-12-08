@@ -9,7 +9,10 @@ GITHUB_REPO = "scalableminds/webknossos"
 GITHUB_REPO_URL = f"https://github.com/{GITHUB_REPO}"
 MONO_REPO = "scalableminds/mono"
 MONO_BRANCH = "origin/master"
-# PRs below this number were opened in the private monorepo, higher ones in the public webknossos repo.
+# Changelog files are named after their PR: mono-<number>.md for a PR of the private monorepo,
+# <number>.md for a PR of the public webknossos repo.
+CHANGE_FILE_REGEX = re.compile(r"^(mono-)?([1-9]\d*)\.md$")
+# Bare numbers below this are monorepo PRs of a stale branch, named before the mono- prefix.
 FIRST_WEBKNOSSOS_PR_NUMBER = 5000
 # Label that the monorepo->webknossos sync (copy.bara.sky) adds to every synced commit.
 MONO_REV_ID_REGEX = re.compile(r"^Mono-RevId: ([0-9a-f]{40})\s*$", re.MULTILINE)
@@ -100,8 +103,8 @@ class PublicCommitResolver:
 public_commit_resolver = PublicCommitResolver()
 
 
-def make_pr_link(pr_number):
-    if pr_number >= FIRST_WEBKNOSSOS_PR_NUMBER:
+def make_pr_link(pr_number, is_mono_pr):
+    if not is_mono_pr:
         return f"[#{pr_number}]({GITHUB_REPO_URL}/pull/{pr_number})"
     # Monorepo PRs are private, so link the synced public commit and (for internal use) the PR.
     mono_link = f"[mono#{pr_number}](https://github.com/{MONO_REPO}/pull/{pr_number})"
@@ -131,12 +134,19 @@ def parse_change_files():
     for file_name in sorted(os.listdir(UNRELEASED_CHANGES_DIR)):
         if not file_name.endswith(".md"):
             continue
-        pr_number = file_name.rsplit(".", 1)[0]
-        try:
-            pr_number = int(pr_number)
-        except ValueError:
-            print(f"Warning: Cannot parse pr number for {file_name}. Ignoring file.")
-            continue
+        match = CHANGE_FILE_REGEX.match(file_name)
+        if match is None:
+            sys.exit(
+                f"Error: Cannot parse the PR number of {UNRELEASED_CHANGES_DIR}/{file_name}. "
+                "Please rename it to mono-<number>.md (monorepo PR) or <number>.md (webknossos PR)."
+            )
+        is_mono_pr = match[1] is not None
+        pr_number = int(match[2])
+        if not is_mono_pr and pr_number < FIRST_WEBKNOSSOS_PR_NUMBER:
+            sys.exit(
+                f"Error: {UNRELEASED_CHANGES_DIR}/{file_name} seems to be of a monorepo PR. "
+                f"Please rename it to mono-{pr_number}.md."
+            )
         with open(os.path.join(UNRELEASED_CHANGES_DIR, file_name)) as f:
             content = f.read()
 
@@ -149,7 +159,7 @@ def parse_change_files():
             if section in changelog_sections:
                 for line in body.strip().splitlines():
                     if line.strip().startswith("- "):
-                        pr_link = make_pr_link(pr_number)
+                        pr_link = make_pr_link(pr_number, is_mono_pr)
                         if f"/pull/{pr_number})" in line:
                             print(
                                 f"Warning: {file_name} already contains a link to its PR."

@@ -30,9 +30,6 @@ function loadBenchmarkDeps() {
 export const WkDevFlags = {
   logActions: false,
   logFullActionObjects: false,
-  sam: {
-    useLocalMask: true,
-  },
   bucketDebugging: {
     // For visualizing buckets which are passed to the GPU
     visualizeBucketsOnGPU: false,

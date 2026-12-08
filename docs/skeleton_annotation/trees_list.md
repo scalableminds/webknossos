@@ -1,6 +1,6 @@
 # Skeleton Tree List
 
-The `Skeleton` tab in the right-hand side panel lists all trees of your skeleton annotation.
+The Skeleton tab in the right-hand side panel lists all trees of your skeleton annotation.
 Use it to select, rename, recolor, hide, and organize trees, and to attach [metadata](#tree-metadata) to them.
 
 ![Organize your skeleton annotation's trees to remember important structures for later reference](../images/skeleton_tree_list.png)
@@ -19,7 +19,7 @@ Additional icons mark agglomerate skeletons created while [proofreading](../proo
 - **Double-click** the name to rename the tree. Press ++enter++ to save or ++escape++ to cancel.
 - **Right-click** the row to open the [tree context menu](#tree-context-menu).
 
-The **active tree**, i.e. the one that new nodes are added to, is marked with a colored bar at the left edge of its row and a bold name.
+The **active tree**, i.e., the one that new nodes are added to, is marked with a colored bar at the left edge of its row and a bold name.
 When you hover over a row, the node count is replaced by a `···` (More actions) button that opens the same menu as a right-click.
 
 ### Tree Context Menu
@@ -44,14 +44,14 @@ The menu header shows the tree's ID and its number of nodes.
 
 ## Tree Groups
 
-Trees can be nested and organized in so-called `Tree Groups`.
-Tree groups can have a name and are used to structure and label your annotation even further.
+You can organize trees in nested `Tree Groups`.
+Tree groups have a name and help to structure and label your annotation.
 Each group row shows the number of trees it contains, including those of its subgroups.
 Trees that are not in a group belong to the top-level `Root` group.
 
 There are two ways to create a group:
 
-- To create a new top-level group, click the `Create new Group` button (the folder icon with a plus) in the toolbar of the `Skeleton` tab.
+- To create a new top-level group, click the `Create new Group` button (the folder icon with a plus) in the toolbar of the Skeleton tab.
 - To create a subgroup, right-click an existing tree group and select `Create new group` from the context menu. The new group is created inside the group you clicked.
 
 Trees can be dragged and dropped between tree groups.
@@ -79,7 +79,7 @@ Actions that affect trees apply to all trees of the group and its subgroups. On 
 
 ## Toolbar
 
-The toolbar at the top of the `Skeleton` tab is divided into groups of buttons:
+The toolbar at the top of the Skeleton tab is divided into groups of buttons:
 
 | Button | Description |
 | --- | --- |
@@ -106,11 +106,11 @@ The `More actions` menu contains:
 
 ### Searching Trees
 
-Click the magnifier icon or press ++ctrl+shift+f++ while the `Skeleton` tab is open to search for trees and groups by name.
+Click the magnifier icon or press ++ctrl+shift+f++ while the Skeleton tab is open to search for trees and groups by name.
 The search is case-insensitive and matches any part of the name.
 
 - Press ++enter++ or ++shift+enter++ to jump to the next or previous match. The matching tree becomes the active tree, and its parent groups are expanded.
-- Click `Select all matches (except groups)` to select all matching trees at once, e.g. to move them into a group via drag and drop or to delete them.
+- Click `Select all matches (except groups)` to select all matching trees at once, e.g., to move them into a group via drag and drop or to delete them.
 - Press ++escape++ to close the search.
 
 ## Details Panel
@@ -141,16 +141,16 @@ To remove a property, click the `×` button at the end of its row.
 Metadata cannot be edited in read-only annotations.
 
 Tree metadata is included in [NML exports](./import_export.md) and restored when you import an NML file.
-See the [NML format description](../data/concepts.md#metadata-entries) for how the entries are stored.
+See the [NML format description](../data/nml.md#metadata-entries) for how the entries are stored.
 Segments support the same kind of metadata, see the [Segments list](../volume_annotation/segments_list.md#segment-metadata).
 
 ## Tree Colors
 
 A random color is assigned to each tree upon creation.
 Colors can be shuffled for a single tree or for all trees in a skeleton.
-Right-click on a tree to bring up several actions, e.g. `Shuffle Tree Color`.
-To recolor several trees at once, right-click a tree group and select `Change Tree Group Color` or `Shuffle Tree Group Colors`, or select `Shuffle All Tree Colors` from the `More actions` menu at the end of the `Skeleton` tab's toolbar.
-All nodes have the same color as their parent tree and can not be changed individually.
+Right-click a tree for actions such as `Shuffle Tree Color`.
+To recolor several trees at once, right-click a tree group and select `Change Tree Group Color` or `Shuffle Tree Group Colors`, or select `Shuffle All Tree Colors` from the `More actions` menu at the end of the Skeleton tab's toolbar.
+All nodes have the color of their tree. Their color can't be changed individually.
 The active node, branch points, and nodes that have comments assigned to them are highlighted with a slight variation of the tree's color.
 
 ![Trees are randomly assigned colors upon creation.
@@ -164,7 +164,7 @@ Users can assign new colors to a single tree or all trees at once.
 
 The visibility of individual trees can be toggled to hide some trees for a better overview.
 Toggle the checkbox before each tree name or tree group to hide/show it.
-Alternatively, toggle all trees at once using the `Toggle Visibility of All Trees` / `Toggle Visibility of Inactive Trees` buttons in the toolbar of the `Skeleton` tab.
+Alternatively, toggle all trees at once using the `Toggle Visibility of All Trees` / `Toggle Visibility of Inactive Trees` buttons in the toolbar of the Skeleton tab.
 There are also keyboard shortcuts to quickly toggle the visibility:
 
 | Key Binding | Operation                           |

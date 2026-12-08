@@ -27,6 +27,7 @@ on:
 jobs:
   check-autodeploy-label:
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     if: ${{ github.event.label.name == 'autodeploy' }}
     permissions:
       actions: read
@@ -77,6 +78,7 @@ jobs:
 
   check-build-smoketest-push-result:
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' }}
     permissions:
       actions: read
@@ -132,6 +134,7 @@ jobs:
 
   cleanup-deployment-on-close:
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     if: ${{ github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'autodeploy') }}
     permissions:
       deployments: write

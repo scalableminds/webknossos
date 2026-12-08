@@ -1,3 +1,4 @@
+import type { AdHocMeshGeometry } from "admin/api/ad_hoc_mesh_response";
 import app from "app";
 import { computeBvhAsync } from "libs/compute_bvh_async";
 import { createTween } from "libs/tween_group";
@@ -35,7 +36,7 @@ import {
 } from "viewer/model/accessors/volumetracing_accessor";
 import { NO_LOD_MESH_INDEX } from "viewer/model/sagas/meshes/common_mesh_saga";
 import Store, { MinCutPartitionKeys, type MinCutPartitions } from "viewer/store";
-import type { BufferGeometryWithInfo } from "./mesh_helpers";
+import { type BufferGeometryWithInfo, VertexSegmentMapping } from "./mesh_helpers";
 
 // Add the raycast function. Assumes the BVH is available on
 // the `boundsTree` variable
@@ -118,9 +119,55 @@ export type MeshSceneNode = Mesh<BufferGeometryWithInfo, MeshMaterial> & {
   activeState?: HighlightState;
   partitionedState?: HighlightState;
   parent: SceneGroupForMeshes;
-  isMerged: boolean;
 };
 export type SceneGroupForMeshes = Group & { segmentId: bigint; children: MeshSceneNode[] };
+
+// A mesh with a vertexSegmentMapping knows which of its vertices belong to which unmapped segment,
+// so parts of it can be highlighted. This is the merged mesh of a precomputed segment or an ad-hoc
+// chunk that was split by unmapped segment.
+const hasVertexSegmentMapping = (mesh: MeshSceneNode) => mesh.geometry.vertexSegmentMapping != null;
+
+// Each mesh is wrapped in its own group, which is a child of the LOD group of its segment (see
+// addMeshFromGeometry). A removed mesh still has its LOD group, because removeMeshById only
+// detaches the LOD group itself from the scene graph. Use isMeshInScene to check for that.
+const getLodGroup = (mesh: MeshSceneNode): Object3D | null => mesh.parent?.parent ?? null;
+
+const isMeshInScene = (mesh: MeshSceneNode): boolean => getLodGroup(mesh)?.parent != null;
+
+// The key of the segment that the mesh belongs to (see SegmentMeshController.getSegmentLODKey),
+// which is the name of the segment's SegmentLOD. Returns null if the mesh was already removed
+// from the scene graph.
+const getSegmentLODKeyOfMesh = (mesh: MeshSceneNode): string | null => {
+  let ancestor = getLodGroup(mesh);
+  while (ancestor != null && !(ancestor instanceof SegmentLOD)) {
+    ancestor = ancestor.parent;
+  }
+  return ancestor?.name ?? null;
+};
+
+// All meshes below the given node of the scene graph.
+const getMeshesInGroup = (group: Object3D): MeshSceneNode[] => {
+  const meshes: MeshSceneNode[] = [];
+  group.traverse((child) => {
+    if (child instanceof Mesh) {
+      meshes.push(child as MeshSceneNode);
+    }
+  });
+  return meshes;
+};
+
+// The meshes of a LOD group to update so that the whole segment is highlighted: each mesh with a
+// vertexSegmentMapping, as it has its own appearance, and the first mesh without one, as it updates
+// all meshes of the LOD group (see getMeshesSharingAppearance). Updating every mesh without one
+// would cost quadratic time for the many chunks of an ad-hoc mesh.
+const getMeshesRepresentingSegment = (lodGroup: Object3D): MeshSceneNode[] => {
+  const meshes = getMeshesInGroup(lodGroup);
+  const firstMeshWithoutMapping = meshes.find((mesh) => !hasVertexSegmentMapping(mesh));
+  const meshesWithMapping = meshes.filter(hasVertexSegmentMapping);
+  return firstMeshWithoutMapping == null
+    ? meshesWithMapping
+    : [...meshesWithMapping, firstMeshWithoutMapping];
+};
 
 const setRangeToColor = (
   geometry: BufferGeometryWithInfo,
@@ -184,6 +231,16 @@ export default class SegmentMeshController {
     additionalCoordKey: string;
   } | null = null;
 
+  // The meshes highlighted by highlightHoveredUnmappedSegment.
+  private meshesHighlightedByHitTest: MeshSceneNode[] = [];
+
+  // The unmapped segment highlighted by highlightHoveredUnmappedSegment and the key (see
+  // getSegmentLODKey) of the segment whose meshes contain it. Chunks of that segment that are
+  // added later are highlighted as well, see addMeshFromGeometry. The key, unlike a mesh group,
+  // stays the same when the meshes of the segment are reloaded.
+  private hoveredUnmappedSegment: { segmentLODKey: string; unmappedSegmentId: bigint } | null =
+    null;
+
   constructor() {
     this.lightsGroup = new Group();
     this.meshesLayerLODRootGroup = new Group();
@@ -201,9 +258,8 @@ export default class SegmentMeshController {
     );
   }
 
-  async addMeshFromVerticesAsync(
-    vertices: Float32Array,
-    indices: Uint16Array | Uint32Array,
+  async addAdHocMeshAsync(
+    { vertices, indices, unmappedSegmentParts }: AdHocMeshGeometry,
     segmentId: bigint,
     layerName: string,
     opacity: number | undefined,
@@ -211,22 +267,28 @@ export default class SegmentMeshController {
   ): Promise<void> {
     // Currently, this function is only used by ad hoc meshing.
     if (vertices.length === 0) return;
-    const bufferGeometry = new BufferGeometry();
+    const bufferGeometry: BufferGeometryWithInfo = new BufferGeometry();
     bufferGeometry.setAttribute("position", new BufferAttribute(vertices, 3));
     bufferGeometry.setIndex(new BufferAttribute(indices, 1));
+    if (unmappedSegmentParts != null) {
+      // The BVH computation below only reorders the indices, so the vertex ranges stay valid.
+      bufferGeometry.vertexSegmentMapping = new VertexSegmentMapping(
+        unmappedSegmentParts.segmentIds,
+        unmappedSegmentParts.vertexCounts,
+      );
+    }
     bufferGeometry.computeVertexNormals();
 
     bufferGeometry.boundsTree = await computeBvhAsync(bufferGeometry);
 
     this.addMeshFromGeometry(
-      bufferGeometry as BufferGeometryWithInfo,
+      bufferGeometry,
       segmentId,
       null,
       NO_LOD_MESH_INDEX,
       layerName,
       additionalCoordinates,
       opacity,
-      false,
     );
   }
 
@@ -235,7 +297,6 @@ export default class SegmentMeshController {
     layerName: string,
     geometry: BufferGeometryWithInfo,
     opacity: number | undefined,
-    isMerged: boolean,
   ): MeshSceneNode {
     const color = this.getColorObjectForSegment(segmentId, layerName);
     const meshMaterial = new MeshPhysicalMaterial({
@@ -273,7 +334,6 @@ export default class SegmentMeshController {
     // added to the group later, parent will be set. We'll ignore
     // this detail for now via the casting.
     const mesh = new Mesh(geometry, meshMaterial) as any as MeshSceneNode;
-    mesh.isMerged = isMerged;
 
     const tweenAnimation = createTween({
       opacity: 0,
@@ -302,7 +362,6 @@ export default class SegmentMeshController {
     layerName: string,
     additionalCoordinates: AdditionalCoordinate[] | null | undefined,
     opacity: number | undefined,
-    isMerged: boolean,
   ): void {
     const additionalCoordinatesString = getAdditionalCoordinatesAsString(additionalCoordinates);
     const keys = [additionalCoordinatesString, layerName, segmentId.toString(), lod];
@@ -337,7 +396,7 @@ export default class SegmentMeshController {
       ];
       targetGroup.scale.copy(new ThreeVector3(...adaptedScale));
     }
-    const meshChunk = this.constructMesh(segmentId, layerName, geometry, opacity, isMerged);
+    const meshChunk = this.constructMesh(segmentId, layerName, geometry, opacity);
 
     const group = new Group() as SceneGroupForMeshes;
     group.add(meshChunk);
@@ -356,6 +415,14 @@ export default class SegmentMeshController {
       hoveredSegment.additionalCoordKey === additionalCoordinatesString
     ) {
       this.updateMeshAppearance(meshChunk, true, undefined, undefined, "full");
+    }
+    const hoveredUnmappedSegment = this.hoveredUnmappedSegment;
+    if (
+      hoveredUnmappedSegment != null &&
+      hoveredUnmappedSegment.segmentLODKey ===
+        this.getSegmentLODKey(additionalCoordinatesString, layerName, segmentId)
+    ) {
+      this.highlightUnmappedSegmentInMesh(meshChunk, hoveredUnmappedSegment.unmappedSegmentId);
     }
 
     const state = Store.getState();
@@ -434,6 +501,10 @@ export default class SegmentMeshController {
       segmentLOD?.removeFromParent();
       this.segmentLODs.delete(segmentLODKey);
     }
+    // The meshes might be reloaded while the pointer rests on them. Drop the references to the
+    // removed meshes so that their geometries are not kept alive. hoveredUnmappedSegment is kept,
+    // so that the reloaded meshes are highlighted again.
+    this.meshesHighlightedByHitTest = this.meshesHighlightedByHitTest.filter(isMeshInScene);
   }
 
   private getSegmentLODKey(additionalCoordKey: string, layerName: string, segmentId: bigint) {
@@ -455,6 +526,9 @@ export default class SegmentMeshController {
         this.meshesLayerLODRootGroup.add(layerGroup);
       }
       segmentLOD = new SegmentLOD();
+      // Like the name of the layer group, the name identifies the segment of a mesh in the scene
+      // graph, see getSegmentLODKeyOfMesh.
+      segmentLOD.name = key;
       layerGroup.add(segmentLOD);
       this.segmentLODs.set(key, segmentLOD);
     }
@@ -656,6 +730,21 @@ export default class SegmentMeshController {
     ];
   }
 
+  // A mesh without a vertexSegmentMapping only represents its segment as a whole, so all meshes
+  // of the segment's LOD group (e.g., the chunks of an ad-hoc mesh that wasn't split by unmapped
+  // segment) share one appearance. A mesh with a vertexSegmentMapping is highlighted on its own,
+  // so that updating one chunk doesn't reset the highlighted parts of its sibling chunks.
+  private getMeshesSharingAppearance(mesh: MeshSceneNode): MeshSceneNode[] {
+    if (hasVertexSegmentMapping(mesh)) {
+      return [mesh];
+    }
+    const lodGroup = getLodGroup(mesh);
+    if (lodGroup == null) {
+      throw new Error("Unexpected null parent");
+    }
+    return getMeshesInGroup(lodGroup);
+  }
+
   updateMeshAppearance(
     mesh: MeshSceneNode,
     isHovered: boolean | undefined,
@@ -715,14 +804,7 @@ export default class SegmentMeshController {
       return;
     }
 
-    // mesh.parent.parent contains either
-    // - exactly one geometry (if all chunks for the current segment were merged)
-    // - one geometry per mesh chunk
-    const parent = mesh.parent.parent;
-    if (parent == null) {
-      // Satisfy TS
-      throw new Error("Unexpected null parent");
-    }
+    const meshesSharingAppearance = this.getMeshesSharingAppearance(mesh);
 
     // Reset ranges
     if (mesh.material.originalColor != null) {
@@ -732,15 +814,14 @@ export default class SegmentMeshController {
     }
 
     if (isHovered != null) {
-      // The glow applies to the whole material. If only part of a merged mesh is
-      // hovered (proofreading), that part is recolored below instead.
+      // The glow applies to the whole material. If only part of a mesh with a
+      // vertexSegmentMapping is hovered (proofreading), that part is recolored below instead.
       const isWholeMeshHovered =
-        mesh.hoveredState != null && (mesh.hoveredState === "full" || !mesh.isMerged);
-      parent.traverse((child) => {
-        if (child instanceof Mesh) {
-          setHoverGlow(child.material, isWholeMeshHovered);
-        }
-      });
+        mesh.hoveredState != null &&
+        (mesh.hoveredState === "full" || !hasVertexSegmentMapping(mesh));
+      for (const meshToUpdate of meshesSharingAppearance) {
+        setHoverGlow(meshToUpdate.material, isWholeMeshHovered);
+      }
     }
 
     const setMaterialToUniformColor = (material: MeshMaterial, color: Color) => {
@@ -756,21 +837,13 @@ export default class SegmentMeshController {
       material.needsUpdate = true;
     };
 
-    const isUniformColor = mesh.activeState === "full" || !mesh.isMerged;
+    const isUniformColor = mesh.activeState === "full" || !hasVertexSegmentMapping(mesh);
 
     if (isUniformColor) {
       const newColor = new Color(...mesh.material.originalColor);
-
-      // Update the material for all meshes that belong to the current
-      // segment ID. Only for adhoc meshes, these will contain multiple
-      // children. For precomputed meshes, this will only affect one
-      // mesh in the scene graph.
-      parent.traverse((child) => {
-        if (child instanceof Mesh) {
-          setMaterialToUniformColor(child.material, newColor);
-        }
-      });
-
+      for (const meshToUpdate of meshesSharingAppearance) {
+        setMaterialToUniformColor(meshToUpdate.material, newColor);
+      }
       return;
     }
 
@@ -900,13 +973,55 @@ export default class SegmentMeshController {
     const additionalCoordKey = getAdditionalCoordinatesAsString(additionalCoordinates);
     this.hoveredSegmentToHighlight = { segmentId: hoveredSegmentId, layerName, additionalCoordKey };
     forEach(this.getMeshGroups(additionalCoordKey, layerName, hoveredSegmentId), (lodGroup) => {
-      // Highlighting one mesh with "full" recolors all meshes of its LOD group.
-      const mesh = lodGroup.children[0]?.children[0] as MeshSceneNode | undefined;
-      if (mesh != null) {
+      for (const mesh of getMeshesRepresentingSegment(lodGroup)) {
         this.updateMeshAppearance(mesh, true, undefined, undefined, "full");
       }
     });
   };
+
+  // Highlights what is hovered in the 3D viewport while proofreading: the unmapped segment in all
+  // meshes of the hit segment that contain it, so that it is highlighted across chunk borders.
+  // This includes chunks that are added later. Without an unmapped segment id, the whole segment
+  // is highlighted.
+  highlightHoveredUnmappedSegment(hitMesh: MeshSceneNode, unmappedSegmentId: bigint | null) {
+    this.clearHoveredUnmappedSegmentHighlighting();
+    const lodGroup = getLodGroup(hitMesh);
+    if (unmappedSegmentId == null || !hasVertexSegmentMapping(hitMesh) || lodGroup == null) {
+      this.updateMeshAppearance(hitMesh, true, undefined, undefined, "full");
+      this.meshesHighlightedByHitTest = [hitMesh];
+      return;
+    }
+    const segmentLODKey = getSegmentLODKeyOfMesh(hitMesh);
+    if (segmentLODKey != null) {
+      this.hoveredUnmappedSegment = { segmentLODKey, unmappedSegmentId };
+    }
+    for (const mesh of getMeshesInGroup(lodGroup)) {
+      this.highlightUnmappedSegmentInMesh(mesh, unmappedSegmentId);
+    }
+  }
+
+  // Highlights the part of the mesh that belongs to the unmapped segment as hovered, if the mesh
+  // contains it.
+  private highlightUnmappedSegmentInMesh(mesh: MeshSceneNode, unmappedSegmentId: bigint) {
+    const range =
+      mesh.geometry.vertexSegmentMapping?.getRangeForUnmappedSegmentId(unmappedSegmentId);
+    if (range != null) {
+      this.updateMeshAppearance(mesh, true, undefined, undefined, [{ range }]);
+      this.meshesHighlightedByHitTest.push(mesh);
+    }
+  }
+
+  clearHoveredUnmappedSegmentHighlighting() {
+    for (const mesh of this.meshesHighlightedByHitTest) {
+      // Only update the appearance if the mesh is still part of the scene graph.
+      if (isMeshInScene(mesh)) {
+        this.updateMeshAppearance(mesh, false, undefined, undefined, null);
+      }
+    }
+    // Drop the references, as they would otherwise keep the geometries of removed meshes alive.
+    this.meshesHighlightedByHitTest = [];
+    this.hoveredUnmappedSegment = null;
+  }
 
   throttledUpdateActiveUnmappedSegmentIdHighlighting = throttle(
     this.updateActiveUnmappedSegmentIdHighlighting,

@@ -41,24 +41,25 @@ class WKRemoteDataStoreClient(dataStore: DataStore, rpc: RPC) extends LazyLoggin
   def getLayerThumbnail(
       dataset: Dataset,
       dataLayerName: String,
-      mag1BoundingBox: BoundingBox,
+      mag1TopLeft: Vec3Int,
+      targetMagWidth: Int,
+      targetMagHeight: Int,
       mag: Vec3Int,
       mappingName: Option[String],
       intensityRangeOpt: Option[(Double, Double)],
       colorSettingsOpt: Option[ThumbnailColorSettings]
   ): Fox[Array[Byte]] = {
-    val targetMagBoundingBox = mag1BoundingBox / mag
     logger.info(
       s"Thumbnail called for: ${dataset._id}, organization: ${dataset._organization}, directoryName: ${dataset.directoryName}, Layer: $dataLayerName"
     )
     rpc(s"${dataStore.url}/data/datasets/${dataset._id}/layers/$dataLayerName/layerThumbnail")
       .addQueryParam("token", RpcTokenHolder.webknossosToken)
       .addQueryParam("mag", mag.toMagLiteral(allowScalar = false))
-      .addQueryParam("x", mag1BoundingBox.topLeft.x)
-      .addQueryParam("y", mag1BoundingBox.topLeft.y)
-      .addQueryParam("z", mag1BoundingBox.topLeft.z)
-      .addQueryParam("width", targetMagBoundingBox.width)
-      .addQueryParam("height", targetMagBoundingBox.height)
+      .addQueryParam("x", mag1TopLeft.x)
+      .addQueryParam("y", mag1TopLeft.y)
+      .addQueryParam("z", mag1TopLeft.z)
+      .addQueryParam("width", targetMagWidth)
+      .addQueryParam("height", targetMagHeight)
       .addQueryParam("mappingName", mappingName)
       .addQueryParam("intensityMin", intensityRangeOpt.map(_._1))
       .addQueryParam("intensityMax", intensityRangeOpt.map(_._2))

@@ -63,7 +63,7 @@ class VolumeTracingBucketProvider(layer: VolumeTracingLayer) extends AbstractVol
   override def bucketStream(version: Option[Long] = None)(using
       ec: ExecutionContext
   ): FoxIterator[(BucketPosition, Array[Byte])] =
-    bucketStream(layer, version)
+    decompressedBucketStream(layer, version)
 }
 
 object VolumeTracingBucketProvider {

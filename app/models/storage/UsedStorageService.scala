@@ -9,7 +9,7 @@ import com.scalableminds.util.time.Instant
 import com.scalableminds.util.tools.Fox
 import com.scalableminds.webknossos.datastore.helpers.{IntervalScheduler, UPath}
 import com.scalableminds.webknossos.datastore.rpc.RPC
-import com.scalableminds.webknossos.datastore.services.PathStorageReport
+import com.scalableminds.webknossos.datastore.services.{PathStorageReport, PathStorageUsageResponse}
 import com.typesafe.scalalogging.LazyLogging
 import models.dataset.{
   DataSourceMagRow,
@@ -30,6 +30,12 @@ import java.nio.file.Paths
 import javax.inject.Inject
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.*
+
+case class StorageReports(
+    magReports: Seq[DatasetMagStorageReport],
+    attachmentReports: Seq[DataLayerAttachmentStorageReport],
+    failedPaths: Seq[String] // could not be measured, see PathStorageUsageResponse
+)
 
 class UsedStorageService @Inject() (
     val actorSystem: ActorSystem,
@@ -77,29 +83,35 @@ class UsedStorageService @Inject() (
     } yield ()
 
   // A failed storage warning email must not fail the storage scan or upload it belongs to.
-  private def sendStorageWarningEmailIfThresholdCrossed(organization: Organization): Fox[Unit] =
+  private def sendStorageWarningEmailIfThresholdCrossed(organization: Organization, isFullScan: Boolean): Fox[Unit] =
     storageWarningService
-      .sendWarningEmailIfThresholdCrossed(organization)
+      .sendWarningEmailIfThresholdCrossed(organization, isFullScan)
       .logFailureAndRecover(failure =>
         logger.warn(s"Could not send storage warning email for organization with id ${organization._id}: $failure")
       )
+
+  // Paths that could not be measured keep their last known used storage only while it is not older than this.
+  private def keptPathsMeasuredAfter: Instant =
+    Instant.now - config.WebKnossos.FetchUsedStorage.keepUnmeasurablePathsFor
 
   private def refreshStorageReports(organization: Organization, dataStores: List[DataStore]): Fox[Unit] =
     for {
       storageReportsByDataStore <- Fox.serialCombined(dataStores)(dataStore =>
         getNewestStorageReports(dataStore, organization)
       ) ?~> "Failed to fetch used storage reports"
-      _ <- organizationDAO.deleteUsedStorage(organization._id) ?~> "Failed to delete outdated used storage entries"
-      allMagReports = storageReportsByDataStore.flatMap(reports => reports._1)
-      allAttachmentReports = storageReportsByDataStore.flatMap(reports => reports._2)
-      _ <- Fox.runIf(allMagReports.nonEmpty || allAttachmentReports.nonEmpty)(
-        organizationDAO.upsertUsedStorage(allMagReports, allAttachmentReports)
-      ) ?~> "Failed to upsert used storage reports into db"
+      _ <- organizationDAO.replaceUsedStorage(
+        organization._id,
+        datasetIdOpt = None,
+        storageReportsByDataStore.flatMap(_.magReports),
+        storageReportsByDataStore.flatMap(_.attachmentReports),
+        keptPaths = storageReportsByDataStore.flatMap(_.failedPaths),
+        keptPathsMeasuredAfter
+      ) ?~> "Failed to replace used storage reports in db"
       _ <- organizationDAO.updateLastStorageScanTime(
         organization._id,
         Instant.now
       ) ?~> "Failed to update last storage scan time in db"
-      _ <- sendStorageWarningEmailIfThresholdCrossed(organization)
+      _ <- sendStorageWarningEmailIfThresholdCrossed(organization, isFullScan = true)
       _ = Thread.sleep(pauseAfterEachOrganization.toMillis)
     } yield ()
 
@@ -107,7 +119,7 @@ class UsedStorageService @Inject() (
       dataStore: DataStore,
       organization: Organization,
       datasetIdOpt: Option[ObjectId] = None
-  ): Fox[(Seq[DatasetMagStorageReport], Seq[DataLayerAttachmentStorageReport])] =
+  ): Fox[StorageReports] =
     for {
       relevantMagsForStorageReporting <- datasetMagDAO.findAllStorageRelevantMags(
         organization._id,
@@ -128,9 +140,17 @@ class UsedStorageService @Inject() (
       )
       relevantAttachmentPaths = relevantAttachmentsWithResolvedPaths.map(_.path)
       relevantPaths = relevantMagPaths ++ relevantAttachmentPaths
-      reports <- fetchAllStorageReportsForPaths(organization._id, relevantPaths, dataStore)
-      storageReports = buildStorageReportsForPathReports(organization._id, reports, pathToArtifactLookupMap)
-    } yield storageReports
+      usageResponse <- fetchAllStorageReportsForPaths(organization._id, relevantPaths, dataStore)
+      (magReports, attachmentReports) = buildStorageReportsForPathReports(
+        organization._id,
+        usageResponse.reports,
+        pathToArtifactLookupMap
+      )
+      _ = if (usageResponse.failedPaths.nonEmpty)
+        logger.warn(
+          s"Datastore ${dataStore.name} could not measure ${usageResponse.failedPaths.length} paths of organization ${organization._id}. Keeping their last known used storage for up to ${config.WebKnossos.FetchUsedStorage.keepUnmeasurablePathsFor}."
+        )
+    } yield StorageReports(magReports, attachmentReports, usageResponse.failedPaths)
 
   private def resolveMagRowPath(mag: DataSourceMagRow): (DataSourceMagRow, List[String]) =
     mag.realPath match {
@@ -184,15 +204,17 @@ class UsedStorageService @Inject() (
       organizationId: String,
       relevantPaths: Seq[String],
       dataStore: DataStore
-  ): Fox[Seq[PathStorageReport]] = {
+  ): Fox[PathStorageUsageResponse] = {
     val dataStoreClient = new WKRemoteDataStoreClient(dataStore, rpc)
     for {
       storageReportAnswers <- Fox.serialCombined(relevantPaths.grouped(MaxStoragePathRequestsPerRequest).toList)(
         pathsBatch =>
           dataStoreClient.fetchStorageReports(organizationId, pathsBatch) ?~> "Could not fetch storage report"
       )
-      storageReports = storageReportAnswers.flatMap(_.reports)
-    } yield storageReports
+    } yield PathStorageUsageResponse(
+      storageReportAnswers.flatMap(_.reports),
+      storageReportAnswers.flatMap(_.failedPaths)
+    )
   }
 
   private def buildStorageReportsForPathReports(
@@ -245,11 +267,15 @@ class UsedStorageService @Inject() (
           for {
             organization <- organizationDAO.findOne(dataset._organization)
             reports <- getNewestStorageReports(dataStore, organization, Some(dataset._id))
-            _ <- organizationDAO.deleteUsedStorageForDataset(dataset._id)
-            _ <- Fox.runIf(reports._1.nonEmpty || reports._2.nonEmpty)(
-              organizationDAO.upsertUsedStorage(reports._1, reports._2)
-            ) ?~> "Failed to upsert used storage reports into db"
-            _ <- sendStorageWarningEmailIfThresholdCrossed(organization)
+            _ <- organizationDAO.replaceUsedStorage(
+              organization._id,
+              Some(dataset._id),
+              reports.magReports,
+              reports.attachmentReports,
+              keptPaths = reports.failedPaths,
+              keptPathsMeasuredAfter
+            ) ?~> "Failed to replace used storage reports in db"
+            _ <- sendStorageWarningEmailIfThresholdCrossed(organization, isFullScan = false)
           } yield ()
         } else Fox.successful(())
     } yield ()

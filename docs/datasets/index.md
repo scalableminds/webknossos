@@ -1,12 +1,15 @@
 # Managing Datasets
 
-Working with 3D (and 2D) image datasets is at the heart of WEBKNOSSOS. 
+Working with 3D (and 2D) image datasets is at the heart of WEBKNOSSOS:
 
-- Import datasets by uploading them directly via the [web UI](../data/upload_ui.md), or by [streaming](../data/streaming.md) them from a remote server/the cloud.
-- [Configure the dataset](./settings.md) default settings and permissions to your specification.
+- [Upload datasets](../data/upload_ui.md) or [stream them](../data/streaming.md) from a remote server or the cloud.
+- [Organize datasets](./organization.md) in folders and add tags and metadata.
+- [Configure the default settings and permissions](./settings.md) of a dataset.
+- [Compose new datasets](./composing.md) from the layers of existing ones.
+- [Register the layers](./registering_layers.md) of a dataset to each other by placing matching landmarks.
 - [Share your datasets](../sharing/dataset_sharing.md) with the public or with selected users.
 
-[Read the section on file and data formats](../data/concepts.md) if you are interested in the technical background and concepts behind WEBKNOSSOS datasets.
+If you are interested in the technical background, read about the [concepts behind WEBKNOSSOS datasets](../data/concepts.md).
 
 Watch this tutorial to get started: 
 ![youtube-video](https://www.youtube.com/embed/LU-JnJ6SV_w)
@@ -30,9 +33,15 @@ For convenience and testing, we provide a list of sample datasets for WEBKNOSSOS
   F Drawitsch, A Karimi, KM Boergens, M Helmstaedter.  
   eLife. 14 August 2018. [https://doi.org/10.7554/eLife.38976](https://doi.org/10.7554/eLife.38976)
 
-* **Sample_MPRAGE_250um**  
+- **Sample_MPRAGE_250um**  
   MRI data (250 MB).  
   [https://static.webknossos.org/data/MPRAGE_250um.zip](https://static.webknossos.org/data/MPRAGE_250um.zip)  
-  T1-weighted in vivo human whole brain MRI dataset with an ultra-fine isotropic resolution of 250 μm.
+  T1-weighted in vivo human whole brain MRI dataset with an ultra-fine isotropic resolution of 250 μm.  
   F Lüsebrink, A Sciarra, H Mattern, R Yakupov, O Speck.  
   Scientific Data. 14 March 2017. [https://doi.org/10.1038/sdata.2017.32](https://doi.org/10.1038/sdata.2017.32)
+
+## Using External Datastores
+
+The system architecture of WEBKNOSSOS allows you to install a dedicated datastore server directly on your lab's cluster infrastructure.
+This is useful for large datasets that should remain in your data center.
+Dedicated datastores are only available for Enterprise installations. [Contact sales](mailto:sales@webknossos.org) to set one up.

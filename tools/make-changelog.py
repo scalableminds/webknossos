@@ -158,6 +158,8 @@ def parse_change_files():
         for section, body in section_map.items():
             if section in changelog_sections:
                 for line in body.strip().splitlines():
+                    if line.strip() == "-":  # an unfilled entry of the template
+                        continue
                     if line.strip().startswith("- "):
                         pr_link = make_pr_link(pr_number, is_mono_pr)
                         if f"/pull/{pr_number})" in line:

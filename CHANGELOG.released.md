@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Calendar Versioning](http://calver.org/) `0Y.0M.MICRO`.
 For upgrade instructions, please check the [migration guide](MIGRATIONS.released.md).
 
+## [26.12.1](https://github.com/scalableminds/webknossos/releases/tag/26.12.1) - 2026-12-03
+[Commits](https://github.com/scalableminds/webknossos/compare/26.12.0...26.12.1)
+
+### Fixed
+- Fixed that holding two keyboard shortcuts at the same time only triggered one of them. For example, holding D or F while also holding an arrow key moves diagonally again, as does holding two arrow keys. [c6ea14e](https://github.com/scalableminds/webknossos/commit/c6ea14e3a7f3db3bc4b7ee884e5248b6bdf1aafb) ([mono#201](https://github.com/scalableminds/mono/pull/201))
+- Fixed that ad-hoc meshes could be empty for annotations whose volume layer has a stored mapping, but where no mapping is active in the view. Ad-hoc meshes of unmodified volume layers are now requested from the data store directly. [d438859](https://github.com/scalableminds/webknossos/commit/d4388598bc758aa239eaaa79653950baec020175) ([mono#202](https://github.com/scalableminds/mono/pull/202))
+- Fixed that volume layers with imported volume data were not marked as having changed bucket data, so ad-hoc meshes of the imported segments could be empty. [d438859](https://github.com/scalableminds/webknossos/commit/d4388598bc758aa239eaaa79653950baec020175) ([mono#202](https://github.com/scalableminds/mono/pull/202))
+- Fixed that ad-hoc meshes with an active JSON mapping could fail to load when the data store serves the request and the layer has a segment index. [d438859](https://github.com/scalableminds/webknossos/commit/d4388598bc758aa239eaaa79653950baec020175) ([mono#202](https://github.com/scalableminds/mono/pull/202))
+- Fixed that the tracingstore could keep reading volume tracing data with an outdated mapping after the mapping of the tracing was changed. [d438859](https://github.com/scalableminds/webknossos/commit/d4388598bc758aa239eaaa79653950baec020175) ([mono#202](https://github.com/scalableminds/mono/pull/202))
+
 ## [26.12.0](https://github.com/scalableminds/webknossos/releases/tag/26.12.0) - 2026-12-01
 [Commits](https://github.com/scalableminds/webknossos/compare/26.11.1...26.12.0)
 

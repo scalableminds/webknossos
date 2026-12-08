@@ -1,6 +1,6 @@
 services:
   webknossos:
-    image: scalableminds/webknossos:${DOCKER_TAG:-26.08.0}
+    image: scalableminds/webknossos:${DOCKER_TAG:-26.12.1}
     ports:
       - "127.0.0.1:9000:9000"
     depends_on:
@@ -55,7 +55,7 @@ services:
       PGPASSWORD: postgres
 
   apply-evolutions:
-    image: scalableminds/webknossos:${DOCKER_TAG:-26.08.0}
+    image: scalableminds/webknossos:${DOCKER_TAG:-26.12.1}
     depends_on:
       postgres:
         condition: service_healthy

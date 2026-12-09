@@ -107,7 +107,7 @@ function _getInterpolationInfo(state: WebknossosState, explanationPrefix: string
       )} along ${Dimensions.dimensionNameForIndex(thirdDim)}`;
     }
   } else {
-    disabledExplanation = `${explanationPrefix} all recent label actions were performed on the current slice.`;
+    disabledExplanation = `${explanationPrefix} there is no other labeled slice to interpolate from. Label the segment on two slices that are at least 2 slices apart, then try again.`;
   }
 
   const isPossible = disabledExplanation == null;

@@ -144,6 +144,13 @@ object Fox {
       } yield batchResults.toList.flatten
     }
 
+  // Run in parallel batches if inParallel is true, otherwise serially.
+  def batchCombinedIf[A, B](inParallel: Boolean, seq: Seq[A], parallelity: Int)(f: A => Fox[B])(implicit
+      ec: ExecutionContext
+  ): Fox[List[B]] =
+    if (inParallel) batchCombined(seq, parallelity)(f)
+    else serialCombined(seq)(f)
+
   def foldLeft[A, B](l: List[A], initial: B)(f: (B, A) => Fox[B])(implicit ec: ExecutionContext): Fox[List[B]] =
     serialCombined(l.iterator)(a => f(initial, a))
 

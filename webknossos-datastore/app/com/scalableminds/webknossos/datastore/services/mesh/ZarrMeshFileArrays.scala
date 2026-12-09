@@ -57,7 +57,8 @@ class ZarrMeshFileArrays @Inject() (chunkCacheService: DSChunkCacheService, data
 
   /* Chunks of a uint64 (T = Long) or uint8 (T = Byte) array of rank 1 or 2 by their number along the first axis, each
    * as its values in C order. Whole chunks are read as typed values, which reading a range that is exactly one chunk
-   * would not give. A chunk that cannot be read is a failure and does not fail the others.
+   * would not give. Chunks are read in ascending order, which suits local disks. A chunk that cannot be read is a
+   * failure and does not fail the others.
    */
   def readChunkBoxes[T](array: DatasetArray, chunkNumbers: Seq[Long], rank: Int = 1)(using
       ec: ExecutionContext,
@@ -65,11 +66,12 @@ class ZarrMeshFileArrays @Inject() (chunkCacheService: DSChunkCacheService, data
       elementType: ClassTag[T]
   ): Fox[Map[Long, Box[Array[T]]]] = {
     val dataType = if (elementType == ClassTag.Byte) ucar.ma2.DataType.BYTE else ucar.ma2.DataType.LONG
-    val chunkIndices = chunkNumbers.map(chunkNumber => chunkNumber +: Array.fill(rank - 1)(0L))
+    val sortedChunkNumbers = chunkNumbers.distinct.sorted
+    val chunkIndices = sortedChunkNumbers.map(chunkNumber => chunkNumber +: Array.fill(rank - 1)(0L))
     for {
       chunks <- array.readChunks(chunkIndices, ZarrMeshFileArrays.maxParallelChunkReads)
       chunkValues = chunks.map(_.map(_.get1DJavaArray(dataType).asInstanceOf[Array[T]]))
-      chunkValuesByNumber = chunkNumbers.zip(chunkValues).toMap
+      chunkValuesByNumber = sortedChunkNumbers.zip(chunkValues).toMap
     } yield chunkValuesByNumber
   }
 
@@ -97,7 +99,7 @@ class ZarrMeshFileArrays @Inject() (chunkCacheService: DSChunkCacheService, data
       rangesInArray = ranges.filter { case (start, end) => ZarrMeshFileArrays.isRangeInArray(start, end, arrayLength) }
       chunkNumbers = rangesInArray.flatMap { case (start, end) =>
         ZarrMeshFileArrays.chunkNumbersOf(chunkSize, start, end)
-      }.distinct.sorted
+      }
       chunkBoxes <- readChunkBoxes[Byte](array, chunkNumbers)
       rangeBoxes = ZarrMeshFileArrays.copyRanges(chunkBoxes, chunkSize, arrayLength, ranges)
     } yield rangeBoxes

@@ -2603,10 +2603,15 @@ export type CaveEdit = {
 
 export type CaveEditResult = {
   operationId: number;
-  // The agglomerate ids the edit retired. They don't exist anymore, for anyone.
+  // Per point of the edit (sources, then sinks): the agglomerate the point belonged to right before
+  // the edit. The edit retired these ids; they don't exist anymore, for anyone.
   oldRootIds: bigint[];
   // The agglomerate ids the edit created (one for a merge, two for a split).
   newRootIds: bigint[];
+  // Per point of the edit: the supervoxel the edit was made at. For a point in the 3D viewport, the
+  // point's segment is a mesh piece (a coarser graph node), and this is the supervoxel CAVE took
+  // from it. Undo and redo need these: an edit retires the mesh pieces it touches.
+  supervoxelIds: bigint[];
 };
 
 /*
@@ -2635,8 +2640,8 @@ export function editCaveAgglomerates(
 /*
  * Undoes or redoes an earlier edit of a CAVE graph by its CAVE operation id. CAVE reverts exactly
  * the edges of that operation (or applies them again), and creates new agglomerate ids like any
- * edit. segmentIds are the segments the edit was made at; their agglomerates are the ones that
- * change.
+ * edit. segmentIds are the supervoxels the edit was made at (supervoxelIds of the edit's result);
+ * their agglomerates are the ones that change.
  */
 export function undoOrRedoCaveEdit(
   dataStoreUrl: string,

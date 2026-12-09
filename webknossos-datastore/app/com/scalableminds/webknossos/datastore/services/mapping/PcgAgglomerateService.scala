@@ -593,7 +593,14 @@ class PcgAgglomerateService @Inject() (
     edit match {
       case PcgEdit(Seq(source), Seq(sink)) =>
         val body = Json.arr(editNode(voxelSize, source), editNode(voxelSize, sink))
-        postEdit(agglomerateFileKey, "merge", body, edit.points.map(_.segmentId.toLong), editorToken)
+        postEdit(
+          agglomerateFileKey,
+          "merge",
+          body,
+          edit.points.map(_.segmentId.toLong),
+          editorToken,
+          isUndoOrRedo = false
+        )
       case _ => Fox.failure(Msg.AgglomerateFile.Pcg.mergeNeedsTwoPoints)
     }
 
@@ -610,11 +617,20 @@ class PcgAgglomerateService @Inject() (
         "sources" -> JsArray(edit.sources.map(editNode(voxelSize, _))),
         "sinks" -> JsArray(edit.sinks.map(editNode(voxelSize, _)))
       )
-      postEdit(agglomerateFileKey, "split", body, edit.points.map(_.segmentId.toLong), editorToken)
+      postEdit(
+        agglomerateFileKey,
+        "split",
+        body,
+        edit.points.map(_.segmentId.toLong),
+        editorToken,
+        isUndoOrRedo = false
+      )
     }
 
   /** Undoes or redoes an earlier edit by its operation id. CAVE reverts exactly the edges of that operation (or applies
-    * them again) and resolves chains of undos and redos itself. `segmentIds` are supervoxels the edit was made at.
+    * them again) and resolves chains of undos and redos itself. `segmentIds` must be supervoxels the edit was made at
+    * (`PcgEditResult.supervoxelIds` of the edit), not coarser graph nodes: an edit retires the coarser nodes it
+    * touches, and the root of a retired node is the root it had back then, not one the undo or redo changes.
     */
   def undoOrRedoEdit(
       agglomerateFileKey: AgglomerateFileKey,
@@ -628,7 +644,8 @@ class PcgAgglomerateService @Inject() (
       if (redo) "redo" else "undo",
       Json.obj("operation_id" -> operationId),
       segmentIds,
-      editorToken
+      editorToken,
+      isUndoOrRedo = true
     )
 
   // `[node id, x, y, z]` with the position in nanometres. Numbers, not strings: PCG divides them by its resolution.
@@ -643,19 +660,48 @@ class PcgAgglomerateService @Inject() (
       operation: String,
       body: JsValue,
       segmentIds: Seq[Long],
-      editorToken: String
+      editorToken: String,
+      isUndoOrRedo: Boolean
   )(using ec: ExecutionContext): Fox[PcgEditResult] =
     for {
       // Asked right before the edit, past the cache, so that they are the ids the edit retires.
-      oldRootIds <- pcgClient.postRootsBinary(agglomerateFileKey, segmentIds.distinct.toArray)
+      distinctSegmentIds = segmentIds.distinct
+      rootsOfDistinct <- pcgClient.postRootsBinary(agglomerateFileKey, distinctSegmentIds.toArray)
+      oldRootIds = segmentIds.map(distinctSegmentIds.zip(rootsOfDistinct).toMap)
       response <- pcgClient.postEdit(agglomerateFileKey, operation, body, editorToken) ?~>
         Msg.AgglomerateFile.Pcg.editFailed(operation)
       _ = forgetRootsOf(agglomerateFileKey)
+      supervoxelIds <-
+        if (isUndoOrRedo) Fox.successful(segmentIds)
+        else editSupervoxels(agglomerateFileKey, response.operationId, segmentIds)
     } yield PcgEditResult(
       response.operationId,
-      oldRootIds.toSeq.distinct.map(UnsignedLong(_)),
-      response.newRootIds.map(UnsignedLong(_))
+      oldRootIds.map(UnsignedLong(_)),
+      response.newRootIds.map(UnsignedLong(_)),
+      supervoxelIds.map(UnsignedLong(_))
     )
+
+  /** The supervoxels an edit was made at, in the order of `segmentIds`. Points in the 3D viewport are mesh pieces, i.e.
+    * coarser graph nodes; for those, CAVE's change log tells which supervoxel CAVE took. The edit is done at this
+    * point, so if the log can't be read, the given ids are returned (undo and redo of this edit may then miss
+    * agglomerates).
+    */
+  private def editSupervoxels(agglomerateFileKey: AgglomerateFileKey, operationId: Long, segmentIds: Seq[Long])(using
+      ec: ExecutionContext
+  ): Fox[Seq[Long]] =
+    for {
+      info <- graphInfo(agglomerateFileKey)
+      isSupervoxel = (id: Long) => (id >>> (64 - info.layerIdBits)) == 1L
+      supervoxelIds <-
+        if (segmentIds.forall(isSupervoxel)) Fox.successful(segmentIds)
+        else
+          pcgClient.getEditSupervoxels(agglomerateFileKey, operationId).shiftBox.map {
+            case Full(fromLog) if fromLog.length == segmentIds.length => fromLog
+            case other                                                =>
+              logger.warn(s"Supervoxels of CAVE operation $operationId unknown, keeping the given ids: $other")
+              segmentIds
+          }
+    } yield supervoxelIds
 
   /** The root ids that edits retired or created since `sinceMillis`, by anyone, including people outside WEBKNOSSOS.
     * Viewers poll this to find agglomerates they show that no longer exist. CAVE is asked at most once per graph and
@@ -775,6 +821,13 @@ case class PcgEdit(sources: Seq[PcgEditPoint], sinks: Seq[PcgEditPoint]) derives
 case class PcgRootChanges(expiredAgglomerateIds: Seq[UnsignedLong], newAgglomerateIds: Seq[UnsignedLong], until: Long)
     derives JsonAutoFormat
 
-/** What a merge or split did. `oldRootIds` no longer exist after it; `newRootIds` are the agglomerates that do. */
-case class PcgEditResult(operationId: Long, oldRootIds: Seq[UnsignedLong], newRootIds: Seq[UnsignedLong])
-    derives JsonAutoFormat
+/** What a merge or split did. Per point of the edit (sources, then sinks): `oldRootIds` are the agglomerates the points
+  * belonged to right before the edit, which no longer exist after it, and `supervoxelIds` the supervoxels the edit was
+  * made at, to undo or redo it by. `newRootIds` are the agglomerates the edit created.
+  */
+case class PcgEditResult(
+    operationId: Long,
+    oldRootIds: Seq[UnsignedLong],
+    newRootIds: Seq[UnsignedLong],
+    supervoxelIds: Seq[UnsignedLong]
+) derives JsonAutoFormat

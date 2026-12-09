@@ -898,6 +898,8 @@ object Msg {
       val credentialNotAToken =
         "The credential of a PCG attachment must be a token (a CAVE token), not a username/password or cloud key"
       def editFailed(operation: String): String = s"CAVE refused or failed the $operation"
+      def noEditSupervoxels(operationId: Long): String =
+        s"CAVE's change log names no supervoxels for operation $operationId"
       val editOnlyOnPcg: String = "Only a mapping served by a CAVE graph can be edited this way."
       // WEBKNOSSOS's reason follows in the error chain: editing is switched off for the dataset, or no token is stored
       // (PUT /api/user/caveToken).

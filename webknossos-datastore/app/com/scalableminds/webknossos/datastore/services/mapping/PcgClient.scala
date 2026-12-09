@@ -269,6 +269,27 @@ class PcgClient @Inject() (rpc: RPC, remoteWebknossosClient: DSRemoteWebknossosC
       .silentEvenOnFailure
       .postJsonWithJsonResponse[JsValue, PcgEditResponse](body)
 
+  /** The supervoxels CAVE made an edit at, from its change log: for a merge the two ends of the added edge (source,
+    * sink), for a split the sources followed by the sinks. For a point given as a coarser graph node (a mesh piece),
+    * CAVE picked the node's supervoxel closest to the point's position.
+    */
+  def getEditSupervoxels(agglomerateFileKey: AgglomerateFileKey, operationId: Long)(using
+      ec: ExecutionContext
+  ): Fox[Seq[Long]] =
+    for {
+      detailsRequest <- request(agglomerateFileKey, s"${baseUrl(agglomerateFileKey)}/operation_details")
+      details <- detailsRequest.silent.addQueryParam("operation_ids", s"[$operationId]").getWithJsonResponse[JsObject]
+      operation = details \ operationId.toString
+      supervoxelIds <- (operation \ "added_edges").asOpt[Seq[Seq[Long]]] match {
+        case Some(Seq(edge)) => Fox.successful(edge)
+        case _               =>
+          (for {
+            sources <- (operation \ "source_ids").asOpt[Seq[Long]]
+            sinks <- (operation \ "sink_ids").asOpt[Seq[Long]]
+          } yield sources ++ sinks).toFox ?~> Msg.AgglomerateFile.Pcg.noEditSupervoxels(operationId)
+      }
+    } yield supervoxelIds
+
   // Edits of the whole graph since `sinceSeconds` (unix time), by anyone. Read with the attachment's credential.
   def getDeltaRoots(agglomerateFileKey: AgglomerateFileKey, sinceSeconds: Double)(using
       ec: ExecutionContext

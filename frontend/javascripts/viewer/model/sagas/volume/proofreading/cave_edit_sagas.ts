@@ -5,6 +5,7 @@ import {
   getAgglomeratesForSegmentsFromDatastore,
   undoOrRedoCaveEdit,
 } from "admin/rest_api";
+import { V3 } from "libs/mjs";
 import Toast from "libs/toast";
 import { uniq } from "lodash-es";
 import { call, put, spawn } from "typed-redux-saga";
@@ -33,7 +34,7 @@ import {
   relabelAgglomeratesInMapping,
   remapAgglomeratesInMapping,
 } from "./local_mapping_update_sagas";
-import { getMappedIdAsBigInt, lookupAgglomerateId, prepareSplitOrMerge } from "./preparation_sagas";
+import { getMappedIdAsBigInt, prepareSplitOrMerge } from "./preparation_sagas";
 import type { AgglomerateChangeItem, IdInfoOpt, Preparation } from "./proofreading_types";
 import { refreshProofreadingSegmentsAndMeshes } from "./segment_and_mesh_refresh_sagas";
 
@@ -52,10 +53,12 @@ import { refreshProofreadingSegmentsAndMeshes } from "./segment_and_mesh_refresh
  * be relied on to do: a split after a wrong merge can be refused or cut in another place.
  */
 
-// A point of an edit and the agglomerate it belonged to right before the edit (0 if unknown).
+// A point of a done edit: the supervoxel the edit was made at and the agglomerate it belonged to
+// right before the edit.
 type CaveEditPointWithAgglomerate = CaveEditPoint & { agglomerateId: bigint };
 
-// One of the user's own edits of this session, by CAVE's operation id.
+// One of the user's own edits of this session, by CAVE's operation id. The points' segments are the
+// supervoxels the edit was made at (see pointsOfDoneEdit).
 export type CaveHistoryEntry = {
   operationId: number;
   operation: "merge" | "split";
@@ -122,20 +125,8 @@ export function* performCaveEdit(
     sendCaveEdit,
     operation,
     preparation,
-    [
-      {
-        segmentId: sourceInfo.unmappedId,
-        position: sourceInfo.position,
-        agglomerateId: sourceInfo.agglomerateId,
-      },
-    ],
-    [
-      {
-        segmentId: targetInfo.unmappedId,
-        position: targetInfo.position,
-        agglomerateId: targetInfo.agglomerateId,
-      },
-    ],
+    [{ segmentId: sourceInfo.unmappedId, position: sourceInfo.position }],
+    [{ segmentId: targetInfo.unmappedId, position: targetInfo.position }],
     ctx,
   );
 }
@@ -206,22 +197,22 @@ export function* performCaveEditFrom3DViewport(
     Toast.error(`Both pieces already belong to agglomerate ${sourceAgglomerateId}.`);
     return;
   }
-  if (operation === "split" && (!isSameAgglomerate || sourceSegmentId === targetSegmentId)) {
-    Toast.error("To split, select two different pieces of the same agglomerate.");
+  if (operation === "split" && !isSameAgglomerate) {
+    Toast.error("To split, select two points of the same agglomerate.");
+    return;
+  }
+  // Both points may lie on the same mesh piece: a piece is a coarser graph node, which can span
+  // both sides of the cut. CAVE takes the piece's supervoxel closest to each point.
+  if (operation === "split" && V3.equals(sourcePosition, meshClickPosition)) {
+    Toast.error("To split, select two different points of the agglomerate.");
     return;
   }
   yield* call(
     sendCaveEdit,
     operation,
     preparation,
-    [{ segmentId: sourceSegmentId, position: sourcePosition, agglomerateId: sourceAgglomerateId }],
-    [
-      {
-        segmentId: targetSegmentId,
-        position: meshClickPosition,
-        agglomerateId: targetAgglomerateId,
-      },
-    ],
+    [{ segmentId: sourceSegmentId, position: sourcePosition }],
+    [{ segmentId: targetSegmentId, position: meshClickPosition }],
     ctx,
   );
 }
@@ -234,15 +225,12 @@ export function* performCaveMultiSplit(
   partitionB: bigint[],
   ctx: OperationContext,
 ): Saga<void> {
-  const toPoints = (segmentIds: bigint[]): CaveEditPointWithAgglomerate[] | null => {
+  const toPoints = (segmentIds: bigint[]): CaveEditPoint[] | null => {
     const points = segmentIds.map((segmentId) => ({
       segmentId,
       position: clickPositionsBySegmentId.get(segmentId),
-      agglomerateId: lookupAgglomerateId(preparation.activeMapping, segmentId, 0n),
     }));
-    return points.every((point) => point.position != null)
-      ? (points as CaveEditPointWithAgglomerate[])
-      : null;
+    return points.every((point) => point.position != null) ? (points as CaveEditPoint[]) : null;
   };
   const sources = toPoints(partitionA);
   const sinks = toPoints(partitionB);
@@ -276,11 +264,30 @@ const withoutAgglomerate = ({ segmentId, position }: CaveEditPoint): CaveEditPoi
   position,
 });
 
+/*
+ * The points of a done edit (sources, then sinks), with the supervoxel the edit was made at and the
+ * agglomerate it belonged to right before the edit, as the datastore reports them. In the 3D
+ * viewport, a point's segment is a mesh piece, i.e. a coarser graph node, and the edit retires the
+ * nodes it touches. Asking CAVE for the agglomerate of such a node afterwards yields the agglomerate
+ * the node had back then, so undo, redo and the local remapping all go by the supervoxel instead,
+ * whose id never changes.
+ */
+export function pointsOfDoneEdit(
+  points: CaveEditPoint[],
+  result: CaveEditResult,
+): CaveEditPointWithAgglomerate[] {
+  return points.map((point, index) => ({
+    segmentId: result.supervoxelIds[index] ?? point.segmentId,
+    position: point.position,
+    agglomerateId: result.oldRootIds[index] ?? 0n,
+  }));
+}
+
 function* sendCaveEdit(
   operation: "merge" | "split",
   preparation: Preparation,
-  sources: CaveEditPointWithAgglomerate[],
-  sinks: CaveEditPointWithAgglomerate[],
+  sources: CaveEditPoint[],
+  sinks: CaveEditPoint[],
   ctx: OperationContext,
 ): Saga<boolean> {
   const { volumeTracing } = preparation;
@@ -297,7 +304,7 @@ function* sendCaveEdit(
       target.layerName,
       target.mappingName,
       operation,
-      { sources: sources.map(withoutAgglomerate), sinks: sinks.map(withoutAgglomerate) },
+      { sources, sinks },
       target.annotationId,
     );
   } catch (error) {
@@ -306,20 +313,13 @@ function* sendCaveEdit(
     return false;
   }
   console.log(`[Proofreading] CAVE ${operation}`, result);
+  const points = pointsOfDoneEdit([...sources, ...sinks], result);
   getHistory(volumeTracing.tracingId).recordEdit({
     operationId: result.operationId,
     operation,
-    points: [...sources, ...sinks].map(withoutAgglomerate),
+    points: points.map(withoutAgglomerate),
   });
-  yield* call(
-    applyCaveEditResult,
-    preparation,
-    [...sources, ...sinks],
-    result,
-    operation === "merge",
-    target,
-    ctx,
-  );
+  yield* call(applyCaveEditResult, preparation, points, result, operation === "merge", target, ctx);
   return true;
 }
 
@@ -364,10 +364,7 @@ export function* performCaveUndoOrRedo(
   }
   console.log(`[Proofreading] CAVE ${direction} of the ${entry.operation}`, result);
   history.finish(direction, entry);
-  const points = entry.points.map((point) => ({
-    ...point,
-    agglomerateId: lookupAgglomerateId(preparation.activeMapping, point.segmentId, 0n),
-  }));
+  const points = pointsOfDoneEdit(entry.points, result);
   // Undoing a split joins agglomerates, too, but the local relabeling of a merge would need to know
   // which ones. Asking the datastore for the affected segments is simpler.
   yield* call(applyCaveEditResult, preparation, points, result, false, target, ctx);
@@ -390,10 +387,7 @@ function* applyCaveEditResult(
 ): Saga<void> {
   const { volumeTracing, activeMapping } = preparation;
   const tracingId = volumeTracing.tracingId;
-  const retiredIds = uniq([
-    ...points.map((point) => point.agglomerateId).filter((id) => id !== 0n),
-    ...result.oldRootIds,
-  ]);
+  const retiredIds = uniq(result.oldRootIds);
   markCaveAgglomeratesAsRetired(tracingId, retiredIds);
   if (activeMapping.mapping == null) {
     return;

@@ -3,6 +3,7 @@ import {
   describeCaveRefusal,
   getCaveErrorMessage,
   isCaveEditingAllowed,
+  pointsOfDoneEdit,
 } from "viewer/model/sagas/volume/proofreading/cave_edit_sagas";
 import { relabelAgglomeratesInMapping } from "viewer/model/sagas/volume/proofreading/local_mapping_update_sagas";
 import type { Mapping } from "viewer/store";
@@ -120,6 +121,21 @@ describe("Proofreading a CAVE graph", () => {
     expect(describeCaveRefusal("split", "Something else.")).toBe(
       "CAVE did not split the segments: Something else.",
     );
+  });
+
+  it("keeps the supervoxels CAVE took for mesh pieces, with their agglomerates before the edit", () => {
+    const meshPiece = (4n << 56n) + 7n;
+    const points = pointsOfDoneEdit(
+      [
+        { segmentId: meshPiece, position: [1, 2, 3] },
+        { segmentId: 11n, position: [4, 5, 6] },
+      ],
+      { operationId: 1, oldRootIds: [100n, 200n], newRootIds: [300n], supervoxelIds: [10n, 11n] },
+    );
+    expect(points).toEqual([
+      { segmentId: 10n, position: [1, 2, 3], agglomerateId: 100n },
+      { segmentId: 11n, position: [4, 5, 6], agglomerateId: 200n },
+    ]);
   });
 
   it("falls back to the first message if CAVE's message is missing", () => {

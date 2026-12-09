@@ -41,7 +41,6 @@ export const ColorWKBlue = "#5660ff"; // DS "Indigo" (primary)
 export const ColorWKMint = "#59f8e8"; // DS "Mint", apply by hand for rare highlights only
 export const ColorWKGold = "#ddbc00"; // WK Gold, used for the credit/billing iconography
 export const ColorWhite = "white";
-const ColorWKDarkGrey = "#1f1f1f";
 
 // Colors of the WEBKNOSSOS design system (theme v2.1). The names match the design guidelines.
 export const ColorIndigoLight = "#8a90ff"; // DS "Indigo Light": indigo used as text/links on ink
@@ -427,6 +426,9 @@ export function getAntdTheme(userTheme: Theme, variant: ThemeVariant = "default"
     },
     Tree: {
       colorBgContainer: "transparent",
+      // antd's default hover tint is barely visible on the sidebar background. The segment and
+      // skeleton lists (.list-tree in _right_menu.less) use this token, too.
+      nodeHoverBg: lightGlobalToken.colorFillSecondary,
       nodeSelectedBg: lightGlobalToken.blue3,
       titleHeight: 20, // default is 24px,
       marginXXS: 2, // default is 4px; adjust to match checkboxes because of smaller titleHeight
@@ -442,7 +444,7 @@ export function getAntdTheme(userTheme: Theme, variant: ThemeVariant = "default"
     components.Tree = {
       ...components.Tree,
       nodeSelectedBg: ColorWKBlue,
-      nodeHoverBg: ColorWKDarkGrey,
+      nodeHoverBg: darkGlobalToken.colorFillTertiary,
     };
     // These components color selected *text* with colorPrimary directly.
     components.Menu = {

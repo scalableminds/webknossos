@@ -149,14 +149,14 @@ export function* refreshExpiredCaveAgglomerates(
   // Own edits shouldn't leave a retired id shown; this tells where one remained.
   const loadedMeshIds = yield* select((state) => getAllLoadedMeshes(state, volumeTracingId));
   const idsInMapping = new Set(Array.from((mapping as NumberLikeMap).values(), (id) => BigInt(id)));
+  const whereShown = expiredShownIds.map((id) => ({
+    id: String(id),
+    inMapping: idsInMapping.has(id),
+    asSegmentItem: segments.has(id),
+    asMesh: loadedMeshIds.has(id),
+  }));
   console.log(
-    "[Proofreading] Agglomerates shown here that CAVE retired:",
-    expiredShownIds.map((id) => ({
-      id: String(id),
-      inMapping: idsInMapping.has(id),
-      asSegmentItem: segments.has(id),
-      asMesh: loadedMeshIds.has(id),
-    })),
+    `[Proofreading] Agglomerates shown here that CAVE retired: ${JSON.stringify(whereShown)}`,
   );
 
   // The segment at each anchor position tells which new agglomerate a segment item continues as.

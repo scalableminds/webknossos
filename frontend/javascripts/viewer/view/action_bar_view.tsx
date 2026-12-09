@@ -1,7 +1,6 @@
 import Icon from "@ant-design/icons";
 import AiAnalysisIcon from "@images/icons/icon-ai-analysis.svg?react";
 import { withAuthentication } from "admin/auth/authentication_modal";
-import { isJobAvailable } from "admin/organization/pricing_plan_utils";
 import { createExplorational } from "admin/rest_api";
 import { Alert, Button, Dropdown, Modal, Popover, Space } from "antd";
 import { AsyncButton, type AsyncButtonProps } from "components/async_clickables";
@@ -14,8 +13,13 @@ import { Fragment, PureComponent, useState } from "react";
 import { connect, useDispatch } from "react-redux";
 import { useNavigate } from "react-router";
 import { UserThemeConfigProvider } from "theme_provider";
-import type { APIDataset, APIOrganization, APISegmentationLayer, APIUser } from "types/api_types";
-import { type AdditionalCoordinate, APIJobCommand } from "types/api_types";
+import type {
+  AdditionalCoordinate,
+  APIDataset,
+  APIOrganization,
+  APISegmentationLayer,
+  APIUser,
+} from "types/api_types";
 import constants, {
   type ControlMode,
   ControlModeEnum,
@@ -42,7 +46,11 @@ import TracingActionsView, {
   type LayoutProps,
 } from "viewer/view/action_bar/tracing_actions_view";
 import ViewDatasetActionsView from "viewer/view/action_bar/view_dataset_actions_view";
-import { getAIJobsUnsupportedReason } from "viewer/view/ai_jobs/ai_job_url_param";
+import {
+  type AIJobDrawerTab,
+  getAIJobsUnsupportedReason,
+  getAvailableAIJobDrawerTabs,
+} from "viewer/view/ai_jobs/ai_job_url_param";
 import {
   addNewLayout,
   deleteLayout,
@@ -86,6 +94,12 @@ type State = {
 };
 
 const ADDITIONAL_COORDINATE_VALUE_SPAN = 4;
+
+const AI_JOB_MENU_LABELS: Record<AIJobDrawerTab, string> = {
+  open_ai_inference: "Run AI model",
+  open_ai_training: "Train new AI model",
+  open_ai_alignment: "Run AI Alignment",
+};
 
 function AdditionalCoordinatesInputView() {
   const additionalAxes = useWkSelector((state) => getUnifiedAdditionalCoordinates(state.dataset));
@@ -332,26 +346,18 @@ class ActionBarView extends PureComponent<Props, State> {
     }
   };
 
-  renderStartAIJobButton(disabled: boolean, tooltipTextIfDisabled: string): React.ReactNode {
-    const tooltipText = disabled ? tooltipTextIfDisabled : "Start a processing job using AI";
+  renderStartAIJobButton(
+    availableTabs: AIJobDrawerTab[],
+    disabledReason: string | null,
+  ): React.ReactNode {
+    const disabled = disabledReason != null;
+    const tooltipText = disabledReason ?? "Start a processing job using AI";
 
-    const menuItems = [
-      {
-        key: "open_ai_inference_button",
-        onClick: () => Store.dispatch(setAIJobDrawerStateAction("open_ai_inference")),
-        label: "Run AI model",
-      },
-      {
-        key: "open_ai_training_button",
-        onClick: () => Store.dispatch(setAIJobDrawerStateAction("open_ai_training")),
-        label: "Train new AI model",
-      },
-      {
-        key: "open_ai_alignment_button",
-        onClick: () => Store.dispatch(setAIJobDrawerStateAction("open_ai_alignment")),
-        label: "Run AI Alignment",
-      },
-    ];
+    const menuItems = availableTabs.map((tab) => ({
+      key: `${tab}_button`,
+      onClick: () => Store.dispatch(setAIJobDrawerStateAction(tab)),
+      label: AI_JOB_MENU_LABELS[tab],
+    }));
 
     let buttonText = "AI Analysis";
     if (this.state.windowWidth < constants.NARROW_SCREEN_WIDTH) {
@@ -395,15 +401,11 @@ class ActionBarView extends PureComponent<Props, State> {
       this.props;
     const isAdminOrManager = isUserAdminOrManager(activeUser);
     const isViewMode = controlMode === ControlModeEnum.VIEW;
-    const getIsAIAnalysisEnabled = () =>
-      [
-        APIJobCommand.INFER_NEURONS,
-        APIJobCommand.INFER_MITOCHONDRIA,
-        APIJobCommand.INFER_INSTANCES,
-        APIJobCommand.ALIGN_SECTIONS,
-      ].some((jobCommand) =>
-        isJobAvailable(dataset.dataStore, jobCommand, this.props.activeOrganization),
-      );
+    const availableAIJobTabs = getAvailableAIJobDrawerTabs(
+      dataset.dataStore,
+      this.props.activeOrganization,
+    );
+    const isAIAnalysisEnabled = availableAIJobTabs.length > 0;
 
     const layoutMenu = getViewerCapabilities().showLayoutMenu
       ? getLayoutMenu({
@@ -419,11 +421,6 @@ class ActionBarView extends PureComponent<Props, State> {
         })
       : null;
 
-    const aiJobsUnsupportedReason = getAIJobsUnsupportedReason(dataset);
-    const shouldDisableAIJobButton = !getIsAIAnalysisEnabled() || aiJobsUnsupportedReason != null;
-    const disabledTooltip =
-      aiJobsUnsupportedReason ?? "AI analysis is not enabled for this dataset.";
-
     return (
       <Fragment>
         <div className="action-bar">
@@ -435,8 +432,8 @@ class ActionBarView extends PureComponent<Props, State> {
           {showVersionRestore ? VersionRestoreWarning : null}
           <DatasetPositionAndRotationView />
           <AdditionalCoordinatesInputView />
-          {getIsAIAnalysisEnabled() && isAdminOrManager
-            ? this.renderStartAIJobButton(shouldDisableAIJobButton, disabledTooltip)
+          {isAIAnalysisEnabled && isAdminOrManager
+            ? this.renderStartAIJobButton(availableAIJobTabs, getAIJobsUnsupportedReason(dataset))
             : null}
           {isViewMode ? this.renderStartTracingButton() : null}
           <ModesView />

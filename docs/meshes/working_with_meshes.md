@@ -7,14 +7,14 @@ Watch this short walkthrough of working with meshes in WEBKNOSSOS:
 
 ## Managing Meshes in the Segments Tab
 
-The `Segments` tab lists all segments and their meshes.
+The Segments tab lists all segments and their meshes.
 
 - **Show or hide a mesh:** Click the mesh chip in the segment's row.
 - **More actions:** Right-click a segment or a group of segments, or use the `···` button that appears when hovering over it. From there, you can show, hide, refresh, remove, or [download](#downloading-meshes) the meshes.
 
 ![Segments Tab](../images/segments_tab2.jpeg)
 /// caption
-The `Segments` tab lists all segments of the dataset. You can load, hide, and remove meshes for each segment here.
+The Segments tab lists all segments of the dataset. You can load, hide, and remove meshes for each segment here.
 ///
 
 ## Interacting with Meshes in the 3D Viewport
@@ -33,7 +33,7 @@ The `Segments` tab lists all segments of the dataset. You can load, hide, and re
 You can download meshes as STL files, the industry-standard format for 3D surface models:
 
 1. [Load the meshes](./loading_meshes.md) of the segments you want to export.
-2. In the `Segments` tab, right-click a segment or a group of segments.
+2. In the Segments tab, right-click a segment or a group of segments.
 3. Select `Download Meshes`.
 
 WEBKNOSSOS downloads a ZIP archive with one STL file per segment, named `<segment name>-<segment ID>.stl`. The meshes are exported in the quality in which they are currently loaded. For the most detailed result, load a fine precomputed mesh file or increase the ad-hoc mesh quality before downloading.

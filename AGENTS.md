@@ -23,6 +23,8 @@ Code Verification:
 
 ## Pull Requests
 - run all the appropriate checks above
+- changelog and migration guide entries go into `unreleased_changes/<PR>.md`, named after the PR: `mono-<number>.md` for a monorepo PR, `<number>.md` for a webknossos PR. Create it after opening the PR, in the monorepo with `uv run tools/changelog.py new webknossos`, in the webknossos repository with `./tools/create-changelog-entry.py`. Don't add the PR link to the entries, the release appends it.
+- the file uses the sections `Added`, `Changed`, `Fixed`, `Removed`, `Breaking Changes` (changelog) and `Migration`, `Postgres Evolutions` (migration guide), each with one `- ` entry per change. Delete the sections you don't need.
 - use the PR template at `.github/PULL_REQUEST_TEMPLATE.md`
 - keep your summaries short and to the point
 

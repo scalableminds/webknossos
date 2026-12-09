@@ -278,8 +278,14 @@ export function SkeletonToolbar({ hierarchy, selection, groupOperations, skeleto
   return (
     // The "more actions" dropdown is pinned to the end of the toolbar and stays on its
     // first line, so it keeps its place no matter how often the groups in front of it wrap.
-    <Flex align="flex-start" gap={4}>
-      <Flex wrap align="center" gap={4} style={{ flex: "auto", minWidth: 0 }}>
+    <Flex className="skeleton-toolbar" align="flex-start" gap={4}>
+      <Flex
+        className="skeleton-toolbar-buttons"
+        wrap
+        align="center"
+        gap={4}
+        style={{ flex: "auto", minWidth: 0 }}
+      >
         <Space wrap size={4} align="center">
           <AdvancedSearchPopover
             onSelect={onSearchSelect}

@@ -14,25 +14,25 @@ Check out this video to get started!
 To get started with WEBKNOSSOS, sign up for a free account on [webknossos.org](https://webknossos.org).
 Upload your own datasets or explore one of the many community datasets.
 
-You get 50GB of storage for private datasets with the free tier.
-For more data storage, check out the [pricing page for paid plans](https://webknossos.org/pricing) that covers storage costs and provides support services such as data format conversions.
+The free tier includes 50 GB of storage for private datasets.
+For more storage, check out the [paid plans](https://webknossos.org/pricing), which also include support services such as data format conversions.
 
-Please [reach out to us](mailto:sales@webknossos.org) for local, on-premise hosting at your institute or custom solutions.
+[Reach out to us](mailto:sales@webknossos.org) for on-premise hosting at your institute or for custom solutions.
 
 ## Explore Published Datasets
 
 [webknossos.org](https://webknossos.org) comes with a large number of published community datasets available for you to explore.
 To get started, navigate to the `Featured Publications` tab on your [dashboard](./dashboard/index.md).
 There, you find a list of all available public datasets.
-Click on the dataset name to open the dataset.
+Click a dataset name to open the dataset.
 
 ![The list of available datasets](./images/dashboard_featured_publications.png)
 /// caption
 The list of available datasets
 ///
 
-You can open any WEBKNOSSOS dataset for read-only viewing (“View” mode) or in editor-mode to create a new skeleton and/or volume annotation.
-Three orthogonal viewports slicing the data along the major axis and a 3D viewport make up the main WEBKNOSSOS user interface.
+You can open any WEBKNOSSOS dataset for read-only viewing (`View` mode) or create a new skeleton and/or volume annotation on it.
+The main WEBKNOSSOS user interface consists of three orthogonal viewports, which slice the data along the major axes, and a 3D viewport.
 Read more [about the user interface](./ui/index.md).
 
 ![The WEBKNOSSOS user interface consisting of three orthogonal viewports slicing the data along the major axis and a 3D viewport.](./images/main_ui.png)
@@ -40,8 +40,8 @@ Read more [about the user interface](./ui/index.md).
 The WEBKNOSSOS user interface consisting of three orthogonal viewports slicing the data along the major axis and a 3D viewport.
 ///
 
-You can use the following shortcuts to navigate the data.
-These are the default bindings — keyboard shortcuts can be customized per user via **`Menu` → "Configure Shortcuts"** in the toolbar of the annotation or dataset view.
+Use the following shortcuts to navigate the data.
+These are the default bindings. You can customize keyboard shortcuts via `Menu` → `Configure Shortcuts` in the toolbar of the annotation or dataset view.
 See the full list of [gestures and keyboard shortcuts](./ui/keyboard_shortcuts.md) for all available shortcuts and customization details.
 
 | Shortcut                      | Operation                    |
@@ -58,19 +58,20 @@ See the full list of [gestures and keyboard shortcuts](./ui/keyboard_shortcuts.m
 
 ## Your First Annotation
 
-To create your first annotation, click the `Create Annotation` button while in “View” mode.
+To create your first annotation, click the `Create Annotation` button while in `View` mode.
 WEBKNOSSOS will launch the main annotation page allowing you to navigate your dataset, place markers to reconstruct skeletons, or annotate segments as volume annotations.
 
-You can perform various actions depending on the current tool - selectable in the toolbar at the top of the screen.
-Note that the most important controls are always shown in the status bar at the bottom of your screen.
-The first tool is the _Move_ tool which allows navigating the dataset by moving the mouse while holding the left mouse button.
-With the _Skeleton_ tool, a left mouse click can be used to place markers in the data, called nodes.
-Additionally, the left mouse button can also be used to navigate around, select or drag nodes.
-The _Brush_ and _Trace_ tools allow to "paint" voxels to create volumetric annotations.
-For a full rundown on the other annotations tools, such as _Eraser_, _Voxel Pipette_, _Fill_ please refer to documentation on [skeleton](./skeleton_annotation/tools.md) and [volume](./volume_annotation/tools.md) annotations.
+What the mouse does depends on the tool that is selected in the toolbar at the top of the screen.
+The status bar at the bottom of the screen always shows the most important controls for the current tool.
 
-To open a context-sensitive menu with various actions, such as merging two trees or flood-filling a segment, use a right mouse click.
-Use the mouse wheel or press ++space++ to move along the 3rd axis.
+- **Move tool**: Drag with the left mouse button to navigate the dataset.
+- **Skeleton tool**: Left-click to place markers in the data, called nodes. Drag with the left mouse button to navigate, or to select and move nodes.
+- **Brush tool** and **Trace tool**: "Paint" voxels to create volume annotations.
+
+For the other tools, such as the Eraser tool, the Voxel Pipette tool, and the Fill tool, see the [skeleton](./skeleton_annotation/tools.md) and [volume](./volume_annotation/tools.md) annotation guides.
+
+Right-click to open a context menu with actions for the clicked position, such as merging two trees or flood-filling a segment.
+Use the mouse wheel or press ++space++ to move along the third axis.
 
 Read the guides about the [annotation UI](./ui/index.md), [skeleton annotation](./skeleton_annotation/index.md), or [volume annotation](./volume_annotation/index.md) for more details.
 
@@ -80,7 +81,8 @@ Editing skeleton and volume annotations in the Annotation UI
 ///
 
 ## Tutorials
-We have tutorials on a wide range of topics to get you started. Also check out our [YouTube channel](https://www.youtube.com/@webknossos) for video guides. 
+
+These tutorials cover a wide range of topics to get you started. Also check out our [YouTube channel](https://www.youtube.com/@webknossos) for video guides.
 
 - [Tutorial: Volume Annotation](./tutorials/volume_annotation.md)
 - [Tutorial: Data Sharing with WEBKNOSSOS](./tutorials/data_sharing.md)
@@ -90,7 +92,7 @@ We have tutorials on a wide range of topics to get you started. Also check out o
 ## Learn More
 
 Now you know the basics of WEBKNOSSOS.
-Feel free to explore more features of WEBKNOSSOS in this documentation.
+Explore more features in this documentation:
 
 - [Dashboard](./dashboard/index.md)
 - [Volume Annotations & Proofreading](./volume_annotation/index.md)
@@ -106,7 +108,7 @@ Feel free to explore more features of WEBKNOSSOS in this documentation.
 
 Stuck or have a question? Select `Help` > `Ask a Question` in the navigation bar to get an instant answer from our AI assistant or to message our support team directly from within WEBKNOSSOS. [Read more about asking a question](./index.md#ask-a-question).
 
-Please contact us at [support@webknossos.org](mailto:support@webknossos.org) or [write a post in the WEBKNOSSOS support forum](https://forum.image.sc/tag/webknossos) if you need help with WEBKNOSSOS.
+If you need help with WEBKNOSSOS, contact us at [support@webknossos.org](mailto:support@webknossos.org) or [write a post in the WEBKNOSSOS support forum](https://forum.image.sc/tag/webknossos).
 scalable minds also offers [commercial support, managed hosting, and feature development services](https://webknossos.org/pricing).
 
-[Read the installation tutorial](./open_source/installation.md) if you wish to install the open source version of WEBKNOSSOS on your server.
+To install the open-source version of WEBKNOSSOS on your own server, read the [installation guide](./open_source/installation.md).

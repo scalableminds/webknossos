@@ -5,7 +5,10 @@ import merge from "lodash-es/merge";
 import type { APIUser } from "types/api_types";
 import type { WebknossosState } from "viewer/store";
 
+// The color scheme that is in effect. Seasonal themes (see `ThemeVariant`) build on one of them,
+// so code that only distinguishes light from dark (e.g. the 3D viewport) keeps working.
 export type Theme = "light" | "dark";
+export type ThemeVariant = "default" | "christmas";
 
 // This file is the single source of truth for WEBKNOSSOS' *color values*. Raw hex codes belong
 // here (and only here). Color conversion helpers live in libs/colors.ts.
@@ -38,7 +41,6 @@ export const ColorWKBlue = "#5660ff"; // DS "Indigo" (primary)
 export const ColorWKMint = "#59f8e8"; // DS "Mint", apply by hand for rare highlights only
 export const ColorWKGold = "#ddbc00"; // WK Gold, used for the credit/billing iconography
 export const ColorWhite = "white";
-const ColorWKDarkGrey = "#1f1f1f";
 
 // Colors of the WEBKNOSSOS design system (theme v2.1). The names match the design guidelines.
 export const ColorIndigoLight = "#8a90ff"; // DS "Indigo Light": indigo used as text/links on ink
@@ -66,6 +68,24 @@ const ColorHairlineOnPaper = "rgba(20, 21, 43, 0.12)"; // light counterpart of "
 const ColorShadowOnInk = "rgba(0, 0, 0, 0.6)"; // replaces antd's white (glowing) dark shadow
 // antd's dark disabled background (8% white), pre-blended onto Ink-2 to make it opaque.
 const ColorInk2Disabled = "#27293b";
+
+// Colors of the seasonal "Christmas" theme. It is a variant of the dark theme: the ink surfaces
+// become a deep pine green, filled controls turn holly red and accents (links, selected tabs and
+// menu items) turn gold. Everything that is not listed here is inherited from the dark theme.
+const ColorPineNight = "#0b1d16"; // page background
+const ColorPineCard = "#10271d"; // cards
+const ColorPineElevated = "#16332a"; // popovers, dropdowns, modals
+const ColorPineBar = "#081610"; // navbar and status bar (replaces Ink-2)
+const ColorPineControl = "#1b3a2d"; // controls on the bars (replaces Ink-3)
+const ColorPineBarDisabled = "#16281f"; // opaque disabled background on the bars
+const ColorHollyRed = "#d42a3e";
+const ColorGold = "#f2c14e";
+const ColorGoldHover = "#f7d77f";
+const ColorGoldPressed = "#d9a93a";
+const ColorTextOnPineSecondary = "#bccbc2";
+const ColorTextOnPineMuted = "#93ab9e";
+const ColorTextOnPineSubtle = "#728d80";
+const ColorTextOnPinePrimary = "#fbf8f1"; // "snow"
 
 // Hanken Grotesk / IBM Plex Mono are bundled (see main.less); the rest of each stack only
 // appears if the web font fails to load. Keep in sync with @font-family in _variables.less.
@@ -154,11 +174,37 @@ const darkDesignToken: Partial<AliasToken> & { colorShadow: string } = {
   colorShadow: ColorShadowOnInk,
 };
 
+const christmasDesignToken: Partial<AliasToken> = {
+  colorPrimary: ColorHollyRed,
+  colorBgLayout: ColorPineNight,
+  colorBgContainer: ColorPineCard,
+  colorBgElevated: ColorPineElevated,
+
+  colorText: ColorTextOnPineSecondary,
+  colorTextHeading: ColorTextOnPinePrimary,
+  colorTextSecondary: ColorTextOnPineMuted,
+  colorTextTertiary: ColorTextOnPineSubtle,
+
+  colorPrimaryText: ColorGold,
+  colorPrimaryTextHover: ColorGoldHover,
+  colorPrimaryTextActive: ColorGoldPressed,
+  colorLinkHover: ColorGoldHover,
+  colorLinkActive: ColorGoldPressed,
+
+  // Keep errors distinguishable from the red primary color by shifting them towards pink.
+  colorError: "#ff6f91",
+};
+
 // antd's dark algorithm derives colorLink from the seed's palette, which dims Indigo Light by ~15%.
 // Wrapping the algorithm pins the exact design-system color instead.
 const darkAlgorithm: MappingAlgorithm = (seedToken, mapToken) => ({
   ...theme.darkAlgorithm(seedToken, mapToken),
   colorLink: ColorIndigoLight,
+});
+
+const christmasAlgorithm: MappingAlgorithm = (seedToken, mapToken) => ({
+  ...theme.darkAlgorithm(seedToken, mapToken),
+  colorLink: ColorGold,
 });
 
 const flatButtonToken = { primaryShadow: "none", defaultShadow: "none", dangerShadow: "none" };
@@ -188,6 +234,11 @@ const lightGlobalToken = theme.getDesignToken({
 const darkGlobalToken = theme.getDesignToken({
   token: { ...globalDesignToken, ...darkDesignToken },
   algorithm: darkAlgorithm,
+});
+
+const christmasGlobalToken = theme.getDesignToken({
+  token: { ...globalDesignToken, ...darkDesignToken, ...christmasDesignToken },
+  algorithm: christmasAlgorithm,
 });
 
 export const ThemeIndependentStatusColor = {
@@ -285,13 +336,22 @@ const OverridesForNavbarAndStatusBarTheme: ThemeConfig = {
     },
   },
 };
-// Merge into a fresh object: lodash's merge mutates its target, and getAntdTheme returns shared
+// Merge into fresh objects: lodash's merge mutates its target, and getAntdTheme returns shared
 // module-level tokens (e.g. darkButtonToken) that the overrides would otherwise leak into.
-export const NavAndStatusBarTheme = merge(
+const NavAndStatusBarTheme = merge({}, getAntdTheme("dark"), OverridesForNavbarAndStatusBarTheme);
+
+const NavAndStatusBarChristmasTheme = merge(
   {},
-  getAntdTheme("dark"),
+  getAntdTheme("dark", "christmas"),
   OverridesForNavbarAndStatusBarTheme,
+  {
+    token: { colorBgContainer: ColorPineControl, colorBgContainerDisabled: ColorPineBarDisabled },
+  },
 );
+
+export function getNavAndStatusBarTheme(variant: ThemeVariant): ThemeConfig {
+  return variant === "christmas" ? NavAndStatusBarChristmasTheme : NavAndStatusBarTheme;
+}
 
 const darkColorSchemeQuery = "(prefers-color-scheme: dark)";
 
@@ -312,12 +372,17 @@ export function listenToSystemColorThemeChanges(onChange: (systemTheme: Theme) =
 
 function getThemeFromUser(activeUser: APIUser | null | undefined, systemTheme: Theme): Theme {
   if (activeUser == null || activeUser.selectedTheme === "auto") return systemTheme;
+  if (activeUser.selectedTheme === "christmas") return "dark";
 
   return activeUser.selectedTheme;
 }
 
 // The page background, for elements outside of antd's CSS variable scope (e.g. <body>).
-export function getLayoutBackgroundColor(userTheme: Theme): string {
+export function getLayoutBackgroundColor(
+  userTheme: Theme,
+  variant: ThemeVariant = "default",
+): string {
+  if (variant === "christmas") return christmasGlobalToken.colorBgLayout;
   return userTheme === "dark" ? darkGlobalToken.colorBgLayout : lightGlobalToken.colorBgLayout;
 }
 
@@ -335,24 +400,35 @@ export function getActiveTheme(state: WebknossosState): Theme {
   return getThemeFromUser(state.activeUser, state.uiInformation.systemTheme);
 }
 
-export function getAntdTheme(userTheme: Theme) {
-  const isDark = userTheme === "dark";
+// The seasonal variant on top of the active color scheme.
+export function getActiveThemeVariant(state: WebknossosState): ThemeVariant {
+  return state.activeUser?.selectedTheme === "christmas" ? "christmas" : "default";
+}
+
+export function getAntdTheme(userTheme: Theme, variant: ThemeVariant = "default") {
+  const isChristmas = variant === "christmas";
+  // The Christmas theme is always based on the dark theme.
+  const isDark = userTheme === "dark" || isChristmas;
+  const barColor = isChristmas ? ColorPineBar : ColorInk2;
   const components: OverrideToken = {
     Layout: {
-      headerBg: ColorInk2,
-      footerBg: ColorInk2,
-      siderBg: isDark ? ColorViewerInk : ColorWhite,
+      headerBg: barColor,
+      footerBg: barColor,
+      siderBg: isChristmas ? ColorPineNight : isDark ? ColorViewerInk : ColorWhite,
     },
     Menu: {
       // The navbar menus use theme="dark" in both user themes, so their text colors follow the
       // dark theme here, too.
-      darkItemBg: ColorInk2,
-      darkPopupBg: ColorInkElevated,
+      darkItemBg: barColor,
+      darkPopupBg: isChristmas ? ColorPineElevated : ColorInkElevated,
       darkItemColor: ColorTextOnInkSecondary,
       darkItemHoverColor: ColorTextOnInkPrimary,
     },
     Tree: {
       colorBgContainer: "transparent",
+      // antd's default hover tint is barely visible on the sidebar background. The segment and
+      // skeleton lists (.list-tree in _right_menu.less) use this token, too.
+      nodeHoverBg: lightGlobalToken.colorFillSecondary,
       nodeSelectedBg: lightGlobalToken.blue3,
       titleHeight: 20, // default is 24px,
       marginXXS: 2, // default is 4px; adjust to match checkboxes because of smaller titleHeight
@@ -368,7 +444,7 @@ export function getAntdTheme(userTheme: Theme) {
     components.Tree = {
       ...components.Tree,
       nodeSelectedBg: ColorWKBlue,
-      nodeHoverBg: ColorWKDarkGrey,
+      nodeHoverBg: darkGlobalToken.colorFillTertiary,
     };
     // These components color selected *text* with colorPrimary directly.
     components.Menu = {
@@ -383,11 +459,35 @@ export function getAntdTheme(userTheme: Theme) {
       itemActiveColor: ColorIndigoLight,
     };
   }
+  if (isChristmas) {
+    components.Tree = {
+      ...components.Tree,
+      nodeSelectedBg: ColorHollyRed,
+      nodeHoverBg: ColorPineControl,
+    };
+    components.Menu = {
+      ...components.Menu,
+      darkItemSelectedBg: ColorHollyRed,
+      itemSelectedColor: ColorGold,
+      horizontalItemSelectedColor: ColorGold,
+    };
+    components.Tabs = {
+      ...components.Tabs,
+      inkBarColor: ColorGold,
+      itemSelectedColor: ColorGold,
+      itemHoverColor: ColorGoldHover,
+      itemActiveColor: ColorGold,
+    };
+  }
   return {
-    algorithm: isDark ? darkAlgorithm : theme.defaultAlgorithm,
+    algorithm: isChristmas ? christmasAlgorithm : isDark ? darkAlgorithm : theme.defaultAlgorithm,
     // Without the copy, the default theme shows dark backgrounds in various components.
     // Apparently, antd mutates this variable?
-    token: { ...globalDesignToken, ...(isDark ? darkDesignToken : lightDesignToken) },
+    token: {
+      ...globalDesignToken,
+      ...(isDark ? darkDesignToken : lightDesignToken),
+      ...(isChristmas ? christmasDesignToken : {}),
+    },
     components,
     // Disable inheriting from the parent theme, in case we are nesting dark and light mode components
     inherit: false,

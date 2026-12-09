@@ -222,3 +222,190 @@
 .hide_first_splitter_border~.hide_first_splitter_border {
   pointer-events: all;
 }
+
+// All flexlayout tabs (viewports and both sidebars) in an "underline" style (similar to
+// flexlayout's underline theme). The tabs have no borders. The active tab is underlined and the tab bar
+// has a divider at its bottom.
+@underline-height: 2px;
+.flexlayout-underline-tabs {
+  // All tab bars (of the viewports and the sidebars) are tinted (see the colors below).
+  .flexlayout__tabset_tabbar_outer {
+    background-color: var(--tab-bar-bg) !important;
+    box-shadow: inset 0 -1px 0 var(--tab-bar-divider);
+  }
+
+  .flexlayout__tabset_tabbar_inner_tab_container_top {
+    height: 100%;
+    margin-top: 0;
+    padding-left: 8px;
+    align-items: stretch;
+  }
+
+  .flexlayout__tab_button {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: 100%;
+    margin: 0;
+    padding: 0 8px;
+    border: none;
+    border-bottom: @underline-height solid transparent;
+    border-radius: 0;
+    background-color: transparent;
+    color: var(--ant-color-text-secondary);
+
+    &::after {
+      content: none;
+    }
+
+    .flexlayout__tab_button_leading,
+    .flexlayout__tab_button_content {
+      margin: 0;
+      border: none;
+      background-color: transparent;
+      color: inherit;
+    }
+
+    // Separate the icon from the title (which is only shown for the active tab).
+    .flexlayout__tab_button_leading + .flexlayout__tab_button_content:not(:empty) {
+      margin-left: 6px;
+    }
+
+    .flexlayout__tab_button_content:empty {
+      display: none;
+    }
+
+    &:hover {
+      background-color: transparent;
+      color: var(--ant-color-text);
+
+      .flexlayout__tab_button_content {
+        background-color: transparent;
+        color: inherit;
+      }
+    }
+
+    &.flexlayout__tab_button--selected {
+      margin: 0;
+      border: none;
+      border-bottom: @underline-height solid var(--ant-color-primary);
+      border-radius: 0;
+      z-index: auto;
+      background-color: transparent;
+      color: var(--ant-color-text);
+
+      .flexlayout__tab_button_leading,
+      .flexlayout__tab_button_content {
+        background-color: transparent;
+        color: inherit;
+      }
+    }
+  }
+
+  .border-tab-icon {
+    display: flex;
+    align-items: center;
+  }
+}
+
+// The tab bars of the sidebars (which are nested layouts inside of a flexlayout tab) are taller than the ones
+// of the viewports. There is a small gap between the tab bar and the content of the tab.
+.flex-layout-container {
+  --sidebar-bg: #f6f6fa;
+  --tab-bar-bg: #ececf4;
+  --tab-bar-divider: #e3e3ee;
+  --sidebar-text: #1e1f2e;
+  --sidebar-tab-icon: #3c3e52;
+  --sidebar-accent: #5660ff;
+  --tab-hover-bg: rgba(86, 96, 255, 0.12);
+  --tab-hover-line: rgba(86, 96, 255, 0.45);
+}
+
+.dark-theme .flex-layout-container {
+  --sidebar-bg: #0f101c;
+  --tab-bar-bg: #16182a;
+  --tab-bar-divider: rgba(255, 255, 255, 0.09);
+  --sidebar-text: #e3e4ee;
+  --sidebar-tab-icon: #c4c6d8;
+  --sidebar-accent: #6f77ff;
+  --tab-hover-bg: rgba(111, 119, 255, 0.22);
+  --tab-hover-line: rgba(111, 119, 255, 0.6);
+}
+
+@sidebar-tab-bar-height: 32px;
+
+.flexlayout-underline-tabs .flexlayout__tab {
+  .flexlayout__layout {
+    background: var(--sidebar-bg);
+  }
+
+  .flexlayout__tabset_tabbar_outer {
+    height: @sidebar-tab-bar-height;
+    line-height: 1;
+  }
+
+  .flexlayout__tabset_tabbar_inner_tab_container_top {
+    padding-left: 6px;
+  }
+
+  .flexlayout__tab_toolbar {
+    height: @sidebar-tab-bar-height;
+    align-items: center;
+  }
+
+  .flexlayout__tab_button {
+    padding: 0 7px;
+    font-size: 13px;
+    color: var(--sidebar-tab-icon);
+
+    .flexlayout__tab_button_leading + .flexlayout__tab_button_content:not(:empty) {
+      margin-left: 6px;
+    }
+
+    &:hover,
+    &.flexlayout__tab_button--selected {
+      color: var(--sidebar-text);
+    }
+
+    &.flexlayout__tab_button--selected {
+      border-bottom-color: var(--sidebar-accent);
+    }
+  }
+
+  .border-tab-icon {
+    font-size: 16px;
+  }
+
+  // Wraps the content of each tab of the sidebars (see sidebarLayoutFactory in flex_layout_wrapper.tsx).
+  .sidebar-tab-frame {
+    box-sizing: border-box;
+    position: relative;
+    height: 100%;
+    padding-top: 4px;
+  }
+
+  // The skeleton toolbar is denser than antd's default (28px buttons with a gap of 2px).
+  .skeleton-toolbar,
+  .skeleton-toolbar-buttons,
+  .skeleton-toolbar .ant-space {
+    gap: 2px !important;
+  }
+
+  .skeleton-toolbar .ant-btn {
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+
+    &:not(:disabled) {
+      color: var(--sidebar-text);
+    }
+  }
+}
+
+// Hovered tabs (of the sidebars and the viewports) get a tinted background and a light underline, so that it
+// is obvious which tab will be activated by a click.
+.flexlayout-underline-tabs .flexlayout__tab_button:hover:not(.flexlayout__tab_button--selected) {
+  border-bottom-color: var(--tab-hover-line);
+  background-color: var(--tab-hover-bg);
+  color: var(--sidebar-text);
+}

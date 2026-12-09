@@ -1,6 +1,7 @@
 import { isJobAvailable } from "admin/organization/pricing_plan_utils";
 import { isUserAdminOrManager } from "libs/utils";
 import {
+  type APIDataStore,
   type APIDataset,
   APIJobCommand,
   type APIOrganization,
@@ -20,23 +21,44 @@ import type { StartAiJobDrawerState } from "viewer/view/ai_jobs/constants";
 // dataset is loaded, e.g. when the dataset is opened from the modal shown after an upload.
 export const AI_JOB_URL_PARAM = "aiJob";
 
-// The jobs that can be started from each drawer state that can be linked to. A drawer state is
-// only opened if one of its jobs is available.
-const JOB_COMMANDS_BY_LINKABLE_DRAWER_STATE = {
-  open_ai_alignment: [APIJobCommand.ALIGN_SECTIONS],
+// The jobs that can be started from each tab of the AI job drawer. A tab is only offered if a worker
+// supports one of its jobs, e.g. a worker that only runs alignments offers no inference or training.
+const JOB_COMMANDS_BY_DRAWER_TAB = {
   open_ai_inference: [
     APIJobCommand.INFER_NEURONS,
     APIJobCommand.INFER_MITOCHONDRIA,
     APIJobCommand.INFER_INSTANCES,
   ],
-} satisfies Partial<Record<StartAiJobDrawerState, APIJobCommand[]>>;
+  open_ai_training: [APIJobCommand.TRAIN_NEURON_MODEL, APIJobCommand.TRAIN_INSTANCE_MODEL],
+  open_ai_alignment: [APIJobCommand.ALIGN_SECTIONS],
+} satisfies Record<Exclude<StartAiJobDrawerState, "invisible">, APIJobCommand[]>;
 
-export type LinkableAIJobDrawerState = keyof typeof JOB_COMMANDS_BY_LINKABLE_DRAWER_STATE;
+export type AIJobDrawerTab = keyof typeof JOB_COMMANDS_BY_DRAWER_TAB;
+
+// In the order of the tabs of the drawer.
+const AI_JOB_DRAWER_TABS = Object.keys(JOB_COMMANDS_BY_DRAWER_TAB) as AIJobDrawerTab[];
+
+// The drawer tabs that can be linked to.
+const LINKABLE_DRAWER_TABS = ["open_ai_alignment", "open_ai_inference"] as const;
+
+export type LinkableAIJobDrawerState = (typeof LINKABLE_DRAWER_TABS)[number];
 
 export function isLinkableAIJobDrawerState(
   value: string | null,
 ): value is LinkableAIJobDrawerState {
-  return value != null && Object.hasOwn(JOB_COMMANDS_BY_LINKABLE_DRAWER_STATE, value);
+  return LINKABLE_DRAWER_TABS.some((tab) => tab === value);
+}
+
+// The drawer tabs of which a job is available, in the order of the tabs of the drawer.
+export function getAvailableAIJobDrawerTabs(
+  dataStore: APIDataStore,
+  activeOrganization: APIOrganization | null,
+): AIJobDrawerTab[] {
+  return AI_JOB_DRAWER_TABS.filter((tab) =>
+    JOB_COMMANDS_BY_DRAWER_TAB[tab].some((jobCommand) =>
+      isJobAvailable(dataStore, jobCommand, activeOrganization),
+    ),
+  );
 }
 
 export function getViewDatasetUrlWithAIJob(
@@ -74,8 +96,6 @@ export function canRunAIJob(
     activeUser != null &&
     isUserAdminOrManager(activeUser) &&
     getAIJobsUnsupportedReason(dataset) == null &&
-    JOB_COMMANDS_BY_LINKABLE_DRAWER_STATE[drawerState].some((jobCommand) =>
-      isJobAvailable(dataset.dataStore, jobCommand, activeOrganization),
-    )
+    getAvailableAIJobDrawerTabs(dataset.dataStore, activeOrganization).includes(drawerState)
   );
 }

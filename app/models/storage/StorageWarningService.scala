@@ -14,7 +14,10 @@ import scala.concurrent.ExecutionContext
    thresholds (e.g. 90% and 100% of the included storage). Checked whenever the used storage was freshly scanned.
    The thresholds a warning was already sent for are recorded in the database, so that each one is only announced once.
    Once the usage drops clearly below a threshold again (e.g. after deleting data or upgrading the storage), it is
-   re-armed. The margin prevents a new mail on every scan while the usage hovers around a threshold. */
+   re-armed. The margin prevents a new mail on every scan while the usage hovers around a threshold.
+   Re-arming additionally requires the usage to stay below that margin for several full storage scans in a row.
+   Otherwise, a single scan that undercounts (e.g. because datasets were briefly not reported by their datastore)
+   would re-arm the threshold, and the next correct scan would send the same warning again. */
 class StorageWarningService @Inject() (
     organizationDAO: OrganizationDAO,
     multiUserDAO: MultiUserDAO,
@@ -23,20 +26,30 @@ class StorageWarningService @Inject() (
 )(implicit ec: ExecutionContext)
     extends LazyLogging {
 
-  import StorageWarningService.{crossedThresholdsPercent, isExceeded, rearmedThresholdsPercent, usagePercent}
+  import StorageWarningService.{crossedThresholdsPercent, isExceeded, thresholdsBelowRearmLevelPercent, usagePercent}
 
   private def thresholdsPercent: List[Int] = conf.WebKnossos.StorageWarningEmails.thresholdsPercent
 
-  def sendWarningEmailIfThresholdCrossed(organization: Organization): Fox[Unit] =
+  // Only full scans count towards re-arming, as single datasets are refreshed far more often (e.g. after uploads).
+  def sendWarningEmailIfThresholdCrossed(organization: Organization, isFullScan: Boolean): Fox[Unit] =
     organization.includedStorageBytes match {
       case Some(includedStorageBytes) if conf.WebKnossos.StorageWarningEmails.enabled && thresholdsPercent.nonEmpty =>
         for {
           usedStorageBytes <- organizationDAO.getUsedStorage(organization._id)
           percent = usagePercent(usedStorageBytes, includedStorageBytes)
-          _ <- organizationDAO.deleteNotifiedEmailThresholds(
+          belowRearmLevel = thresholdsBelowRearmLevelPercent(percent, thresholdsPercent)
+          _ <- organizationDAO.resetScansBelowRearmLevel(
             organization._id,
             EmailThresholdType.StorageWarning,
-            rearmedThresholdsPercent(percent, thresholdsPercent)
+            thresholdsPercent.diff(belowRearmLevel)
+          )
+          _ <- Fox.runIf(isFullScan)(
+            organizationDAO.countScanBelowRearmLevel(
+              organization._id,
+              EmailThresholdType.StorageWarning,
+              belowRearmLevel,
+              conf.WebKnossos.StorageWarningEmails.rearmAfterScans
+            )
           )
           crossed = crossedThresholdsPercent(percent, thresholdsPercent)
           _ <- Fox.runIf(crossed.nonEmpty)(warn(organization, usedStorageBytes, includedStorageBytes, percent, crossed))
@@ -92,6 +105,6 @@ object StorageWarningService {
   def crossedThresholdsPercent(usagePercent: Double, thresholdsPercent: Seq[Int]): Seq[Int] =
     thresholdsPercent.filter(usagePercent >= _).sorted
 
-  def rearmedThresholdsPercent(usagePercent: Double, thresholdsPercent: Seq[Int]): Seq[Int] =
+  def thresholdsBelowRearmLevelPercent(usagePercent: Double, thresholdsPercent: Seq[Int]): Seq[Int] =
     thresholdsPercent.filter(usagePercent < _ - rearmMarginPercent).sorted
 }

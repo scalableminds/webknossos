@@ -2,11 +2,11 @@
 
 The main WEBKNOSSOS user interface for viewing and annotating datasets is divided into five sections:
 
-1. A [toolbar](./toolbar.md) for general-purpose features such as saving your work and displaying the current position within the dataset. Further, it provides access to all the tools for annotating and manipulating your data. It spans along the full width of the top of your screen.
+1. The [toolbar](./toolbar.md) spans the full width of the top of the screen. It holds general-purpose features, such as saving your work and the current position within the dataset, as well as all tools for annotating and editing your data.
 2. The [left-hand side panel](./layers.md) provides a list of all available data, segmentation, and annotation layers as well as a settings menu for viewport options and keyboard controls.
 3. The center of the screen is occupied by the annotation interface. Your dataset is displayed here, and you navigate and annotate it as desired. Most interactions will take place here.
-4. The [right-hand side panel](./object_info.md) is occupied by several tabs providing more information on your current dataset, skeleton/volume annotations, and other lists. Depending on your editing mode these tabs might adapt.
-5. The bottom of the screen is covered by a status bar showing context-sensitive hints for mouse controls as well as additional information on mouse hover.
+4. The [right-hand side panel](./object_info.md) contains several tabs with more information on your current dataset, skeleton and volume annotations, and other lists. These tabs may adapt to your editing mode.
+5. The [status bar](#status-bar) at the bottom of the screen shows context-sensitive hints for mouse controls as well as information about the position under the mouse.
 
 ![An overview of the WEBKNOSSOS annotation UI highlighting the main sections of the interface](../images/user_interface.png)
 /// caption
@@ -19,6 +19,14 @@ You can customize the interface to your liking. Toggle the left and right sideba
 /// caption
 Customizing the layout by dragging and resizing the viewports.
 ///
+
+## Status Bar
+
+The status bar at the bottom of the screen shows:
+
+- **Control hints**: Context-sensitive mouse and keyboard hints for the selected tool. They change while you hold a modifier key (++shift++, ++cmd++, ++ctrl++, ++alt++).
+- **Hover information**: The position of the mouse in dataset coordinates, the ID of the segment under the mouse, and the [magnification](../terminology.md) that is currently rendered.
+- **Active node and tree**: When working with skeletons, the IDs of the active node and tree. Click the pencil icon to activate a different node or tree by its ID. For more on the active node, see [Skeleton Annotations](../skeleton_annotation/index.md).
 
 ## Command Palette
 For power users and keyboard warriors: Press ++ctrl++ / ++cmd++ + ++p++ to open the command palette. Similar to the command palette in VS Code, Spotlight on macOS, or the search bar in Slack and Figma, it lets you find and run almost any action by typing a few letters of its name instead of clicking through menus. Start typing to search for a command and press ++enter++ to run it. The command palette is available everywhere in WEBKNOSSOS, including the dashboard and admin pages.
@@ -38,6 +46,4 @@ Additionally available while viewing a dataset or annotation:
 - All entries of the toolbar `Menu`, e.g., `Download`, `Share`, `Duplicate`, or `Version History`.
 - `Toggle …` commands for on/off user settings, e.g., `Toggle Center New Node`.
 
-Read More About [Skeleton Annotation](../skeleton_annotation/index.md)
-
-Read More About [Volume Annotation](../volume_annotation/index.md)
+Read more about [skeleton annotation](../skeleton_annotation/index.md) and [volume annotation](../volume_annotation/index.md).

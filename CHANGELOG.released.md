@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Calendar Versioning](http://calver.org/) `0Y.0M.MICRO`.
 For upgrade instructions, please check the [migration guide](MIGRATIONS.released.md).
 
+## [26.12.1](https://github.com/scalableminds/webknossos/releases/tag/26.12.1) - 2026-12-03
+[Commits](https://github.com/scalableminds/webknossos/compare/26.12.0...26.12.1)
+
+### Fixed
+- Fixed that holding two keyboard shortcuts at the same time only triggered one of them. For example, holding D or F while also holding an arrow key moves diagonally again, as does holding two arrow keys. [c6ea14e](https://github.com/scalableminds/webknossos/commit/c6ea14e3a7f3db3bc4b7ee884e5248b6bdf1aafb) ([mono#201](https://github.com/scalableminds/mono/pull/201))
+- Fixed that ad-hoc meshes could be empty for annotations whose volume layer has a stored mapping, but where no mapping is active in the view. Ad-hoc meshes of unmodified volume layers are now requested from the data store directly. [d438859](https://github.com/scalableminds/webknossos/commit/d4388598bc758aa239eaaa79653950baec020175) ([mono#202](https://github.com/scalableminds/mono/pull/202))
+- Fixed that volume layers with imported volume data were not marked as having changed bucket data, so ad-hoc meshes of the imported segments could be empty. [d438859](https://github.com/scalableminds/webknossos/commit/d4388598bc758aa239eaaa79653950baec020175) ([mono#202](https://github.com/scalableminds/mono/pull/202))
+- Fixed that ad-hoc meshes with an active JSON mapping could fail to load when the data store serves the request and the layer has a segment index. [d438859](https://github.com/scalableminds/webknossos/commit/d4388598bc758aa239eaaa79653950baec020175) ([mono#202](https://github.com/scalableminds/mono/pull/202))
+- Fixed that the tracingstore could keep reading volume tracing data with an outdated mapping after the mapping of the tracing was changed. [d438859](https://github.com/scalableminds/webknossos/commit/d4388598bc758aa239eaaa79653950baec020175) ([mono#202](https://github.com/scalableminds/mono/pull/202))
+
 ## [26.12.0](https://github.com/scalableminds/webknossos/releases/tag/26.12.0) - 2026-12-01
 [Commits](https://github.com/scalableminds/webknossos/compare/26.11.1...26.12.0)
 
@@ -84,7 +94,7 @@ For upgrade instructions, please check the [migration guide](MIGRATIONS.released
 - Scrollbars now match the selected theme and are no longer bright in dark mode. [#10373](https://github.com/scalableminds/webknossos/pull/10373)
 - The navbar links in the annotation view are now hidden on screens narrower than 1400px (previously 1200px) to make room for the toolbar. [#10376](https://github.com/scalableminds/webknossos/pull/10376)
 - The native code of the datastore and tracingstore (bucket scanning, Compresso decompression, Draco mesh conversion) is now written in Rust instead of C++. [#10382](https://github.com/scalableminds/webknossos/pull/10382) [#10382](https://github.com/scalableminds/webknossos/pull/10382)
-- The system library `libdraco` is no longer needed by WEBKNOSSOS. Building WEBKNOSSOS from source requires Rust 1.88 or newer instead of CMake and the Draco headers, see [DEV_INSTALL.md](DEV_INSTALL.md). [#10382](https://github.com/scalableminds/webknossos/pull/10382)
+- The system library `libdraco` is no longer needed by WEBKNOSSOS. Building WEBKNOSSOS from source requires Rust 1.88 or newer instead of CMake and the Draco headers, see [DEV_INSTALL.md](https://github.com/scalableminds/webknossos/blob/master/DEV_INSTALL.md). [#10382](https://github.com/scalableminds/webknossos/pull/10382)
 - When precomputing meshes, the mapping can now be chosen in the popover. By default, meshes are computed without a mapping, which works with every mapping and is required for proofreading. Previously, the active mapping was used. [#10384](https://github.com/scalableminds/webknossos/pull/10384)
 - When a precomputed mesh can't be loaded because no mesh file is active or the active mesh file doesn't match the active mapping, a dialog now offers to switch to a compatible mesh file or explains how to precompute one. Previously, loading precomputed meshes was disabled if no mesh file was active. [#10384](https://github.com/scalableminds/webknossos/pull/10384)
 - When a mesh file is activated automatically, a mesh file that fits the active mapping is preferred: during proofreading or without an active mapping, one computed without a mapping; otherwise, one computed for the active mapping. Previously, the first mesh file was used. [#10384](https://github.com/scalableminds/webknossos/pull/10384)

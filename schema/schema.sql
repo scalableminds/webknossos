@@ -24,7 +24,7 @@ CREATE TABLE webknossos.releaseInformation (
   schemaVersion BIGINT NOT NULL
 );
 
-INSERT INTO webknossos.releaseInformation(schemaVersion) values(197);
+INSERT INTO webknossos.releaseInformation(schemaVersion) values(199);
 COMMIT TRANSACTION;
 
 
@@ -426,6 +426,7 @@ CREATE TABLE webknossos.organization_notifiedEmailThresholds(
   emailThresholdType webknossos.EMAIL_THRESHOLD_TYPE NOT NULL,
   threshold INT NOT NULL, -- PlanExpiry: lead time in days, StorageWarning: used storage in percent. Deleted again to re-arm the email.
   created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  scansBelowRearmLevel INT NOT NULL DEFAULT 0, -- StorageWarning only: counts consecutive storage scans with usage clearly below the threshold
   PRIMARY KEY (_organization, emailThresholdType, threshold),
   CONSTRAINT validOrganizationId CHECK (_organization ~* '^[A-Za-z0-9\-_. ]+$')
 );
@@ -556,7 +557,7 @@ CREATE TABLE webknossos.multiUser_keyboardShortcutsConfigs(
   PRIMARY KEY (_multiUser),
   CONSTRAINT shortcutsConfigIsJsonObject CHECK(jsonb_typeof(shortcutsConfig) = 'object')
 );
-CREATE TYPE webknossos.THEME AS ENUM ('light', 'dark', 'auto');
+CREATE TYPE webknossos.THEME AS ENUM ('light', 'dark', 'auto', 'christmas');
 CREATE TABLE webknossos.multiUsers(
   _id TEXT CONSTRAINT _id_objectId CHECK (_id ~ '^[0-9a-f]{24}$') PRIMARY KEY,
   email TEXT NOT NULL UNIQUE CHECK (email ~* '^.+@.+$'),

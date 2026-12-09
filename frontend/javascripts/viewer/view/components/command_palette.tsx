@@ -190,6 +190,7 @@ function getThemeEntries(
     ["auto", "System-default"],
     ["light", "Light"],
     ["dark", "Dark"],
+    ["christmas", "Christmas"],
   ] as const;
 
   for (const [selectableTheme, name] of themesWithNames) {

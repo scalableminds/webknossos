@@ -2,6 +2,10 @@
 The following publications used WEBKNOSSOS for exploring large 3D electron-microscopy (EM) and light-microscopy (LM) datasets as well as collaboratively generating annotations or other tasks. Please [get in touch with us](mailto:support@webknossos.org) if your publication is missing.
 
 ## 2026
+* Laurence Dion-Albert, Alice Cadoret, Jose L. Solano, Béatrice Daigle, Laura M. Bevilacqua, Pavel Kotchetkov, Luca Pancotti, Adeline Collignon, Luisa B. Binder, Sam E. J. Paton, Jared VanderZwaag, Raleigh M. Linville, Emanuelle Richer, Manon Lebel, Myriam Heiman, Marie-Ève Tremblay, Christophe D. Proulx, Gustavo Turecki, Naguib Mechawar, Baptiste Lacoste & Caroline Ménard.  
+  Pericytes modulate brain vascular integrity in social stress in mice and human depression.  
+  [Nature Communications, Volume 17, Article 11915 (2026). DOI: 10.1038/s41467-026-79439-z](https://doi.org/10.1038/s41467-026-79439-z)
+
 * Lukas Hessel, Jonas Albers, Matthias M. Gaida, Christoph Eckert, Caroline V. Schimmel, Klara Schulze, Verena Wagner, Philipp Mayer, Alexander Rathenborg, Thomas Hank, Christoph W. Michalski, Elizabeth Duke, Martin Loos & Gabriel A. Salg.  
   Synchrotron X-ray Data of non-diseased and diabetic Human Pancreas Tissue and Islet Segmentation Model.  
   [Scientific Data, Volume 13, Article 1542 (2026). DOI: 10.1038/s41597-026-08613-1](https://doi.org/10.1038/s41597-026-08613-1)

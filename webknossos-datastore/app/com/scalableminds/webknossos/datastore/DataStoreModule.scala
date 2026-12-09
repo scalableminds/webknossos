@@ -19,6 +19,9 @@ import com.scalableminds.webknossos.datastore.services.mesh.{
   Hdf5MeshFileService,
   MeshFileService,
   NeuroglancerPrecomputedMeshFileService,
+  ZarrMeshFileArrays,
+  ZarrMeshFileBTreeService,
+  ZarrMeshFileHashTableService,
   ZarrMeshFileService
 }
 import com.scalableminds.webknossos.datastore.services.segmentindex.{
@@ -49,6 +52,9 @@ class DataStoreModule extends AbstractModule {
     bind(classOf[DSDatasetErrorLoggingService]).asEagerSingleton()
     bind(classOf[MeshFileService]).asEagerSingleton()
     bind(classOf[ZarrMeshFileService]).asEagerSingleton()
+    bind(classOf[ZarrMeshFileArrays]).asEagerSingleton()
+    bind(classOf[ZarrMeshFileHashTableService]).asEagerSingleton()
+    bind(classOf[ZarrMeshFileBTreeService]).asEagerSingleton()
     bind(classOf[Hdf5MeshFileService]).asEagerSingleton()
     bind(classOf[AgglomerateService]).asEagerSingleton()
     bind(classOf[ZarrAgglomerateService]).asEagerSingleton()

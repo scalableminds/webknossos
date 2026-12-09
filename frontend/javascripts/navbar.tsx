@@ -68,7 +68,7 @@ import type React from "react";
 import { useEffect, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import { Link, useLocation } from "react-router";
-import { ColorHairlineOnInk, getAntdTheme } from "theme";
+import { ColorHairlineOnInk, getActiveThemeVariant, getAntdTheme } from "theme";
 import type {
   APIOrganization,
   APIOrganizationCompact,
@@ -983,6 +983,7 @@ function NavbarFrame({ menuItems, trailingNavItems, menuProps, children }: Navba
   const isInAnnotationView = useWkSelector((state) => state.uiInformation.isInAnnotationView);
   const navbarHeight = useWkSelector((state) => state.uiInformation.navbarHeight);
   const hasSaveError = useWkSelector((state) => state.save.hasSaveError);
+  const themeVariant = useWkSelector(getActiveThemeVariant);
   const collapseAllNavItems = useCollapseAllNavItems();
   // Pushes the navbar items below the maintenance/upgrade banner when one is shown.
   const bannerOffset = navbarHeight > constants.DEFAULT_NAVBAR_HEIGHT ? constants.BANNER_HEIGHT : 0;
@@ -1031,7 +1032,7 @@ function NavbarFrame({ menuItems, trailingNavItems, menuProps, children }: Navba
           paddingTop: bannerOffset,
         }}
       />
-      <ConfigProvider theme={getAntdTheme("dark")}>
+      <ConfigProvider theme={getAntdTheme("dark", themeVariant)}>
         <Flex
           align="center"
           justify="flex-end"

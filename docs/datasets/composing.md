@@ -1,13 +1,12 @@
 # Composing Datasets
 
-New datasets can also be composed from combining existing ones.
-This feature allows you to combine layers from previously added datasets to create a new dataset.
-During composition, transforms can optionally be defined in case the datasets are not in the same coordinate system.
-There are three different ways to compose a new dataset:
+You can compose a new dataset from the layers of existing datasets.
+If the datasets are not in the same coordinate system, you can optionally define transforms during composition.
+There are three ways to compose a new dataset:
 
-1. Combine datasets by selecting from existing datasets. No transforms between these datasets will be added.
-2. Create landmark annotations (using the skeleton tool) for each dataset. Then, these datasets can be combined while transforming one dataset to match the other.
-3. Similar to (2), two datasets can be combined while respecting landmarks that were generated with BigWarp.
+1. **Without transforms**: Select the existing datasets to combine. No transforms are added.
+2. **With WEBKNOSSOS landmarks**: Create landmark annotations (using the Skeleton tool) for each dataset. Then, combine the datasets while transforming one dataset to match the other.
+3. **With BigWarp landmarks**: Like (2), but with landmarks that were created in BigWarp.
 
 With landmarks (2 and 3), the first dataset is transformed to match the second one, either with an affine transformation or with thin plate splines.
 
@@ -16,6 +15,6 @@ With landmarks (2 and 3), the first dataset is transformed to match the second o
 
 If you don't have landmarks yet, combine the datasets without any transforms (1) and [register the layers](./registering_layers.md) in WEBKNOSSOS afterwards.
 
-See the "Compose from existing datasets" tab in the "Add Dataset" page for more details.
+To start, open the `Compose from existing datasets` tab on the `Add Dataset` page. It also explains the options in more detail.
 
 ![youtube-video](https://www.youtube.com/embed/BV6Hw9v3pao)

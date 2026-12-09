@@ -217,6 +217,30 @@ describe("Save Saga", () => {
     ]);
   });
 
+  it("should neither remove nor merge entries of split transactions", () => {
+    const [before, ...splitTransaction] = createSaveQueueFromUpdateActions(
+      [
+        [updateSegmentPartialVolumeAction({ id: 3n, color: [1, 2, 3] }, VOLUME_TRACING_ID)],
+        [updateCameraAnnotation([1, 2, 3], null, [1, 2, 3], 1)],
+        [updateSegmentPartialVolumeAction({ id: 3n, name: "3 some name" }, VOLUME_TRACING_ID)],
+        // Rebasing may empty an entry of a split transaction (see removeEmptySaveQueueEntries).
+        [],
+      ],
+      TIMESTAMP,
+    );
+    // The tracingstore commits a split transaction only once all of its entries arrived.
+    const saveQueue = [
+      before,
+      ...splitTransaction.map((entry, transactionGroupIndex) => ({
+        ...entry,
+        transactionId: "splitTransaction",
+        transactionGroupCount: splitTransaction.length,
+        transactionGroupIndex,
+      })),
+    ];
+    expect(compactSaveQueue([...saveQueue, before])).toEqual([...saveQueue, before]);
+  });
+
   it("should send request to server", () => {
     const saveQueue = createSaveQueueFromUpdateActions(
       [[createEdge(1, 0, 1, tracingId)], [createEdge(1, 1, 2, tracingId)]],

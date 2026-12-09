@@ -27,6 +27,7 @@ env:
 jobs:
   frontend-tests:
     runs-on: ubuntu-22.04
+    timeout-minutes: 20 # normally 2-8 min, GitHub's default would be 6 h
     steps:
       - uses: actions/checkout@v7
         with:
@@ -54,6 +55,7 @@ jobs:
   # scalafmt and the (syntactic) scalafix rules do not need compiled code.
   backend-lint:
     runs-on: ubuntu-22.04
+    timeout-minutes: 15 # normally 1-2 min
     if: github.ref != 'refs/heads/master'
     steps:
       - uses: actions/checkout@v7
@@ -74,6 +76,7 @@ jobs:
 
   backend-tests:
     runs-on: ubuntu-22.04
+    timeout-minutes: 20 # normally 2-5 min
     if: github.ref != 'refs/heads/master'
     steps:
       - uses: actions/checkout@v7
@@ -163,6 +166,7 @@ jobs:
 
   build-smoketest-push:
     runs-on: ubuntu-22.04
+    timeout-minutes: 30 # normally 3-7 min, more on a cold cache
     env:
       RESTORE_CACHES: ${{ github.ref_type == 'branch' && github.ref_name != 'master' }}
       SAVE_CACHES: ${{ github.ref_type == 'branch' }}

@@ -24,9 +24,13 @@ async function fill(page, selector, value) {
   await page.locator(selector).filter({ visible: true }).first().fill(String(value));
 }
 // Illustrative form input; recipes never submit forms. Selects are found by their form label
-// because not every select component forwards its form item ID.
+// because not every select component forwards its form item ID. Selects in form items without
+// a label of their own are passed as a locator instead.
 async function choose(ctx, id, ...labels) {
-  const select = ctx.page.locator(`.ant-form-item:has(label[for="${id}"]) .ant-select`);
+  const select =
+    typeof id === "string"
+      ? ctx.page.locator(`.ant-form-item:has(label[for="${id}"]) .ant-select`)
+      : id;
   await select.click();
   // Scope to this select's dropdown; a previous one may still be fading out.
   const listId = await select.getByRole("combobox").getAttribute("aria-controls");
@@ -277,7 +281,7 @@ async function onboarding(ctx, account) {
 export const recipes = [
   recipe("screenshot_DS_management.png", async (ctx) => {
     // Shows the example datasets, which share a tag, with the documentation dataset selected.
-    const { tag, datasets } = fixture(
+    const { tag } = fixture(
       ctx,
       "exampleDatasets",
       "Descriptions, tags and metadata of the example datasets.",
@@ -292,10 +296,7 @@ export const recipes = [
     await popup.getByRole("checkbox", { name: tag, exact: true }).check();
     await closeFilterChip(ctx, popup);
     await selectRow(ctx, ctx.page.locator(`tr[data-row-key="${CSSescape(ctx.dataset.id)}"]`));
-    await content(ctx)
-      .getByText(datasets[ctx.dataset.name].description)
-      .last()
-      .waitFor({ state: "visible" });
+    await content(ctx).getByText(dataset.description).last().waitFor({ state: "visible" });
     return content(ctx);
   }),
   ...["dashboard_regular_user.jpeg"].map((name) =>
@@ -353,7 +354,13 @@ export const recipes = [
     const projectName = fixture(ctx, "projectName", "Name of the local documentation project.");
     await goto(ctx, "/tasks/create", "Create Tasks");
     await choose(ctx, "taskTypeId", taskType.summary);
-    await choose(ctx, "neededExperience_domain", 0);
+    await choose(
+      ctx,
+      ctx.page
+        .locator(".ant-select")
+        .filter({ has: ctx.page.getByRole("combobox", { name: "Experience Domain" }) }),
+      0,
+    );
     await fill(ctx.page, "#neededExperience_value", 1);
     await fill(ctx.page, "#pendingInstances", 10);
     await choose(ctx, "projectName", projectName);

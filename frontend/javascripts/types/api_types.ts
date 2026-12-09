@@ -368,7 +368,7 @@ export type NovelUserExperienceInfoType = {
   latestAcknowledgedMaintenanceInfo?: string;
   suppressManyBucketUpdatesWarning?: boolean;
 };
-export type APIUserTheme = "auto" | "light" | "dark";
+export type APIUserTheme = "auto" | "light" | "dark" | "christmas";
 export type APIUser = APIUserBase & {
   readonly isOrganizationOwner: boolean;
   readonly created: number;

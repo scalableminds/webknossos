@@ -267,7 +267,7 @@ class DataSourceController @Inject() (
         accessTokenService.validateAccessFromTokenContext(UserAccessRequest.webknossos) {
           for {
             before <- Instant.nowFox
-            pathStorageReports <- storageUsageService.measureStorageForPaths(request.body.paths)
+            pathStorageUsageResponse <- storageUsageService.measureStorageForPaths(request.body.paths)
             _ = if (Instant.since(before) > (10 seconds)) {
               Instant.logSince(
                 before,
@@ -275,7 +275,7 @@ class DataSourceController @Inject() (
                 logger
               )
             }
-          } yield Ok(Json.toJson(PathStorageUsageResponse(reports = pathStorageReports)))
+          } yield Ok(Json.toJson(pathStorageUsageResponse))
         }
       }
     }

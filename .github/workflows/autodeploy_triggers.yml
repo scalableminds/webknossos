@@ -11,7 +11,7 @@ name: Autodeployment
 #       - trigger-autodeployment-on-ci-success depends on it and in case enabled is true then calls autodeploy.
 #   - trigger path 3: when PR is merged or closed
 #       - cleanup-deployment-on-close is called when a PR with autodeploy label is closed (that’s its if condition)
-#       - it deactivates the github deployment if necessary
+#       - it removes the dev instance via the kubernetix remove hook and deactivates the github deployment
 
 on:
   pull_request:
@@ -134,7 +134,7 @@ jobs:
 
   cleanup-deployment-on-close:
     runs-on: ubuntu-22.04
-    timeout-minutes: 5
+    timeout-minutes: 10 # the hook call itself is capped at 5 min
     if: ${{ github.event.action == 'closed' && contains(github.event.pull_request.labels.*.name, 'autodeploy') }}
     permissions:
       deployments: write
@@ -147,7 +147,20 @@ jobs:
           echo "dynamic_env=dev-${SANITIZED}" >> "$GITHUB_OUTPUT"
         env:
           HEAD_REF: ${{ github.head_ref }}
+      - name: Remove dev deployment
+        run: |
+          # The dev deployment is named after the normalized branch, i.e. the docker tag the CI pushes
+          # (every character but [A-Za-z0-9_.] becomes _), the same name the nightly removes.
+          TAG_NAME=${HEAD_REF//[^A-Za-z0-9_.]/_}
+          curl --fail-with-body --max-time 300 -X POST \
+            -H "X-Auth-Token: $AUTO_DEV_DEPLOY_TOKEN" \
+            "https://kubernetix.scm.io/hooks/remove/webknossos/dev/${TAG_NAME}?user=CI+%28autodeploy%29"
+        env:
+          AUTO_DEV_DEPLOY_TOKEN: ${{ secrets.AUTO_DEV_DEPLOY_TOKEN }}
+          HEAD_REF: ${{ github.head_ref }}
       - name: Deactivate deployment environment
+        # Also when the removal failed: the PR is closed, so it should not show an active deployment anymore.
+        if: ${{ always() }}
         uses: bobheadxi/deployments@v1.5.0
         with:
           # We only deactivate the env, not delete it, because that would require repo admin auth. Empty envs will accumulate but they are cheap.

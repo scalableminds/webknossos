@@ -369,11 +369,7 @@ class DSFullMeshService @Inject() (
         omitMissing = false
       )
       vertexQuantizationBits <- meshFileService.getVertexQuantizationBits(meshFileKey)
-      chunkInfos: WebknossosSegmentInfo <- meshFileService.listMeshChunksForSegmentsMerged(
-        meshFileKey,
-        segmentIds,
-        segmentIdsAreFromAgglomerate = fullMeshRequest.mappingName.isDefined
-      )
+      chunkInfos: WebknossosSegmentInfo <- meshFileService.listMeshChunksForSegmentsMerged(meshFileKey, segmentIds)
       selectedLod = fullMeshRequest.lod.getOrElse(0)
       allChunkRanges: List[MeshChunk] = chunkInfos.lods(selectedLod).chunks
       // Of the transform, only the scale is used

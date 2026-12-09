@@ -50,14 +50,10 @@ import com.scalableminds.webknossos.tracingstore.{TSRemoteDatastoreClient, TSRem
 import com.typesafe.scalalogging.LazyLogging
 import Box.tryo
 import com.scalableminds.webknossos.tracingstore.annotation.{UpdateAction, UpdateGroupHandling}
-import org.jgrapht.alg.flow.PushRelabelMFImpl
-import org.jgrapht.graph.{DefaultWeightedEdge, SimpleWeightedGraph}
 import play.api.libs.json.{JsObject, Json}
 
-import java.util
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.*
-import scala.jdk.CollectionConverters.CollectionHasAsScala
 
 case class FallbackDataKey(
     remoteFallbackLayer: RemoteFallbackLayer,
@@ -118,6 +114,7 @@ class EditableMappingService @Inject() (
     AlfuCache(maxCapacity = 50)
 
   private lazy val nativeBucketScanner: NativeBucketScanner = new NativeBucketScanner()
+  private lazy val nativeMinCut: NativeAgglomerateGraphMinCut = new NativeAgglomerateGraphMinCut()
 
   def infoJson(tracingId: String, editableMappingInfo: EditableMappingInfo): JsObject =
     Json.obj(
@@ -558,7 +555,6 @@ class EditableMappingService @Inject() (
       partition1: List[Long],
       partition2: List[Long]
   ): Box[List[(Long, Long)]] = {
-    // Create graph.
     val partition1Unique = partition1.distinct
     val partition2Unique = partition2.distinct
     tryo {
@@ -568,55 +564,28 @@ class EditableMappingService @Inject() (
       if (partition1Unique.isEmpty || partition2Unique.isEmpty) {
         throw new Exception("Both partitions must contain at least one segment.")
       }
-      val g = new SimpleWeightedGraph[Long, DefaultWeightedEdge](classOf[DefaultWeightedEdge])
-      agglomerateGraph.segments.foreach { segmentId =>
-        g.addVertex(segmentId)
+      val edgeCount = agglomerateGraph.edges.length
+      val edgeSources = new Array[Long](edgeCount)
+      val edgeTargets = new Array[Long](edgeCount)
+      var index = 0
+      agglomerateGraph.edges.foreach { edge =>
+        edgeSources(index) = edge.source
+        edgeTargets(index) = edge.target
+        index += 1
       }
-      agglomerateGraph.edges.zip(agglomerateGraph.affinities).foreach { case (edge, affinity) =>
-        val e = g.addEdge(edge.source, edge.target)
-        if (e == null) {
-          throw new Exception("Duplicate edge in agglomerate graph. Please check the mapping file.")
-        }
-        g.setEdgeWeight(e, affinity)
-      }
-
-      // Add artificial root nodes that will force the two given partitions to stay connected during the min-cut.
-      // Their ids must not collide with any real segment id. Since any number can be valid now, we need to find a free value.
-      val realSegmentIds = agglomerateGraph.segments.toSet
-      def freshRootId(start: Long): Long = {
-        var candidate = start
-        while (realSegmentIds.contains(candidate)) candidate -= 1
-        candidate
-      }
-      // -1L is the highest number in an unsigned long. Since the JVM doesn't have unsigned longs,
-      // -1L is used here as the starting point to search for a free root id downwards.
-      val partition1RootId = freshRootId(-1L)
-      val partition2RootId = freshRootId(partition1RootId - 1L)
-      g.addVertex(partition1RootId)
-      g.addVertex(partition2RootId)
-      partition1Unique.foreach { segmentId =>
-        val e = g.addEdge(partition1RootId, segmentId)
-        g.setEdgeWeight(e, Double.MaxValue)
-      }
-      partition2Unique.foreach { segmentId =>
-        val e = g.addEdge(partition2RootId, segmentId)
-        g.setEdgeWeight(e, Double.MaxValue)
-      }
-
-      // Perform min-cut.
-      val minCutImpl = new PushRelabelMFImpl(g)
-      minCutImpl.calculateMinCut(partition1RootId, partition2RootId)
-      val sourcePartition: util.Set[Long] = minCutImpl.getSourcePartition
-      val minCutEdges: util.Set[DefaultWeightedEdge] = minCutImpl.getCutEdges
-      minCutEdges.asScala.toList.map(e =>
-        setDirectionForCutting(g.getEdgeSource(e), g.getEdgeTarget(e), sourcePartition)
+      // The returned edges are directed so that when they are passed to the split action, the source segment keeps
+      // its agglomerate id.
+      val cut = nativeMinCut.minCut(
+        agglomerateGraph.segments.toArray,
+        edgeSources,
+        edgeTargets,
+        agglomerateGraph.affinities.toArray,
+        partition1Unique.toArray,
+        partition2Unique.toArray
       )
+      List.tabulate(cut.length / 2)(k => (cut(2 * k), cut(2 * k + 1)))
     }
   }
-
-  // the returned edges must be directed so that when they are passed to the split action, the source segment keeps its agglomerate id
-  private def setDirectionForCutting(node1: Long, node2: Long, sourcePartition: util.Set[Long]): (Long, Long) =
-    if (sourcePartition.contains(node1)) (node1, node2) else (node2, node1)
 
   private def annotateEdgesWithPositions(
       edges: List[(Long, Long)],

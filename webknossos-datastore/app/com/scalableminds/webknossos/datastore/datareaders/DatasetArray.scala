@@ -269,9 +269,10 @@ class DatasetArray(
       if (partialCopyIsNotNeededForMultiArray(shape, totalOffset, chunkIndices)) {
         for {
           chunkIndex <- chunkIndices.headOption.toFox
-          sourceChunk: MultiArray <- getSourceChunkDataWithCache(chunkIndex, useSkipTypingShortcut = true)
+          // Callers expect typed values, so the skip-typing shortcut (flat bytes) cannot be used here
+          sourceChunk: MultiArray <- getSourceChunkDataWithCache(chunkIndex)
           result <-
-            if (hasExpectedByteCount(sourceChunk, shape)) Fox.successful(sourceChunk)
+            if (util.Arrays.equals(sourceChunk.getShape, shape)) Fox.successful(sourceChunk)
             else readAsMultiArrayWithPartialCopy(shape, totalOffset, chunkIndices)
         } yield result
       } else readAsMultiArrayWithPartialCopy(shape, totalOffset, chunkIndices)
@@ -403,7 +404,6 @@ class DatasetArray(
     chunkIndices match {
       case chunkIndex :: Nil =>
         val offsetInChunk = computeOffsetInChunkIgnoringAxisOrder(chunkIndex, globalOffset)
-        shortcutPreservesByteOrder &&
         isZeroOffset(offsetInChunk) &&
         util.Arrays.equals(bufferShape, chunkShapeAtIndex(chunkIndex))
       case _ => false

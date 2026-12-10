@@ -44,7 +44,8 @@ import models.annotation.nml.{
 }
 import models.dataset.{Dataset, DatasetDAOLike}
 import com.scalableminds.util.accesscontext.DBAccessContext
-import com.scalableminds.util.box.{Empty, Failure, Full}
+import com.scalableminds.util.Msg
+import com.scalableminds.util.box.{Box, Empty, Failure, Full}
 import com.scalableminds.util.tools.Fox
 import org.apache.commons.io.output.ByteArrayOutputStream
 import org.scalatest.Assertion
@@ -513,5 +514,150 @@ class NMLUnitTestSuite extends AsyncWordSpec {
           assertParsingFailed(parseXmlBytes(xmlWithoutPosition.getBytes("UTF-8")))
         case _ => Future.successful(fail("failed to write bookmark to XML"))
       }
+  }
+
+  // Edits the written NML of dummyTracing as text and parses the result.
+  private def parseEditedXml(edit: String => String): Fox[NmlParseSuccessWithoutFile] =
+    for {
+      xmlBytes <- writeToXmlBytes(dummyTracing)
+      xml = new String(xmlBytes, "UTF-8")
+      editedXml = edit(xml)
+      _ = assert(editedXml != xml, "the edit did not change the NML")
+      parsed <- parseXmlBytes(editedXml.getBytes("UTF-8"))
+    } yield parsed
+
+  private def replaceFirstLiteral(text: String, literal: String, replacement: String): String =
+    text.replaceFirst(
+      java.util.regex.Pattern.quote(literal),
+      java.util.regex.Matcher.quoteReplacement(replacement)
+    )
+
+  private def failureMessages(box: Box[?]): List[String] = box match {
+    case Failure(msg, _, Full(chain)) => msg :: failureMessages(chain)
+    case Failure(msg, _, _)           => List(msg)
+    case _                            => Nil
+  }
+
+  "NML Parser on hand-edited XML" should {
+    "reject a DOCTYPE" in
+      parseEditedXml("<!DOCTYPE things>" + _).futureBox.map { result =>
+        assert(failureMessages(result).exists(_.contains("DOCTYPE is disallowed")))
+      }
+
+    // Rejected at its DOCTYPE already, this guards against allowing DOCTYPEs without disabling external entities.
+    "reject an external entity" in
+      parseEditedXml(xml =>
+        "<!DOCTYPE things [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]>" +
+          xml.replaceFirst("<parameters>", "<parameters>&xxe;")
+      ).futureBox.map { result =>
+        assert(failureMessages(result).exists(_.contains("DOCTYPE is disallowed")))
+      }
+
+    "reject an undeclared entity" in
+      parseEditedXml(_.replaceFirst("<parameters>", "<parameters>&xxe;")).futureBox.map { result =>
+        assert(failureMessages(result).exists(_.contains("\"xxe\" was referenced, but not declared")))
+      }
+
+    // The parser is not namespace aware, which disables XInclude, too. This guards against changing that alone.
+    "not resolve an XInclude" in
+      parseEditedXml(
+        _.replaceFirst(
+          "<parameters>",
+          "<parameters><xi:include xmlns:xi=\"http://www.w3.org/2001/XInclude\" href=\"file:///etc/passwd\" parse=\"text\"/>"
+        )
+      ).futureBox.map {
+        case Full(parsed) => assert(parsed.skeletonTracing == dummyTracing)
+        case other        => fail(other.toString)
+      }
+
+    "return Empty for an empty file" in
+      parseXmlBytes(Array.emptyByteArray).futureBox.map(result => assert(result == Empty))
+
+    "report malformed XML with its position" in
+      parseEditedXml(xml => xml.substring(0, xml.indexOf("<edge "))).futureBox.map { result =>
+        assert(failureMessages(result).exists(_.startsWith("Failed to parse NML ''. Error in Line ")))
+      }
+
+    "read nodes and edges from several <nodes> and <edges> elements of a tree, ignoring anything else in them" in
+      parseEditedXml { xml =>
+        val firstNode = """<node [^>]*/>""".r.findFirstIn(xml).getOrElse(fail("no <node> in written NML"))
+        val firstEdge = """<edge [^>]*/>""".r.findFirstIn(xml).getOrElse(fail("no <edge> in written NML"))
+        val ignored = """<!-- comment --><?pi data?><![CDATA[<node id="901"/>]]>text""" +
+          """<extra><node id="902" x="1" y="1" z="1"/></extra>"""
+        val withSplitNodes = replaceFirstLiteral(xml, firstNode, s"$firstNode$ignored</nodes>\n<nodes>$ignored")
+        replaceFirstLiteral(withSplitNodes, firstEdge, s"$firstEdge$ignored</edges><edges/><edges>")
+      }.futureBox.map {
+        case Full(parsed) => assert(parsed.skeletonTracing == dummyTracing)
+        case other        => fail(other.toString)
+      }
+
+    "ignore nodes outside of a tree's <nodes> element" in
+      parseEditedXml(
+        _.replaceFirst(
+          "<branchpoints>",
+          """<branchpoints><thing id="77"><nodes><node id="903" x="1" y="1" z="1"/></nodes></thing>"""
+        ).replaceFirst("<nodes>", """<node id="904" x="1" y="1" z="1"/><nodes>""")
+      ).futureBox.map {
+        case Full(parsed) => assert(parsed.skeletonTracing == dummyTracing)
+        case other        => fail(other.toString)
+      }
+
+    "report an invalid node id with the tree it belongs to" in
+      parseEditedXml(_.replaceFirst("<node id=\"", "<node id=\"x")).futureBox.map { result =>
+        val treeId = dummyTracing.trees.head.treeId
+        val nodeId = dummyTracing.trees.head.nodes.head.id
+        assert(
+          failureMessages(result) == List(
+            Msg.Nml.invalidElements("tree"),
+            Msg.Nml.invalidTreeElements("nodes", treeId),
+            Msg.Nml.invalidNodeId("", s"x$nodeId")
+          )
+        )
+      }
+
+    "report an invalid edge with the tree it belongs to" in
+      parseEditedXml(_.replaceFirst("<edge source=\"", "<edge source=\"x")).futureBox.map { result =>
+        val tree = dummyTracing.trees.head
+        val edge = tree.edges.head
+        assert(
+          failureMessages(result) == List(
+            Msg.Nml.invalidElements("tree"),
+            Msg.Nml.invalidTreeElements("edges", tree.treeId),
+            Msg.Nml.invalidEdge(s"x${edge.source}", edge.target.toString)
+          )
+        )
+      }
+
+    "report an invalid additional coordinate of a node" in
+      parseEditedXml(_.replaceFirst("<node ", "<node additionalCoordinate-t=\"x\" ")).futureBox.map { result =>
+        assert(
+          failureMessages(result) == List(
+            "Failed to parse NML '': java.lang.NumberFormatException: For input string: \"x\""
+          )
+        )
+      }
+  }
+
+  "NML writing and parsing" should {
+    "yield the same additional coordinates of nodes" in {
+      val tracing = dummyTracing.copy(
+        additionalAxes =
+          Seq(AdditionalAxisProto("t", 0, Vec2IntProto(0, 10)), AdditionalAxisProto("u", 1, Vec2IntProto(0, 5))),
+        editPositionAdditionalCoordinates = Seq(AdditionalCoordinateProto("t", 1), AdditionalCoordinateProto("u", 2)),
+        trees = dummyTracing.trees.map(tree =>
+          tree.copy(nodes =
+            tree.nodes.map(node =>
+              node.copy(additionalCoordinates =
+                Seq(AdditionalCoordinateProto("t", node.id % 10), AdditionalCoordinateProto("u", node.id % 5))
+              )
+            )
+          )
+        )
+      )
+      writeAndParseTracing(tracing).futureBox.map {
+        case Full(parsed) => assert(parsed.skeletonTracing == tracing)
+        case other        => fail(other.toString)
+      }
+    }
   }
 }

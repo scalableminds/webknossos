@@ -12,7 +12,7 @@ import {
   getEditableMappingForVolumeTracingId,
   getVolumeTracingById,
 } from "viewer/model/accessors/volumetracing_accessor";
-import { setMappingAction, setMappingEnabledAction } from "viewer/model/actions/settings_actions";
+import { setMappingAction } from "viewer/model/actions/settings_actions";
 import {
   type RemoveSegmentAction,
   removeSegmentAction,
@@ -118,7 +118,7 @@ export async function activateAgglomerateMappingAndWait(
 
 export function withMappingActivationConfirmation(
   originalOnClick: MenuProps["onClick"],
-  mappingName: string | null | undefined,
+  mappingName: string | undefined,
   descriptor: string,
   layerName: string | null | undefined,
   mappingInfo: ActiveMappingInfo,
@@ -128,17 +128,13 @@ export function withMappingActivationConfirmation(
   const isMappingEnabled = mappingInfo.mappingStatus === MappingStatusEnum.ENABLED;
   const enabledMappingName = isMappingEnabled ? mappingInfo.mappingName : null;
 
-  // If the mapping name is undefined, no mapping is specified. In that case never show the activation modal.
-  // In contrast, if the mapping name is null, this indicates that all mappings should be specifically disabled.
+  // If no mapping is specified, never show the activation modal.
   if (mappingName === undefined || layerName == null || mappingName === enabledMappingName) {
     return originalOnClick;
   }
 
   const actionStr = editableMapping == null ? "will" : "cannot";
-  const mappingString =
-    mappingName != null
-      ? `for the mapping "${mappingName}" which is not active. The mapping ${actionStr} be activated`
-      : `without a mapping but a mapping is active. The mapping ${actionStr} be deactivated`;
+  const mappingString = `for the mapping "${mappingName}" which is not active. The mapping ${actionStr} be activated`;
   const recommendationStr =
     editableMapping == null
       ? ""
@@ -151,21 +147,9 @@ export function withMappingActivationConfirmation(
         if (editableMapping != null) {
           return;
         }
-        if (mappingName != null) {
-          const wasActivated = await activateAgglomerateMappingAndWait(layerName, mappingName);
-          if (!wasActivated) {
-            return;
-          }
-        } else {
-          Store.dispatch(setMappingEnabledAction(layerName, false));
-          await waitForCondition(
-            () =>
-              getMappingInfo(
-                Store.getState().temporaryConfiguration.activeMappingByLayer,
-                layerName,
-              ).mappingStatus === MappingStatusEnum.DISABLED,
-            100,
-          );
+        const wasActivated = await activateAgglomerateMappingAndWait(layerName, mappingName);
+        if (!wasActivated) {
+          return;
         }
 
         if (originalOnClick) {

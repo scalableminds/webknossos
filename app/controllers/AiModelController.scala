@@ -363,13 +363,6 @@ class AiModelController @Inject() (
           dataStore
         )
         doSplitMergerEvaluation: Boolean = request.body.doSplitMergerEvaluation.getOrElse(false)
-        // The affinity threshold is passed to the worker as a regular config override. Explicit
-        // (super user) overrides of the same key take precedence.
-        affinityThresholdOverride = request.body.absoluteAffinityThreshold.map(threshold =>
-          Json.obj("tasks.segment.config.segmenter.absolute_affinity_threshold" -> threshold)
-        )
-        customConfiguration = (affinityThresholdOverride.toList ++ request.body.customConfiguration.toList)
-          .reduceOption(_ ++ _)
         commandArgs = Json.obj(
           "dataset_id" -> dataset._id,
           "organization_id" -> dataset._organization,
@@ -386,7 +379,8 @@ class AiModelController @Inject() (
           "eval_max_edge_length" -> request.body.evalMaxEdgeLength,
           "eval_sparse_tube_threshold_nm" -> request.body.evalSparseTubeThresholdNm,
           "eval_min_merger_path_length_nm" -> request.body.evalMinMergerPathLengthNm,
-          "custom_configuration" -> customConfiguration
+          "absolute_affinity_threshold" -> request.body.absoluteAffinityThreshold,
+          "custom_configuration" -> request.body.customConfiguration
         )
         modelLabel = request.body.aiModelId.map(m => s" with model $m").getOrElse("")
         creditTransactionComment = s"AI custom neuron segmentation$modelLabel for dataset ${dataset.name}"

@@ -18,8 +18,9 @@ import {
 } from "viewer/model/accessors/annotation_accessor";
 import { getSomeTracing } from "viewer/model/accessors/tracing_accessor";
 import { getActiveSegmentationTracing } from "viewer/model/accessors/volumetracing_accessor";
-import { type Action, dispatchGetNewIdAsync } from "viewer/model/actions/actions";
+import type { Action } from "viewer/model/actions/actions";
 import { addUserBoundingBoxesAction } from "viewer/model/actions/annotation_actions";
+import { dispatchGetNewIdsAsync } from "viewer/model/actions/id_reservation_actions";
 import {
   finishForwardingUpdateActionsAction,
   setVersionNumberAction,
@@ -255,10 +256,11 @@ export async function importTracingFiles(files: Array<File>, options: NmlImportO
       }
       try {
         const tracingId = getSomeTracing(Store.getState().annotation).tracingId;
-        const ids = await Promise.all(
-          userBoundingBoxes.map(() =>
-            dispatchGetNewIdAsync(Store.dispatch, tracingId, "BoundingBox"),
-          ),
+        const ids = await dispatchGetNewIdsAsync(
+          Store.dispatch,
+          tracingId,
+          "BoundingBox",
+          userBoundingBoxes.length,
         );
         return [addUserBoundingBoxesAction(userBoundingBoxes, ids), addTreesAction];
       } catch (error) {
@@ -490,10 +492,11 @@ export async function importTracingFiles(files: Array<File>, options: NmlImportO
           // other users create at the same time in live collaboration.
           let newGroupIds: number[];
           try {
-            newGroupIds = await Promise.all(
-              Array.from({ length: countSegmentGroups(volume) }, () =>
-                dispatchGetNewIdAsync(Store.dispatch, tracingId, "SegmentGroup"),
-              ),
+            newGroupIds = await dispatchGetNewIdsAsync(
+              Store.dispatch,
+              tracingId,
+              "SegmentGroup",
+              countSegmentGroups(volume),
             );
           } catch (error) {
             // In live collaboration, the ids are reserved on the server, which can fail. Skip only

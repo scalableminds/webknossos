@@ -41,7 +41,6 @@ import {
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
 import { isInSupportedValueRangeForLayer } from "../accessors/dataset_accessor";
 import { mapGroupsToGenerator } from "../accessors/skeletontracing_accessor";
-import type { SetIdReservationsAction } from "../actions/actions";
 import type {
   FinishMappingInitializationAction,
   SetMappingAction,
@@ -68,8 +67,7 @@ export type VolumeTracingReducerAction =
   | SetMappingDataAction
   | FinishMappingInitializationAction
   | SetMappingEnabledAction
-  | SetMappingNameAction
-  | SetIdReservationsAction;
+  | SetMappingNameAction;
 
 export function updateVolumeTracing(
   state: WebknossosState,

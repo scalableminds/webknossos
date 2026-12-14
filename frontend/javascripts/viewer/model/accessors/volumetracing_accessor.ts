@@ -459,10 +459,6 @@ export function getHideUnregisteredSegmentsForLayer(
   return state.localSegmentationStateByLayer[layerName]?.hideUnregisteredSegments;
 }
 
-export function getIdReservationsForSegmentationLayer(state: WebknossosState, tracingId: string) {
-  return state.localSegmentationStateByLayer[tracingId].idReservations;
-}
-
 const EMPTY_SEGMENT_JOURNAL: SegmentJournalEntry[] = [];
 export function getSegmentJournalForLayer(
   state: WebknossosState,

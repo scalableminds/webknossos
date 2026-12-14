@@ -53,6 +53,7 @@ import defaultState from "viewer/default_state";
 import type { TracingStats } from "viewer/model/accessors/annotation_accessor";
 import type { AnnotationTool, AnnotationToolId } from "viewer/model/accessors/tool_accessor";
 import type { Action } from "viewer/model/actions/actions";
+import type { ReservableIdDomain } from "viewer/model/actions/id_reservation_actions";
 import actionLoggerMiddleware from "viewer/model/helpers/action_logger_middleware";
 import overwriteActionMiddleware from "viewer/model/helpers/overwrite_action_middleware";
 import reduceReducers from "viewer/model/helpers/reduce_reducers";
@@ -736,9 +737,18 @@ export type LocalMeshesInfo =
   | Record<LayerNameAsKey, Record<BigIntAsKey, MeshInformation> | undefined>
   | undefined;
 
-// A single entry of the id reservation mechanism (see id_reservation_saga.ts). `used`
-// marks whether the id has already been assigned to a newly created item.
-export type IdReservation = { id: number; used: boolean };
+// A block of ids reserved for this tab (see id_reservation_saga.ts). The ids nextId..lastId
+// (inclusive) have not been handed out yet. domain and tracingId identify the backend counter
+// the block belongs to (tracingId is ANNOTATION_SCOPED_TRACING_ID for bookmarks). Blocks reserved
+// from the backend have a reservationId, which is needed to give back their unused ids. Locally
+// created blocks have none.
+export type IdBlock = {
+  domain: ReservableIdDomain;
+  tracingId: string;
+  nextId: number;
+  lastId: number;
+  reservationId?: string;
+};
 
 // LocalSegmentationState holds per-layer segmentation state that is not
 // persisted on the server (in contrast to the VolumeTracing which must only
@@ -772,7 +782,6 @@ export type LocalSegmentationState = {
   readonly contourTracingMode: ContourMode;
   // Stores points of the currently drawn region in layer-space coordinates.
   readonly contourList: Array<Vector3>;
-  readonly idReservations: Record<"SegmentGroup", IdReservation[]>;
   // The position of the "proofreading marker" (a cross) is stored separately.
   // In earlier versions, the anchor position of the current segment was simply used.
   // However, the anchor position can be updated by another user (in collab mode) which
@@ -790,12 +799,8 @@ export type LocalSegmentationState = {
 // in contrast to StoreAnnotation, which mirrors the persisted/synced annotation and is stashed
 // and restored during rebasing, see rebasing_sagas.ts).
 export type LocalAnnotationState = {
-  // Bounding boxes are shared/mirrored across all tracings of an annotation (see
-  // updateUserBoundingBoxes in annotation_reducer.ts), so their id reservations are
-  // tracked here on the annotation level instead of per segmentation layer.
-  readonly idReservationsForBoundingBoxes: IdReservation[];
-  // Bookmarks belong to the annotation, see ANNOTATION_SCOPED_TRACING_ID.
-  readonly idReservationsForBookmarks: IdReservation[];
+  // The id blocks of this tab for all domains and tracings, in the order they were reserved.
+  readonly idBlocks: IdBlock[];
 };
 
 export type StoreDataset = APIDataset & {

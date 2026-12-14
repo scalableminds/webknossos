@@ -114,6 +114,11 @@ object Msg {
     val notActive: String = "The annotation is not active and cannot be finished."
     val finishNotAllowed: String = "Could not access annotation to finish it."
     def reserveTooManyIds(limit: Int): String = s"Cannot reserve more than $limit ids in one request."
+    val reserveTooFewIds: String = "Must reserve at least one id."
+    val reservedIdsExhausted: String = "No more ids can be reserved, because the largest possible id was reached."
+    val reserveIdsOnlyInConcurrentMode: String =
+      "Ids can only be reserved while the annotation is in live collaboration mode. The collaboration mode was probably changed in the meantime. Please reload the page."
+    val invalidUnusedIdRange: String = "Invalid range of unused ids."
     def reservedIdsTracingIdMismatch(domain: String): String =
       s"The tracingId must be empty for annotation-scoped id domains and set for all others (domain $domain)."
     val countListableFailed: String = "Could not count listable annotations."

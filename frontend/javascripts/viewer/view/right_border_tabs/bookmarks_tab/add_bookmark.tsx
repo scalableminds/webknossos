@@ -6,8 +6,11 @@ import type { APIAnnotationBookmark } from "types/api_types";
 import { urlStateToBookmarkState } from "viewer/controller/bookmark_state";
 import UrlManager from "viewer/controller/url_manager";
 import { mayEditAnnotation } from "viewer/model/accessors/annotation_accessor";
-import { ANNOTATION_SCOPED_TRACING_ID, dispatchGetNewIdAsync } from "viewer/model/actions/actions";
 import { addBookmarkAction, type BookmarkThumbnail } from "viewer/model/actions/annotation_actions";
+import {
+  ANNOTATION_SCOPED_TRACING_ID,
+  dispatchGetNewIdAsync,
+} from "viewer/model/actions/id_reservation_actions";
 import { setBookmarkIdToFocusAction } from "viewer/model/actions/ui_actions";
 import { waitUntilRebaseFinished } from "viewer/model/helpers/rebase_helpers";
 import Store from "viewer/store";

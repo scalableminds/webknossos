@@ -18,7 +18,7 @@ vi.mock("viewer/singletons", () => ({
   },
 }));
 
-vi.mock("viewer/model/actions/actions", () => ({
+vi.mock("viewer/model/actions/id_reservation_actions", () => ({
   dispatchGetNewIdAsync: vi.fn(async () => mocks.reservedId),
 }));
 

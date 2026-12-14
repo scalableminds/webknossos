@@ -102,11 +102,7 @@ import {
   hasVolumeTracings,
   needsLocalHdf5Mapping,
 } from "viewer/model/accessors/volumetracing_accessor";
-import {
-  dispatchGetNewIdAsync,
-  restartSagaAction,
-  wkInitializedAction,
-} from "viewer/model/actions/actions";
+import { restartSagaAction, wkInitializedAction } from "viewer/model/actions/actions";
 import {
   dispatchMaybeFetchMeshFilesAsync,
   refreshMeshesAction,
@@ -117,6 +113,7 @@ import {
 } from "viewer/model/actions/annotation_actions";
 import { setLayerTransformsAction } from "viewer/model/actions/dataset_actions";
 import { setPositionAction, setRotationAction } from "viewer/model/actions/flycam_actions";
+import { dispatchGetNewIdAsync } from "viewer/model/actions/id_reservation_actions";
 import {
   disableSavingAction,
   discardSaveQueueAction,

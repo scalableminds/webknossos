@@ -1440,62 +1440,53 @@ export async function downloadAnnotation(
   await downloadWithFilename(downloadUrl);
 }
 
-export async function getIdReservationsForAnnotation(
+export async function reserveIdBlock(
   annotationId: string,
   tracingId: string,
   domain: AnnotationIdDomain,
-) {
-  const params = new URLSearchParams({ tracingId, domain });
-
-  const ids: number[] = await Request.receiveJSON(
-    `/api/annotations/${annotationId}/reservedIds?${params}`,
-  );
-  return ids;
-}
-
-export async function reserveIdsForAnnotation(
-  annotationId: string,
-  tracingId: string,
-  domain: AnnotationIdDomain,
-  numberOfIdsToReserve: number,
-  idsToRelease: number[] = [],
+  count: number,
   options: RequestOptions = {},
   retryOptions?: RetryOptions,
-): Promise<ApiResult<number[]>> {
+): Promise<ApiResult<{ firstId: number; lastId: number; reservationId: string }>> {
   /*
-   * Will reserve new ids for the specified domain.
+   * Reserves a block of `count` new ids for the specified domain. Nobody else will
+   * get these ids. Only works in live collaboration mode.
    * Invalid arguments are programming errors and are thrown instead of
    * being returned as an ApiResult.
    */
-  if (numberOfIdsToReserve <= 0) {
-    // Otherwise, the backend cannot reliably use the largest id
-    // in a domain as a starting point to generate new ids.
-    // For example:
-    // User 1 has reservations for ids 1 and 2.
-    // User 2 has reservations for ids 3 and 4 and releases
-    // these (without reserving new ones).
-    // Then, the known maximum is 2 (instead of 4).
-    throw new Error("Must reserve at least 1 id");
-  }
-  if (numberOfIdsToReserve > Constants.IDEAL_ID_BUFFER_SIZE) {
+  if (count <= 0 || count > Constants.MAX_ID_BLOCK_SIZE) {
     throw new Error(
-      `Tried to request too many ids. numberOfIdsToReserve (${numberOfIdsToReserve} > ${Constants.IDEAL_ID_BUFFER_SIZE})`,
+      `Tried to reserve an invalid number of ids: ${count} (must be between 1 and ${Constants.MAX_ID_BLOCK_SIZE}).`,
     );
   }
   return requestResult(
-    (adaptedOptions): Promise<number[]> =>
-      Request.sendJSONReceiveJSON(`/api/annotations/${annotationId}/reserveIds`, {
+    (adaptedOptions): Promise<{ firstId: number; lastId: number; reservationId: string }> =>
+      Request.sendJSONReceiveJSON(`/api/annotations/${annotationId}/reserveIdBlock`, {
         ...adaptedOptions,
-        data: {
-          domain,
-          tracingId,
-          numberOfIdsToReserve,
-          idsToRelease,
-        },
+        data: { domain, tracingId, count },
         method: "POST",
       }),
     options,
     retryOptions,
+  );
+}
+
+export type UnusedIdRange = {
+  domain: AnnotationIdDomain;
+  tracingId: string;
+  firstUnusedId: number;
+  // The last id of the block.
+  lastUnusedId: number;
+  reservationId: string;
+};
+
+// Gives back ids of reserved blocks that were never used, so they can be handed out again.
+// The backend only takes them back if nobody reserved ids after them and the reservationId of the
+// block matches. Sent via sendBeacon, because it is called when the page is being left.
+export function releaseUnusedIdsWithBeacon(annotationId: string, ranges: UnusedIdRange[]): boolean {
+  return navigator.sendBeacon(
+    `/api/annotations/${annotationId}/releaseUnusedIds`,
+    new Blob([JSON.stringify({ ranges })], { type: "application/json" }),
   );
 }
 

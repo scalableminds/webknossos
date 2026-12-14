@@ -341,8 +341,7 @@ const defaultState: WebknossosState = {
     agglomerateDiffOverlay: createEmptyAgglomerateDiffOverlay(),
   },
   localAnnotationState: {
-    idReservationsForBoundingBoxes: [],
-    idReservationsForBookmarks: [],
+    idBlocks: [],
   },
   operationContext: {
     activeOperations: [],

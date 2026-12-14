@@ -33,6 +33,9 @@ class VolumeBucketBuffer(
   private lazy val segmentRemovalsBuffer: mutable.Map[BucketPosition, Set[Long]] =
     new mutable.HashMap[BucketPosition, Set[Long]]()
 
+  // Position of the last invalidation or revalidation marker applied with this buffer (see InvalidationRefoldService).
+  var lastAppliedMarkerPosition: Option[InvalidationRefoldPlanner.StreamPosition] = None
+
   def segmentAdditions: Map[BucketPosition, Set[Long]] = segmentAdditionsBuffer.toMap
   def segmentRemovals: Map[BucketPosition, Set[Long]] = segmentRemovalsBuffer.toMap
 

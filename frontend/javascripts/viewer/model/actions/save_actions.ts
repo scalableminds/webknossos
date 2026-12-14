@@ -23,6 +23,9 @@ export type PushSaveQueueTransaction = {
 export type NotifyAboutUpdatedBucketsAction = ReturnType<typeof notifyAboutUpdatedBucketsAction>;
 export type SaveNowAction = ReturnType<typeof saveNowAction>;
 export type ShiftSaveQueueAction = ReturnType<typeof shiftSaveQueueAction>;
+export type NotifyAboutSavedTransactionsAction = ReturnType<
+  typeof notifyAboutSavedTransactionsAction
+>;
 type DiscardSaveQueueAction = ReturnType<typeof discardSaveQueueAction>;
 export type SetLastSaveTimestampAction = ReturnType<typeof setLastSaveTimestampAction>;
 export type SetVersionNumberAction = ReturnType<typeof setVersionNumberAction>;
@@ -68,6 +71,7 @@ export type SaveAction =
   | PushSaveQueueTransaction
   | SaveNowAction
   | ShiftSaveQueueAction
+  | NotifyAboutSavedTransactionsAction
   | DiscardSaveQueueAction
   | NotifyAboutUpdatedBucketsAction
   | SetLastSaveTimestampAction
@@ -116,6 +120,12 @@ export const pushSaveQueueTransactionIsolated = (
     items: [item],
     transactionId: getUid(),
   }) as const;
+
+// Tells which version each saved save queue transaction (see pushSaveQueueTransaction) got. A
+// transaction split into several save queue entries has one version. Consumed by the undo saga,
+// which refers to volume edits by their version (see invalidateUpdateActionsFromVersion).
+export const notifyAboutSavedTransactionsAction = (versionByTransactionId: Map<string, number>) =>
+  ({ type: "NOTIFY_ABOUT_SAVED_TRANSACTIONS", versionByTransactionId }) as const;
 
 export const notifyAboutUpdatedBucketsAction = (count: number) =>
   ({ type: "NOTIFY_ABOUT_UPDATED_BUCKETS", count }) as const;

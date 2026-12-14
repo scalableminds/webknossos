@@ -110,6 +110,12 @@ export type UpdateUserBoundingBoxVisibilityInVolumeTracingAction = ReturnType<
 >;
 export type UpdateBucketUpdateAction = ReturnType<typeof updateBucket>;
 export type UpdateBucketPartialUpdateAction = ReturnType<typeof updateBucketPartial>;
+export type InvalidateUpdateActionsFromVersionUpdateAction = ReturnType<
+  typeof invalidateUpdateActionsFromVersion
+>;
+export type RevalidateUpdateActionsFromVersionUpdateAction = ReturnType<
+  typeof revalidateUpdateActionsFromVersion
+>;
 export type LEGACY_UpdateSegmentGroupsUpdateAction = ReturnType<typeof LEGACY_updateSegmentGroups>;
 export type UpdateSegmentGroupsExpandedStateUpdateAction = ReturnType<
   typeof updateSegmentGroupsExpandedState
@@ -299,6 +305,8 @@ export type UpdateActionWithoutIsolationRequirement =
   | DeleteSegmentDataUpdateAction
   | UpdateBucketUpdateAction
   | UpdateBucketPartialUpdateAction
+  | InvalidateUpdateActionsFromVersionUpdateAction
+  | RevalidateUpdateActionsFromVersionUpdateAction
   | UpdateTreeVisibilityUpdateAction
   | UpdateTreeEdgesVisibilityUpdateAction
   | UpdateTreeGroupVisibilityUpdateAction
@@ -347,15 +355,6 @@ export type AddSegmentIndexUpdateAction = {
     actionTracingId: string;
   };
 };
-// Undoes the segmentation changes (updateBucketPartial actions) of exactly one earlier version
-// of this layer. See design/volume_annotation_architecture.md §7.7. Not sent by the frontend yet.
-export type InvalidateUpdateActionsFromVersionUpdateAction = {
-  name: "invalidateUpdateActionsFromVersion";
-  value: {
-    actionTracingId: string;
-    invalidatedVersion: number;
-  };
-};
 type AddServerValuesFn<T extends { value: any }> = (arg0: T) => T & {
   value: T["value"] & {
     actionTimestamp: number;
@@ -374,7 +373,6 @@ export type ServerUpdateAction = AsServerAction<
   | ImportVolumeTracingUpdateAction
   | AddSegmentIndexUpdateAction
   | CreateTracingUpdateAction
-  | InvalidateUpdateActionsFromVersionUpdateAction
 >;
 
 export function createTree(
@@ -1070,6 +1068,31 @@ export function updateBucketPartial(
       // brush strokes.
       voxelRunsBase64: runsBase64,
     },
+  } as const;
+}
+
+// Undoes the segmentation changes (the updateBucketPartial actions) of exactly one earlier version
+// of this layer, keeping all later changes. Read the name as "the update actions from version v",
+// not "from v onwards". See design/volume_annotation_architecture.md §7.7.
+export function invalidateUpdateActionsFromVersion(
+  invalidatedVersion: number,
+  actionTracingId: string,
+) {
+  return {
+    name: "invalidateUpdateActionsFromVersion",
+    value: { actionTracingId, invalidatedVersion },
+  } as const;
+}
+
+// Redoes the segmentation changes of exactly one earlier version of this layer, which were undone
+// by invalidateUpdateActionsFromVersion. For a version, the last of the two actions wins.
+export function revalidateUpdateActionsFromVersion(
+  revalidatedVersion: number,
+  actionTracingId: string,
+) {
+  return {
+    name: "revalidateUpdateActionsFromVersion",
+    value: { actionTracingId, revalidatedVersion },
   } as const;
 }
 

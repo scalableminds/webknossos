@@ -146,6 +146,7 @@ const actionNamesHelper: Record<ServerUpdateAction["name"], true> = {
   addSegmentIndex: true,
   revertToVersion: true,
   invalidateUpdateActionsFromVersion: true,
+  revalidateUpdateActionsFromVersion: true,
   addLayerToAnnotation: true,
   createTracing: true,
   deleteLayerFromAnnotation: true,
@@ -667,6 +668,204 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
       expect(unchangedVoxel).toBe(oldCellId);
     });
 
+    // The undo or redo of another user's version: its buckets are fetched again, as the backend
+    // re-folded them.
+    const markerOf = (
+      name: "invalidateUpdateActionsFromVersion" | "revalidateUpdateActionsFromVersion",
+      actionTracingId: string,
+      markedVersion: number,
+    ) =>
+      name === "invalidateUpdateActionsFromVersion"
+        ? { name, value: { actionTracingId, invalidatedVersion: markedVersion } }
+        : { name, value: { actionTracingId, revalidatedVersion: markedVersion } };
+
+    for (const name of [
+      "invalidateUpdateActionsFromVersion",
+      "revalidateUpdateActionsFromVersion",
+    ] as const) {
+      it<WebknossosTestContext>(`fetches the buckets of the marked version again for ${name} of another user`, async ({
+        api,
+        mocks,
+      }) => {
+        const oldCellId = 11;
+        const newCellId = 2;
+        const affected = [0, 0, 0] as Vector3;
+        // In the next bucket along x.
+        const unaffected = [32, 0, 0] as Vector3;
+        const layerName = api.data.getVolumeTracingLayerIds()[0];
+        vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+          createBucketResponseFunction(layerNameToElementClass, oldCellId, 5),
+        );
+        await api.data.reloadAllBuckets();
+        expect(await api.data.getDataValue(layerName, affected)).toBe(oldCellId);
+        expect(await api.data.getDataValue(layerName, unaffected)).toBe(oldCellId);
+
+        // Version 3 touched only the bucket at the origin.
+        mocks.getUpdateActionLog.mockImplementation(async () => ({
+          ok: true as const,
+          value: [
+            {
+              version: 3,
+              value: [
+                {
+                  name: "updateBucketPartial" as const,
+                  value: {
+                    actionTracingId: layerName,
+                    position: affected,
+                    additionalCoordinates: null,
+                    mag: [1, 1, 1] as Vector3,
+                    voxelRunsBase64: "",
+                    actionTimestamp: 0,
+                  },
+                },
+              ],
+            },
+          ],
+        }));
+        // The backend re-folded that bucket. As a stand-in, it answers every request with
+        // newCellId, so that only re-fetched buckets show it.
+        vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+          createBucketResponseFunction(layerNameToElementClass, newCellId, 5),
+        );
+        try {
+          const result = await incorporateActions([markerOf(name, layerName, 3)], 5);
+
+          expect(result?.success).toBe(true);
+          expect(mocks.getUpdateActionLog).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.anything(),
+            3,
+            3,
+          );
+          expect(Store.getState().annotation.version).toBe(5);
+          expect(await api.data.getDataValue(layerName, affected)).toBe(newCellId);
+          expect(await api.data.getDataValue(layerName, unaffected)).toBe(oldCellId);
+        } finally {
+          mocks.getUpdateActionLog.mockImplementation(async () => ({
+            ok: true as const,
+            value: [],
+          }));
+        }
+      });
+    }
+
+    it<WebknossosTestContext>("takes the buckets of the marked version from the incorporated batches if they contain it", async ({
+      api,
+      mocks,
+    }) => {
+      const oldCellId = 11;
+      const newCellId = 2;
+      const affected = [0, 0, 0] as Vector3;
+      const unaffected = [32, 0, 0] as Vector3;
+      const layerName = api.data.getVolumeTracingLayerIds()[0];
+      vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+        createBucketResponseFunction(layerNameToElementClass, oldCellId, 5),
+      );
+      await api.data.reloadAllBuckets();
+      expect(await api.data.getDataValue(layerName, affected)).toBe(oldCellId);
+      expect(await api.data.getDataValue(layerName, unaffected)).toBe(oldCellId);
+      vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+        createBucketResponseFunction(layerNameToElementClass, newCellId, 5),
+      );
+      mocks.getUpdateActionLog.mockClear();
+
+      // Another user painted v4 and undid it in v5, both newer than this session's version.
+      const voxelRunsBase64 = encodeBucketDiffBase64({
+        address: [0, 0, 0, 0, null],
+        runs: [{ start: 0, length: 3, value: BigInt(newCellId) }],
+      });
+      let result: ApplyingUpdatesResult | undefined;
+      await startSaga(function* () {
+        result = yield* tryToIncorporateActions(
+          [
+            {
+              version: 4,
+              value: [
+                {
+                  name: "updateBucketPartial" as const,
+                  value: {
+                    actionTracingId: layerName,
+                    position: affected,
+                    additionalCoordinates: null,
+                    mag: [1, 1, 1] as Vector3,
+                    voxelRunsBase64,
+                    actionTimestamp: 0,
+                  },
+                },
+              ],
+            },
+            {
+              version: 5,
+              value: [
+                {
+                  name: "invalidateUpdateActionsFromVersion" as const,
+                  value: { actionTracingId: layerName, invalidatedVersion: 4, actionTimestamp: 0 },
+                },
+              ],
+            },
+          ],
+          false,
+          null,
+        );
+      }).toPromise();
+
+      expect(result?.success).toBe(true);
+      expect(mocks.getUpdateActionLog).not.toHaveBeenCalled();
+      expect(await api.data.getDataValue(layerName, affected)).toBe(newCellId);
+      expect(await api.data.getDataValue(layerName, [5, 0, 0])).toBe(newCellId);
+      expect(await api.data.getDataValue(layerName, unaffected)).toBe(oldCellId);
+    });
+
+    it<WebknossosTestContext>("leaves the buckets alone for the user's own pending undo", async ({
+      api,
+      mocks,
+    }) => {
+      const oldCellId = 11;
+      const layerName = api.data.getVolumeTracingLayerIds()[0];
+      vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+        createBucketResponseFunction(layerNameToElementClass, oldCellId, 5),
+      );
+      await api.data.reloadAllBuckets();
+      expect(await api.data.getDataValue(layerName, [0, 0, 0])).toBe(oldCellId);
+      vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+        createBucketResponseFunction(layerNameToElementClass, 2, 5),
+      );
+      mocks.getUpdateActionLog.mockClear();
+
+      const result = await incorporateActions(
+        [markerOf("invalidateUpdateActionsFromVersion", layerName, 3)],
+        5,
+        true,
+      );
+
+      // The undo saga fetches them again once the undo is saved.
+      expect(result?.success).toBe(true);
+      expect(mocks.getUpdateActionLog).not.toHaveBeenCalled();
+      expect(await api.data.getDataValue(layerName, [0, 0, 0])).toBe(oldCellId);
+    });
+
+    it<WebknossosTestContext>("locks the session if the buckets of another user's undone version can't be read", async ({
+      api,
+      mocks,
+    }) => {
+      const layerName = api.data.getVolumeTracingLayerIds()[0];
+      vi.mocked(Toast.error).mockClear();
+      // The log doesn't contain the version.
+      mocks.getUpdateActionLog.mockImplementation(async () => ({ ok: true as const, value: [] }));
+
+      const result = await incorporateActions(
+        [markerOf("invalidateUpdateActionsFromVersion", layerName, 3)],
+        5,
+      );
+
+      expect(result?.success).toBe(false);
+      expect(Store.getState().annotation.isUpdatingCurrentlyAllowed).toBe(false);
+      expect(Toast.error).toHaveBeenCalledWith(
+        expect.stringContaining("undid or redid a change to the segmentation"),
+        expect.objectContaining({ sticky: true, customFooter: expect.anything() }),
+      );
+    });
+
     it<WebknossosTestContext>("evicts and reloads the affected bucket for deleteSegmentData", async ({
       api,
       mocks,
@@ -1096,27 +1295,6 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
         expect(result?.success).toBe(true);
         expect(Store.getState().annotation.isUpdatingCurrentlyAllowed).toBe(true);
         expect(Toast.error).not.toHaveBeenCalled();
-      });
-
-      it("locks the session and shows a reload toast for a foreign undo of a segmentation change", async () => {
-        const { tracingId } = Store.getState().annotation.volumes[0];
-        vi.mocked(Toast.error).mockClear();
-        const result = await incorporateActions(
-          [
-            {
-              name: "invalidateUpdateActionsFromVersion" as const,
-              value: { actionTracingId: tracingId, invalidatedVersion: 1 },
-            },
-          ],
-          2,
-        );
-
-        expect(result?.success).toBe(false);
-        expect(Store.getState().annotation.isUpdatingCurrentlyAllowed).toBe(false);
-        expect(Toast.error).toHaveBeenCalledWith(
-          expect.stringContaining("undid a change to the segmentation"),
-          expect.objectContaining({ sticky: true, customFooter: expect.anything() }),
-        );
       });
 
       it("locks the session and shows a reload toast for a foreign revert (areUnsavedChangesOfUser=false)", async () => {

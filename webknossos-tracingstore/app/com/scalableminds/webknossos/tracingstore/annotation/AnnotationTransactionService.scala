@@ -6,9 +6,9 @@ import com.scalableminds.util.time.Instant
 import com.scalableminds.util.tools.{Fox, JsonHelper}
 import com.scalableminds.webknossos.tracingstore.tracings.volume.{
   EagerUpdateBucketVolumeAction,
-  InvalidateUpdateActionsFromVersionVolumeAction,
   InvalidationRefoldService,
   LazyBucketMutatingVolumeUpdateAction,
+  UpdateActionsValidityVolumeAction,
   VolumeTracingService
 }
 import com.scalableminds.webknossos.tracingstore.tracings.{KeyValueStoreConversions, TracingDataStore, TracingId}
@@ -302,8 +302,8 @@ class AnnotationTransactionService @Inject() (
         bookmarkThumbnailActions,
         updateActionGroup.version
       )
-      _ <- stats.time("validateInvalidations")(
-        validateInvalidations(annotationId, updateActionGroup, updateActionsProcessed)
+      _ <- stats.time("validateValidityMarkers")(
+        validateValidityMarkers(annotationId, updateActionGroup, updateActionsProcessed)
       )
       _ <- applyEagerUpdateBucketActions(eagerUpdateBucketActions, annotationId, updateActionGroup.version)
       _ <- Fox.serialCombined(bookmarkThumbnailActions)(a =>
@@ -345,20 +345,20 @@ class AnnotationTransactionService @Inject() (
       }
     } yield ()
 
-  // An invalid invalidation stored in annotationUpdates would make every later materialization fail.
-  private def validateInvalidations(
+  // An invalid invalidation or revalidation marker stored in annotationUpdates would make every later materialization fail.
+  private def validateValidityMarkers(
       annotationId: ObjectId,
       updateActionGroup: UpdateActionGroup,
       updateActionsProcessed: List[UpdateAction]
   )(using ec: ExecutionContext, tc: TokenContext): Fox[Unit] = {
-    val invalidatedTracingIds = updateActionsProcessed.collect {
-      case a: InvalidateUpdateActionsFromVersionVolumeAction => a.actionTracingId
+    val markedTracingIds = updateActionsProcessed.collect { case a: UpdateActionsValidityVolumeAction =>
+      a.actionTracingId
     }.toSet
-    if (invalidatedTracingIds.isEmpty) Fox.successful(())
+    if (markedTracingIds.isEmpty) Fox.successful(())
     else
       for {
-        _ <- annotationService.assertCanApplyInvalidations(annotationId, invalidatedTracingIds)
-        _ <- invalidationRefoldService.validateInvalidations(annotationId, updateActionGroup, updateActionsProcessed)
+        _ <- annotationService.assertCanApplyValidityMarkers(annotationId, markedTracingIds)
+        _ <- invalidationRefoldService.validateMarkers(annotationId, updateActionGroup, updateActionsProcessed)
       } yield ()
   }
 

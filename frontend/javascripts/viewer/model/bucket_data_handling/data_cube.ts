@@ -464,6 +464,23 @@ class DataCube {
     this.removeBucketsIf(() => true);
   }
 
+  /**
+   * Discards the data of the given buckets, because an earlier version's partial updates were
+   * undone or redone (see DataBucket.discardDataForRefetch). This doesn't request them again:
+   * they are fetched the next time they are needed, e.g. after the caller refreshes the layer's
+   * rendering. Buckets that aren't in the cube get the new data anyway. Requests in flight are
+   * aborted, as they may predate the change.
+   * The version a request reads is looked up when it is sent, so the annotation version must
+   * already include the change once the buckets are requested again.
+   */
+  discardBucketsForRefetch(addresses: Iterable<BucketAddress>): void {
+    this.pullQueue.abortRequests();
+    for (const address of addresses) {
+      const bucket = this.getBucket(address);
+      if (bucket.type === "data") bucket.discardDataForRefetch();
+    }
+  }
+
   removeBucketsIf(predicateFn: (bucket: DataBucket) => boolean): void {
     // This method is always called in the context of reloading data.
     // All callers should ensure a saved state. This is encapsulated in the

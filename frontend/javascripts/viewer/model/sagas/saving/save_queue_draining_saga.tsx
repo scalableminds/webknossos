@@ -27,6 +27,7 @@ import {
 } from "viewer/model/actions/operation_context_actions";
 import {
   dispatchEnsureHasNewestVersionAsync,
+  notifyAboutSavedTransactionsAction,
   type SaveNowAction,
   setHasSaveErrorAction,
   setLastSaveTimestampAction,
@@ -288,6 +289,12 @@ export function* sendSaveRequestToServer(
       yield* put(setLastSaveTimestampAction());
       yield* put(shiftSaveQueueAction(saveQueue.length));
       yield* setSavedBookmarkVersions(compactedSaveQueue);
+
+      yield* put(
+        notifyAboutSavedTransactionsAction(
+          new Map(compactedSaveQueue.map((entry) => [entry.transactionId, entry.version])),
+        ),
+      );
 
       try {
         yield* call(markBucketsAsNotDirty, compactedSaveQueue);

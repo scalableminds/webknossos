@@ -216,9 +216,9 @@ class TSAnnotationService @Inject() (
         Fox.failure("Received updateVolumeBucketDataHasChanged action with value=false, which is not allowed.")
       case a: UpdateBucketPartialVolumeAction =>
         annotationWithTracings.applyUpdateBucketPartialVolumeAction(a)
-      case a: InvalidateUpdateActionsFromVersionVolumeAction =>
-        applyInvalidation(annotationId, annotationWithTracings, a, targetVersion) ?~>
-          s"Failed to invalidate the update actions of v${a.invalidatedVersion}."
+      case a: UpdateActionsValidityVolumeAction =>
+        applyValidityMarker(annotationId, annotationWithTracings, a, targetVersion) ?~>
+          s"Failed to apply the ${InvalidationRefoldPlanner.markerName(a)} for v${a.markedVersion}."
       case a: DeleteSegmentDataVolumeAction =>
         applyDeleteSegmentDataVolumeAction(annotationId, annotationWithTracings, a, targetVersion) ?~>
           "Failed to delete segment data."
@@ -506,39 +506,42 @@ class TSAnnotationService @Inject() (
     } yield annotationWithTracings
 
   /*
-   * Invalidations are applied by re-folding the layer's buckets in its bucket buffer, which only exists for persisted
-   * volume layers without an editable mapping. Checked when saving, on the newest version before the invalidations
-   * (InvalidationRefoldPlanner.validate covers changes between the invalidated version and the invalidation).
+   * Markers (invalidation and revalidation markers) are applied by re-folding the layer's buckets in its bucket buffer,
+   * which only exists for persisted volume layers without an editable mapping. Checked when saving, on the newest
+   * version before the markers (InvalidationRefoldPlanner.validate covers changes between the marked version and the
+   * marker).
    */
-  def assertCanApplyInvalidations(annotationId: ObjectId, tracingIds: Set[String])(using
+  def assertCanApplyValidityMarkers(annotationId: ObjectId, tracingIds: Set[String])(using
       ec: ExecutionContext,
       tc: TokenContext
   ): Fox[Unit] =
     for {
       isTemporaryAnnotation <- temporaryTracingService.isTemporaryAnnotation(annotationId)
-      _ <- Fox.fromBool(!isTemporaryAnnotation) ?~> "Cannot invalidate update actions of temporary annotations."
+      _ <- Fox.fromBool(
+        !isTemporaryAnnotation
+      ) ?~> "Cannot invalidate or revalidate update actions of temporary annotations."
       annotation <- getWithTracings(annotationId, None)
       _ <- Fox.serialCombined(tracingIds.toSeq) { tracingId =>
         for {
           tracing <- annotation.getVolume(tracingId).toFox ?~>
-            s"Cannot invalidate update actions: no volume layer $tracingId."
+            s"Cannot invalidate or revalidate update actions: no volume layer $tracingId."
           _ <- Fox.fromBool(!tracing.getHasEditableMapping) ?~>
-            s"Cannot invalidate update actions of volume layer $tracingId, it has an editable mapping."
+            s"Cannot invalidate or revalidate update actions of volume layer $tracingId, it has an editable mapping."
         } yield ()
       }
     } yield ()
 
-  private def applyInvalidation(
+  private def applyValidityMarker(
       annotationId: ObjectId,
       annotationWithTracings: AnnotationWithTracings,
-      action: InvalidateUpdateActionsFromVersionVolumeAction,
+      action: UpdateActionsValidityVolumeAction,
       targetVersion: Long
   )(using ec: ExecutionContext): Fox[AnnotationWithTracings] =
     for {
       _ <- annotationWithTracings.getVolume(action.actionTracingId).toFox
       bucketBuffer <- annotationWithTracings.volumeBucketBuffersByTracingId.get(action.actionTracingId).toFox ?~>
-        "Cannot invalidate update actions of volume layers with an editable mapping."
-      _ <- invalidationRefoldService.applyInvalidation(
+        "Cannot invalidate or revalidate update actions of volume layers with an editable mapping."
+      _ <- invalidationRefoldService.applyMarker(
         annotationId,
         bucketBuffer,
         action,

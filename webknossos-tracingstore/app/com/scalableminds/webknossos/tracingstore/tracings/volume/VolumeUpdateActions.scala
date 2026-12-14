@@ -996,20 +996,46 @@ case class UpdateBucketPartialVolumeAction(
 }
 
 /*
- * Invalidation marker: from the version this action is stored at (T) on, the updateBucketPartial actions of exactly
- * invalidatedVersion (for this tracing) are skipped. Versions before and after it still apply.
- * Read the name as "the update actions from version v", not "from v onwards".
+ * Markers that change whether the updateBucketPartial actions of exactly one earlier version (markedVersion, for this
+ * tracing) apply, from the version the marker is stored at (T) on. For a version, the last marker wins.
+ * Read the names as "the update actions from version v", not "from v onwards".
  * Only bucket data is affected, for all mags. Other actions of that version (e.g. segment list updates) are not.
  * Applied by re-folding the affected buckets from an older base, see InvalidationRefoldPlanner.
  */
+sealed trait UpdateActionsValidityVolumeAction
+    extends LazyBucketMutatingVolumeUpdateAction
+    with ApplyImmediatelyUpdateAction {
+  def actionTracingId: String
+  def markedVersion: Long
+}
+
+// Invalidation marker (undo): from T on, the updateBucketPartial actions of invalidatedVersion are skipped.
 case class InvalidateUpdateActionsFromVersionVolumeAction(
     actionTracingId: String,
     invalidatedVersion: Long,
     actionTimestamp: Option[Long] = None,
     actionAuthorId: Option[ObjectId] = None,
     info: Option[String] = None
-) extends LazyBucketMutatingVolumeUpdateAction
-    with ApplyImmediatelyUpdateAction derives JsonAutoFormat {
+) extends UpdateActionsValidityVolumeAction derives JsonAutoFormat {
+  override def markedVersion: Long = invalidatedVersion
+  override def withTimestamp(timestamp: Long): VolumeUpdateAction = this.copy(actionTimestamp = Some(timestamp))
+  override def withAuthorId(authorId: Option[ObjectId]): VolumeUpdateAction =
+    this.copy(actionAuthorId = authorId)
+  override def withInfo(info: Option[String]): UpdateAction = this.copy(info = info)
+  override def withActionTracingId(newTracingId: String): LayerUpdateAction =
+    this.copy(actionTracingId = newTracingId)
+}
+
+// Revalidation marker (redo): from T on, the updateBucketPartial actions of revalidatedVersion, which were invalidated,
+// apply again.
+case class RevalidateUpdateActionsFromVersionVolumeAction(
+    actionTracingId: String,
+    revalidatedVersion: Long,
+    actionTimestamp: Option[Long] = None,
+    actionAuthorId: Option[ObjectId] = None,
+    info: Option[String] = None
+) extends UpdateActionsValidityVolumeAction derives JsonAutoFormat {
+  override def markedVersion: Long = revalidatedVersion
   override def withTimestamp(timestamp: Long): VolumeUpdateAction = this.copy(actionTimestamp = Some(timestamp))
   override def withAuthorId(authorId: Option[ObjectId]): VolumeUpdateAction =
     this.copy(actionAuthorId = authorId)

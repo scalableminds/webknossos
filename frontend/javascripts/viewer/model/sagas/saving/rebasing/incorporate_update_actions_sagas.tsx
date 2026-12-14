@@ -1,9 +1,11 @@
+import { getUpdateActionLog } from "admin/rest_api";
 import { Button } from "antd";
 import Toast from "libs/toast";
 import { getUid } from "libs/uid_generator";
 import { addToNestedMap } from "libs/utils";
 import { actionChannel, call, put } from "typed-redux-saga";
 import type { APIUpdateActionBatch, APIViewport } from "types/api_types";
+import type { BucketAddress } from "viewer/constants";
 import { getSegmentationLayerByName } from "viewer/model/accessors/dataset_accessor";
 import {
   getAllLoadedMeshes,
@@ -101,6 +103,38 @@ function failed(failure: RebasingFailure): ApplyingUpdatesResult {
 // users. The caller removes and reloads them after the actions were applied. Pass null if the
 // meshes do not need to be refreshed, e.g. for the user's own actions, because the proofreading
 // saga reloads those meshes itself.
+// The buckets (of all mags) that the updateBucketPartial actions of the given version touched in
+// the given layer. Taken from the given batches if they contain that version (the marked version
+// was saved after this session's version), otherwise read from the backend. Null if they can't be
+// read. Keeping recent versions' bucket addresses in memory would avoid the request in most cases
+// (see https://github.com/scalableminds/webknossos/issues/10457).
+function* getBucketAddressesOfVersion(
+  tracingId: string,
+  version: number,
+  knownBatches: APIUpdateActionBatch[],
+): Saga<BucketAddress[] | null> {
+  let batch = knownBatches.find((knownBatch) => knownBatch.version === version);
+  if (batch == null) {
+    const tracingStoreUrl = yield* select((state) => state.annotation.tracingStore.url);
+    const annotationId = yield* select((state) => state.annotation.annotationId);
+    // Not truncated: the truncated log keeps only one bucket action per version.
+    const result = yield* call(getUpdateActionLog, tracingStoreUrl, annotationId, version, version);
+    if (!result.ok || result.value.length === 0 || result.value[0].version !== version) return null;
+    batch = result.value[0];
+  }
+  return batch.value.flatMap((action) =>
+    action.name === "updateBucketPartial" && action.value.actionTracingId === tracingId
+      ? [
+          globalPositionToBucketPositionWithMag(
+            action.value.position,
+            action.value.mag,
+            action.value.additionalCoordinates,
+          ),
+        ]
+      : [],
+  );
+}
+
 export function* tryToIncorporateActions(
   newerActions: APIUpdateActionBatch[],
   areUnsavedChangesOfUser: boolean,
@@ -112,7 +146,18 @@ export function* tryToIncorporateActions(
   // in the store annotation. Also, it only needs to happen once (instead of
   // per action).
   const refreshLayerFunctionByTracing: Record<string, () => unknown> = {};
+  // Buckets whose backend content changed because another user undid or redid one of their
+  // earlier versions (see invalidateUpdateActionsFromVersion). They are fetched again once
+  // the annotation version includes the change.
+  const bucketsToRefetchByTracing: Map<string, BucketAddress[]> = new Map();
   function* finalize() {
+    for (const [tracingId, addresses] of bucketsToRefetchByTracing) {
+      Model.getCubeByLayerName(tracingId).discardBucketsForRefetch(addresses);
+      const dataLayer = Model.getLayerByName(tracingId);
+      refreshLayerFunctionByTracing[tracingId] = () => {
+        dataLayer.layerRenderingManager.refresh();
+      };
+    }
     for (const fn of Object.values(refreshLayerFunctionByTracing)) {
       yield* call(fn);
     }
@@ -485,21 +530,50 @@ export function* tryToIncorporateActions(
           });
         }
 
-        case "invalidateUpdateActionsFromVersion": {
-          // Applying another user's undo locally (refetching or re-folding the affected buckets)
-          // is not implemented yet. Until then, lock out further local edits, so that none are
-          // made on stale data, and ask this session to reload.
-          yield* call(
-            lockAnnotationAndShowReloadToast,
-            SEGMENTATION_UNDONE_TOAST_KEY,
-            "Another user just undid a change to the segmentation of this annotation. Your local " +
-              "session is now out of sync and further changes can no longer be saved. Please reload the page.",
+        case "invalidateUpdateActionsFromVersion":
+        case "revalidateUpdateActionsFromVersion": {
+          if (areUnsavedChangesOfUser) {
+            // The user's own pending undo or redo, re-applied during rebasing. The backend
+            // re-folds the affected buckets when it is saved, and the undo saga fetches them
+            // again afterwards.
+            break;
+          }
+          // Another user undid or redid one of their earlier versions (or the user did, in
+          // another tab). The backend re-folded the buckets that version touched, which
+          // can't be done locally without the content before that version. So they are
+          // fetched again.
+          const { actionTracingId } = action.value;
+          const markedVersion =
+            action.name === "invalidateUpdateActionsFromVersion"
+              ? action.value.invalidatedVersion
+              : action.value.revalidatedVersion;
+          const addresses = yield* call(
+            getBucketAddressesOfVersion,
+            actionTracingId,
+            markedVersion,
+            newerActions,
           );
-          yield* call(finalize);
-          return failed({
-            reason: "Segmentation change was undone by another user",
-            isExpected: true,
-          });
+          if (addresses == null) {
+            // Without the buckets, lock out further local edits, so that none are made on
+            // stale data, and ask this session to reload.
+            yield* call(
+              lockAnnotationAndShowReloadToast,
+              SEGMENTATION_UNDONE_TOAST_KEY,
+              "Another user just undid or redid a change to the segmentation of this annotation. Your local " +
+                "session is now out of sync and further changes can no longer be saved. Please reload the page.",
+            );
+            yield* call(finalize);
+            return failed({
+              reason: "Segmentation change was undone or redone by another user",
+              isExpected: true,
+              details: { markedVersion },
+            });
+          }
+          bucketsToRefetchByTracing.set(actionTracingId, [
+            ...(bucketsToRefetchByTracing.get(actionTracingId) ?? []),
+            ...addresses,
+          ]);
+          break;
         }
 
         /*

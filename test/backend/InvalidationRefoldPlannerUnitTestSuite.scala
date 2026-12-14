@@ -17,6 +17,8 @@ import com.scalableminds.webknossos.tracingstore.tracings.volume.{
   DeleteSegmentDataVolumeAction,
   EagerUpdateBucketVolumeAction,
   InvalidateUpdateActionsFromVersionVolumeAction,
+  RevalidateUpdateActionsFromVersionVolumeAction,
+  UpdateActionsValidityVolumeAction,
   UpdateBucketPartialVolumeAction,
   UpdateMappingNameVolumeAction
 }
@@ -50,6 +52,9 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
   private def invalidationMarker(invalidatedVersion: Long, tracing: String = tracingId) =
     InvalidateUpdateActionsFromVersionVolumeAction(tracing, invalidatedVersion)
 
+  private def revalidationMarker(revalidatedVersion: Long, tracing: String = tracingId) =
+    RevalidateUpdateActionsFromVersionVolumeAction(tracing, revalidatedVersion)
+
   private def eager(position: Vec3Int) =
     EagerUpdateBucketVolumeAction(position, 32, mag1, None, None, tracingId)
 
@@ -62,7 +67,7 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
 
   /*
    * Reference semantics, independent of the planner: the steps that make up content(b, X) for a fold from empty,
-   * where X is the stream position (inclusive) and inv(X) are the versions named by invalidation markers up to X.
+   * where X is the stream position (inclusive) and inv(X) are the versions whose last marker up to X invalidates them.
    */
   private def definitionalContent(
       groups: Seq[(Long, Seq[UpdateAction])],
@@ -73,9 +78,11 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
       actions.zipWithIndex.map { case (a, i) => (StreamPosition(v, i), a) }
     }
     val upToX = positioned.filter { case (p, _) => StreamPosition.ordering.lteq(p, upTo) }
-    val inv = upToX.collect { case (_, t: InvalidateUpdateActionsFromVersionVolumeAction) =>
-      t.invalidatedVersion
-    }.toSet
+    val inv = upToX.collect { case (_, m: UpdateActionsValidityVolumeAction) =>
+      (m.markedVersion, m.isInstanceOf[InvalidateUpdateActionsFromVersionVolumeAction])
+    }.foldLeft(Map.empty[Long, Boolean]) { case (last, (version, invalidates)) => last.updated(version, invalidates) }
+      .collect { case (version, true) => version }
+      .toSet
     upToX.collect {
       case (p, a: UpdateBucketPartialVolumeAction) if a.bucketPosition == bucket && !inv.contains(p.version) =>
         a.voxelRunsBase64
@@ -87,17 +94,16 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
 
   /*
    * Plans like InvalidationRefoldService does, with the materialized bucket states given as the set of versions S at
-   * which bucket b has a materialization (content(b, S)). Returns the planned content of b after the invalidation
-   * marker.
+   * which bucket b has a materialization (content(b, S)). Returns the planned content of b after the marker.
    */
   private def plannedContent(
       groups: Seq[(Long, Seq[UpdateAction])],
       bucket: BucketPosition,
-      invalidationMarkerPosition: StreamPosition,
-      invalidatedVersion: Long,
+      markerPosition: StreamPosition,
+      markedVersion: Long,
       materializedVersions: Set[Long]
   ): (Long, Seq[String]) = {
-    val allMarkers = invalidationMarkers(groups, tracingId, invalidationMarkerPosition)
+    val allMarkers = markers(groups, tracingId, markerPosition)
     def touchesBucket(w: Long) = touches(groups.find(_._1 == w).map(_._2).getOrElse(Seq.empty), tracingId, bucket)
     def baseAt(point: Long): Long = {
       val s = materializedVersions.filter(_ <= point).maxOption.getOrElse(0L)
@@ -106,9 +112,9 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
         case None             => s
       }
     }
-    val base = baseAt(invalidatedVersion - 1)
+    val base = baseAt(markedVersion - 1)
     val baseContent = definitionalContent(groups, bucket, endOf(base))
-    (base, baseContent ++ tags(refoldSteps(groups, tracingId, bucket, base, invalidationMarkerPosition)))
+    (base, baseContent ++ tags(refoldSteps(groups, tracingId, bucket, base, markerPosition)))
   }
 
   "refoldSteps and backtrackTo" should {
@@ -165,12 +171,12 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
     }
 
     "not backtrack from a base older than the invalidated version" in {
-      val m = invalidationMarkers(goalGroups, tracingId, StreamPosition(8, 0))
+      val m = markers(goalGroups, tracingId, StreamPosition(8, 0))
       assert(backtrackTo(5, m, _ => true).isEmpty)
     }
 
     "backtrack from a base that folded the invalidated version" in {
-      val m = invalidationMarkers(goalGroups, tracingId, StreamPosition(8, 0))
+      val m = markers(goalGroups, tracingId, StreamPosition(8, 0))
       assert(backtrackTo(7, m, _ => true).contains(5L))
       // Version 6 did not touch this bucket, so the base stays usable.
       assert(backtrackTo(7, m, _ => false).isEmpty)
@@ -188,7 +194,7 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
         7L -> Seq(invalidationMarker(2))
       )
       val invalidationMarkerPosition = StreamPosition(7, 0)
-      val m = invalidationMarkers(groups, tracingId, invalidationMarkerPosition)
+      val m = markers(groups, tracingId, invalidationMarkerPosition)
       // Materialized at 4 (folded 2 and 3): the invalidation marker at 5 for 3 forces a backtrack to 2, the one at 7
       // for 2 to 1.
       assert(backtrackTo(4, m, _ => true).contains(1L))
@@ -207,7 +213,7 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
         2L -> Seq(stroke("v2", bucketC)),
         3L -> Seq(invalidationMarker(1, tracing = otherTracingId), invalidationMarker(2), invalidationMarker(1))
       )
-      val m = invalidationMarkers(groups, tracingId, StreamPosition(3, 1))
+      val m = markers(groups, tracingId, StreamPosition(3, 1))
       assert(m == Seq(InvalidationMarker(StreamPosition(3, 1), 2)))
       assert(tags(refoldSteps(groups, tracingId, bucketPosition(bucketC), 1, StreamPosition(3, 1))) == Seq())
       assert(tags(refoldSteps(groups, tracingId, bucketPosition(bucketC), 0, StreamPosition(3, 1))) == Seq("v1"))
@@ -262,6 +268,64 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
       )
     }
 
+    "apply a revalidated version again, also across other edits" in {
+      val groups: Seq[(Long, Seq[UpdateAction])] = Seq(
+        1L -> Seq(stroke("v1", bucketC)),
+        2L -> Seq(stroke("v2", bucketC)),
+        3L -> Seq(invalidationMarker(2)),
+        4L -> Seq(stroke("v4", bucketC, author = bob)),
+        5L -> Seq(revalidationMarker(2))
+      )
+      val revalidationPosition = StreamPosition(5, 0)
+      assert(tags(refoldSteps(groups, tracingId, bucketPosition(bucketC), 1, revalidationPosition)) == Seq("v2", "v4"))
+      val m = markers(groups, tracingId, revalidationPosition)
+      assert(m == Seq(InvalidationMarker(StreamPosition(3, 0), 2), RevalidationMarker(revalidationPosition, 2)))
+      // A base materialized while v2 was invalidated lacks it, so it is not usable.
+      assert(backtrackTo(4, m, _ => true).contains(1L))
+      assert(backtrackTo(3, m, _ => true).contains(1L))
+      assert(backtrackTo(1, m, _ => true).isEmpty)
+      // Before the revalidation, v2 is still skipped.
+      assert(tags(refoldSteps(groups, tracingId, bucketPosition(bucketC), 1, StreamPosition(4, 0))) == Seq("v4"))
+    }
+
+    "let the last marker of a version win when undoing and redoing repeatedly" in {
+      val groups: Seq[(Long, Seq[UpdateAction])] = Seq(
+        1L -> Seq(stroke("v1", bucketC)),
+        2L -> Seq(invalidationMarker(1)),
+        3L -> Seq(revalidationMarker(1), invalidationMarker(1)),
+        4L -> Seq(revalidationMarker(1))
+      )
+      assert(tags(refoldSteps(groups, tracingId, bucketPosition(bucketC), 0, StreamPosition(3, 1))) == Seq())
+      assert(tags(refoldSteps(groups, tracingId, bucketPosition(bucketC), 0, StreamPosition(3, 0))) == Seq("v1"))
+      assert(tags(refoldSteps(groups, tracingId, bucketPosition(bucketC), 0, StreamPosition(4, 0))) == Seq("v1"))
+    }
+
+    "match the definition of content(b, X) for every choice of materialized versions, with revalidations" in {
+      val groups: Seq[(Long, Seq[UpdateAction])] = Seq(
+        1L -> Seq(stroke("v1", bucketC)),
+        2L -> Seq(stroke("v2", bucketC), stroke("v2a", bucketA)),
+        3L -> Seq(stroke("v3", bucketA)),
+        4L -> Seq(invalidationMarker(2), stroke("v4", bucketC)),
+        5L -> Seq(stroke("v5", bucketC, author = bob), deleteSegment(1)),
+        6L -> Seq(invalidationMarker(3)),
+        7L -> Seq(revalidationMarker(2), stroke("v7", bucketA)),
+        8L -> Seq(stroke("v8", bucketC)),
+        9L -> Seq(stroke("v9-before", bucketA), revalidationMarker(3), stroke("v9-after", bucketC))
+      )
+      for {
+        (markerPosition, markedVersion) <- Seq((StreamPosition(7, 0), 2L), (StreamPosition(9, 1), 3L))
+        bucket <- Seq(bucketA, bucketC).map(bucketPosition(_))
+        materialized <- (1L until markerPosition.version).toSet.subsets()
+      } {
+        val (base, planned) = plannedContent(groups, bucket, markerPosition, markedVersion, materialized)
+        assert(base < markedVersion)
+        assert(
+          planned == definitionalContent(groups, bucket, markerPosition),
+          s"marker at $markerPosition, bucket $bucket, materialized at ${materialized.toSeq.sorted}, base $base"
+        )
+      }
+    }
+
     "match the definition of content(b, X) for every choice of materialized versions" in {
       val groups: Seq[(Long, Seq[UpdateAction])] = Seq(
         1L -> Seq(stroke("v1", bucketC)),
@@ -302,13 +366,13 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
 
     def validateAt(
         t: StreamPosition,
-        invalidationMarkerAction: InvalidateUpdateActionsFromVersionVolumeAction,
+        markerAction: UpdateActionsValidityVolumeAction,
         groupT: Seq[UpdateAction],
         author: Option[ObjectId] = Some(me),
         earlierGroups: Seq[(Long, Seq[UpdateAction])] = groups,
         earliestAccessibleVersion: Long = 0
     ): Box[Unit] =
-      validate(invalidationMarkerAction, t, author, earliestAccessibleVersion, earlierGroups :+ (t.version -> groupT))
+      validate(markerAction, t, author, earliestAccessibleVersion, earlierGroups :+ (t.version -> groupT))
 
     "accept an invalidation marker for an own stroke with later partial edits in between" in
       assert(validateAt(StreamPosition(7, 0), invalidationMarker(4), Seq(invalidationMarker(4))) == Full(()))
@@ -381,12 +445,12 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
       assert(validateAt(StreamPosition(7, 0), invalidationMarker(7), Seq(invalidationMarker(7))).isInstanceOf[Failure])
       assert(validateAt(StreamPosition(7, 0), invalidationMarker(8), Seq(invalidationMarker(8))).isInstanceOf[Failure])
       val farGroups = Seq(4L -> Seq(stroke("v4", bucketC)))
-      val farT = StreamPosition(4 + maxInvalidationDistance + 1, 0)
+      val farT = StreamPosition(4 + maxMarkerDistance + 1, 0)
       assert(
         validateAt(farT, invalidationMarker(4), Seq(invalidationMarker(4)), earlierGroups = farGroups)
           .isInstanceOf[Failure]
       )
-      val nearT = StreamPosition(4 + maxInvalidationDistance, 0)
+      val nearT = StreamPosition(4 + maxMarkerDistance, 0)
       assert(
         validateAt(nearT, invalidationMarker(4), Seq(invalidationMarker(4)), earlierGroups = farGroups) == Full(())
       )
@@ -443,6 +507,68 @@ class InvalidationRefoldPlannerUnitTestSuite extends AnyWordSpec {
           author = Some(bob),
           earlierGroups = withInvalidationMarker
         ) == Full(())
+      )
+    }
+
+    "accept a revalidation of an own invalidated version only" in {
+      val withInvalidationMarker = groups :+ (7L -> Seq(invalidationMarker(4)))
+      assert(
+        validateAt(
+          StreamPosition(8, 0),
+          revalidationMarker(4),
+          Seq(revalidationMarker(4)),
+          earlierGroups = withInvalidationMarker
+        ) ==
+          Full(())
+      )
+      // Not invalidated.
+      assert(validateAt(StreamPosition(7, 0), revalidationMarker(4), Seq(revalidationMarker(4))).isInstanceOf[Failure])
+      // Another user's version.
+      val withBobsInvalidationMarker = groups :+ (7L -> Seq(invalidationMarker(6)))
+      assert(
+        validateAt(
+          StreamPosition(8, 0),
+          revalidationMarker(6),
+          Seq(revalidationMarker(6)),
+          earlierGroups = withBobsInvalidationMarker
+        ).isInstanceOf[Failure]
+      )
+      // Already revalidated.
+      val withRevalidation = withInvalidationMarker :+ (8L -> Seq(revalidationMarker(4)))
+      assert(
+        validateAt(
+          StreamPosition(9, 0),
+          revalidationMarker(4),
+          Seq(revalidationMarker(4)),
+          earlierGroups = withRevalidation
+        ).isInstanceOf[Failure]
+      )
+      // Invalidating it again is fine, also within one group.
+      assert(
+        validateAt(
+          StreamPosition(9, 0),
+          invalidationMarker(4),
+          Seq(invalidationMarker(4)),
+          earlierGroups = withRevalidation
+        ) == Full(())
+      )
+      assert(
+        validateAt(
+          StreamPosition(8, 1),
+          invalidationMarker(4),
+          Seq(revalidationMarker(4), invalidationMarker(4)),
+          earlierGroups = withInvalidationMarker
+        )
+          == Full(())
+      )
+      // A version that contains a revalidation can't be invalidated.
+      assert(
+        validateAt(
+          StreamPosition(9, 0),
+          invalidationMarker(8),
+          Seq(invalidationMarker(8)),
+          earlierGroups = withRevalidation
+        ).isInstanceOf[Failure]
       )
     }
 

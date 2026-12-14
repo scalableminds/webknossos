@@ -11,31 +11,32 @@ import com.scalableminds.webknossos.tracingstore.annotation.{
 }
 
 /*
- * Pure planning logic for invalidateUpdateActionsFromVersion (invalidation markers), no IO.
+ * Pure planning logic for invalidateUpdateActionsFromVersion (invalidation markers) and
+ * revalidateUpdateActionsFromVersion (revalidation markers), no IO. Both are markers (UpdateActionsValidityVolumeAction).
  *
  * An invalidation marker stored at version T for version v makes the updateBucketPartial actions of v (for this
- * tracing) skipped from T on. Applying it means re-folding, i.e. recomputing the content of each bucket that v touched
- * from an older state:
+ * tracing) skipped from T on, and a revalidation marker makes them apply again. For a version, the last marker wins.
+ * Applying a marker means re-folding, i.e. recomputing the content of each bucket that v touched from an older state:
  *   1. Find a usable starting state ("base") at or before v − 1. Its version counts as the newer of the bucket's newest
  *      stored entry and the newest annotation materialization, which keeps the replay short. A bucket without a stored
  *      entry starts from fallback data, or empty.
- *   2. If a later invalidation marker names a version that is already folded into this base and touched this bucket,
- *      the base still contains that version's actions, so go back further (backtrack).
- *   3. Replay the bucket's updateBucketPartial and deleteSegmentData actions from the base up to the invalidation
- *      marker, and skip every version invalidated in that range.
+ *   2. If a later marker names a version that is already folded into this base and touched this bucket, the base
+ *      doesn't reflect that marker, so go back further (backtrack).
+ *   3. Replay the bucket's updateBucketPartial and deleteSegmentData actions from the base up to the marker, and skip
+ *      every version whose last marker in that range invalidates it.
  *   4. Write the result through the VolumeBucketBuffer, so that the segment index changes are derived exactly.
  * InvalidationRefoldService does the reading for these steps, this object decides.
  *
- * Formally: inv(X) is the set of versions invalidated by invalidation markers at or before X.
+ * Formally: inv(X) is the set of versions whose last marker at or before X is an invalidation marker.
  * content(b, X) = fold(empty/fallback, partial actions of b with version ≤ X and version ∉ inv(X)), in stream order.
- * A state of bucket b known at base version S (a materialization) is usable as fold base for an invalidation marker
- * at T iff no invalidation marker in (S, T] names a version w ≤ S that touched b. Invalidation markers at or before S
- * are already reflected in it, and those naming a version after S are handled during the fold, by skipping.
+ * A state of bucket b known at base version S (a materialization) is usable as fold base for a marker at T iff
+ * no marker in (S, T] names a version w ≤ S that touched b. Markers at or before S are already reflected in it,
+ * and those naming a version after S are handled during the fold, by skipping.
  */
 object InvalidationRefoldPlanner {
 
-  // An invalidation marker may reach at most this many versions back (T − v).
-  val maxInvalidationDistance: Long = 1000L
+  // A marker may reach at most this many versions back (T − v).
+  val maxMarkerDistance: Long = 1000L
 
   // Position of an action in the update stream: version of its group, and index within that group.
   case class StreamPosition(version: Long, index: Int)
@@ -44,7 +45,24 @@ object InvalidationRefoldPlanner {
     implicit val ordering: Ordering[StreamPosition] = Ordering.by(p => (p.version, p.index))
   }
 
-  case class InvalidationMarker(position: StreamPosition, invalidatedVersion: Long)
+  // A marker at position, for markedVersion.
+  sealed trait ValidityMarker {
+    def position: StreamPosition
+    def markedVersion: Long
+  }
+  case class InvalidationMarker(position: StreamPosition, markedVersion: Long) extends ValidityMarker
+  case class RevalidationMarker(position: StreamPosition, markedVersion: Long) extends ValidityMarker
+
+  // "invalidation marker" or "revalidation marker", for messages.
+  def markerName(action: UpdateActionsValidityVolumeAction): String = action match {
+    case _: InvalidateUpdateActionsFromVersionVolumeAction => "invalidation marker"
+    case _: RevalidateUpdateActionsFromVersionVolumeAction => "revalidation marker"
+  }
+
+  def toMarker(position: StreamPosition, action: UpdateActionsValidityVolumeAction): ValidityMarker = action match {
+    case a: InvalidateUpdateActionsFromVersionVolumeAction => InvalidationMarker(position, a.invalidatedVersion)
+    case a: RevalidateUpdateActionsFromVersionVolumeAction => RevalidationMarker(position, a.revalidatedVersion)
+  }
 
   sealed trait RefoldStep
   case class ApplyVoxelRunsStep(action: UpdateBucketPartialVolumeAction) extends RefoldStep
@@ -66,70 +84,84 @@ object InvalidationRefoldPlanner {
   }
 
   /*
-   * The buckets (all mags) whose content an invalidation marker for this version changes, one per bucket.
+   * The buckets (all mags) whose content a marker for this version changes, one per bucket.
    * Bucket positions throughout are those of the update actions (bucketPosition), which treat absent and empty
    * additional coordinates alike, so they can be compared directly.
    */
-  def affectedBuckets(invalidatedGroup: Seq[UpdateAction], tracingId: String): Seq[BucketPosition] =
-    invalidatedGroup.collect {
+  def affectedBuckets(markedGroup: Seq[UpdateAction], tracingId: String): Seq[BucketPosition] =
+    markedGroup.collect {
       case a: UpdateBucketPartialVolumeAction if a.actionTracingId == tracingId => a.bucketPosition
     }.distinct
 
-  def touches(invalidatedGroup: Seq[UpdateAction], tracingId: String, bucketPosition: BucketPosition): Boolean =
-    invalidatedGroup.exists {
+  def touches(markedGroup: Seq[UpdateAction], tracingId: String, bucketPosition: BucketPosition): Boolean =
+    markedGroup.exists {
       case a: UpdateBucketPartialVolumeAction => a.actionTracingId == tracingId && a.bucketPosition == bucketPosition
       case _                                  => false
     }
 
-  // Invalidation markers for this tracing at positions up to and including `upTo`.
-  def invalidationMarkers(
+  // Markers (invalidation and revalidation markers) for this tracing at positions up to and including `upTo`.
+  def markers(
       groups: Seq[(Long, Seq[UpdateAction])],
       tracingId: String,
       upTo: StreamPosition
-  ): Seq[InvalidationMarker] =
-    actionsWithPositions(groups).collect {
-      case (position, a: InvalidateUpdateActionsFromVersionVolumeAction)
-          if a.actionTracingId == tracingId && StreamPosition.ordering.lteq(position, upTo) =>
-        InvalidationMarker(position, a.invalidatedVersion)
+  ): Seq[ValidityMarker] =
+    markersOf(
+      actionsWithPositions(groups).filter { case (position, _) =>
+        StreamPosition.ordering.lteq(position, upTo)
+      },
+      tracingId
+    )
+
+  private def markersOf(
+      positionedActions: Seq[(StreamPosition, UpdateAction)],
+      tracingId: String
+  ): Seq[ValidityMarker] =
+    positionedActions.collect {
+      case (position, a: UpdateActionsValidityVolumeAction) if a.actionTracingId == tracingId => toMarker(position, a)
     }
+
+  // The versions whose last marker (of this tracing) among the given positioned actions is an invalidation marker.
+  private def invalidatedVersions(
+      positionedActions: Seq[(StreamPosition, UpdateAction)],
+      tracingId: String
+  ): Set[Long] =
+    markersOf(positionedActions, tracingId)
+      .groupMapReduce(_.markedVersion)(identity)((_, later) => later)
+      .collect { case (version, _: InvalidationMarker) => version }
+      .toSet
 
   /*
    * If the state at baseVersion is not usable as fold base, returns the version to look for an older base at:
-   * one before the oldest invalidated version that forces the backtrack.
-   * `invalidationMarkers` must contain all invalidation markers (of this tracing) up to and including the one being
-   * applied.
+   * one before the oldest marked version that forces the backtrack.
+   * `markers` must contain all markers (of this tracing) up to and including the one being applied.
    * `touchesBucket(w)` tells whether version w has partial actions for the bucket in question.
    */
-  def backtrackTo(
-      baseVersion: Long,
-      invalidationMarkers: Seq[InvalidationMarker],
-      touchesBucket: Long => Boolean
-  ): Option[Long] =
-    invalidationMarkers
-      .filter(m => m.position.version > baseVersion && m.invalidatedVersion <= baseVersion)
-      .map(_.invalidatedVersion)
+  def backtrackTo(baseVersion: Long, markers: Seq[ValidityMarker], touchesBucket: Long => Boolean): Option[Long] =
+    markers
+      .filter(m => m.position.version > baseVersion && m.markedVersion <= baseVersion)
+      .map(_.markedVersion)
       .filter(touchesBucket)
       .minOption
       .map(_ - 1)
 
   /*
-   * The steps that re-create the bucket's content right before the invalidation marker at invalidationMarkerPosition
-   * (which is included in the skipped versions), starting from its state at baseVersion.
-   * `groups` must contain every group in (baseVersion, invalidationMarkerPosition.version].
+   * The steps that re-create the bucket's content right after the marker at markerPosition, starting from its state
+   * at baseVersion. Versions whose last marker in (baseVersion, markerPosition] invalidates them are skipped.
+   * `groups` must contain every group in (baseVersion, markerPosition.version].
    */
   def refoldSteps(
       groups: Seq[(Long, Seq[UpdateAction])],
       tracingId: String,
       bucketPosition: BucketPosition,
       baseVersion: Long,
-      invalidationMarkerPosition: StreamPosition
+      markerPosition: StreamPosition
   ): Box[Seq[RefoldStep]] =
     refoldStepsFromPositioned(
       actionsWithPositions(groups),
       tracingId,
       bucketPosition,
       baseVersion,
-      invalidationMarkerPosition
+      markerPosition
     )
 
   // Like refoldSteps, for actions already in stream order (see actionsWithPositions).
@@ -138,16 +170,14 @@ object InvalidationRefoldPlanner {
       tracingId: String,
       bucketPosition: BucketPosition,
       baseVersion: Long,
-      invalidationMarkerPosition: StreamPosition
+      markerPosition: StreamPosition
   ): Box[Seq[RefoldStep]] = {
-    val inRangeUpToInvalidationMarker = positionedActions.filter { case (position, _) =>
-      position.version > baseVersion && StreamPosition.ordering.lteq(position, invalidationMarkerPosition)
+    val inRangeUpToMarker = positionedActions.filter { case (position, _) =>
+      position.version > baseVersion && StreamPosition.ordering.lteq(position, markerPosition)
     }
-    val skippedVersions: Set[Long] = inRangeUpToInvalidationMarker.collect {
-      case (_, a: InvalidateUpdateActionsFromVersionVolumeAction) if a.actionTracingId == tracingId =>
-        a.invalidatedVersion
-    }.toSet
-    val stepBoxes: Seq[Box[Option[RefoldStep]]] = inRangeUpToInvalidationMarker.collect {
+    // Markers for versions after baseVersion lie after them, so all relevant markers are in range.
+    val skippedVersions: Set[Long] = invalidatedVersions(inRangeUpToMarker, tracingId)
+    val stepBoxes: Seq[Box[Option[RefoldStep]]] = inRangeUpToMarker.collect {
       case (position, a: UpdateBucketPartialVolumeAction)
           if a.actionTracingId == tracingId && a.bucketPosition == bucketPosition =>
         Full(Option.when(!skippedVersions.contains(position.version))(ApplyVoxelRunsStep(a)))
@@ -167,50 +197,57 @@ object InvalidationRefoldPlanner {
   }
 
   /*
-   * Checks, at save time, whether the invalidation marker at invalidationMarkerPosition may be stored. An invalid
-   * invalidation marker in annotationUpdates would make every later materialization fail.
-   * `groups` must contain every saved group in [invalidatedVersion, T), plus group T itself as it is being saved.
-   * authorId is the author of group T, required. Versions without an author (older ones) may be invalidated by anyone.
+   * Checks, at save time, whether the marker at markerPosition may be stored. An invalid marker in
+   * annotationUpdates would make every later materialization fail. A version may only be invalidated while it is
+   * valid, and revalidated while it is invalidated.
+   * `groups` must contain every saved group in [markedVersion, T), plus group T itself as it is being saved.
+   * authorId is the author of group T, required. Versions without an author (older ones) may be marked by anyone.
    * earliestAccessibleVersion is that of the newest materialized annotation.
    */
   def validate(
-      invalidationMarker: InvalidateUpdateActionsFromVersionVolumeAction,
-      invalidationMarkerPosition: StreamPosition,
+      marker: UpdateActionsValidityVolumeAction,
+      markerPosition: StreamPosition,
       authorId: Option[ObjectId],
       earliestAccessibleVersion: Long,
       groups: Seq[(Long, Seq[UpdateAction])]
   ): Box[Unit] = {
-    val v = invalidationMarker.invalidatedVersion
-    val t = invalidationMarkerPosition.version
-    val tracingId = invalidationMarker.actionTracingId
-    val prefix = s"Cannot invalidate update actions of v$v at v$t:"
-    lazy val invalidatedGroup: Option[Seq[UpdateAction]] = groups.find(_._1 == v).map(_._2)
-    lazy val affected = invalidatedGroup.map(affectedBuckets(_, tracingId)).getOrElse(Seq.empty).toSet
+    val v = marker.markedVersion
+    val t = markerPosition.version
+    val tracingId = marker.actionTracingId
+    val verb = marker match {
+      case _: InvalidateUpdateActionsFromVersionVolumeAction => "invalidate"
+      case _: RevalidateUpdateActionsFromVersionVolumeAction => "revalidate"
+    }
+    val prefix = s"Cannot $verb update actions of v$v at v$t:"
+    lazy val markedGroup: Option[Seq[UpdateAction]] = groups.find(_._1 == v).map(_._2)
+    lazy val affected = markedGroup.map(affectedBuckets(_, tracingId)).getOrElse(Seq.empty).toSet
     lazy val between = actionsWithPositions(groups).filter { case (position, _) =>
-      isInRange(position, v, invalidationMarkerPosition)
+      isInRange(position, v, markerPosition)
     }
     for {
-      _ <- Box.fromBool(v < t) ?~> s"$prefix the invalidated version must be older"
-      _ <- Box.fromBool(t - v <= maxInvalidationDistance) ?~>
-        s"$prefix may reach back at most $maxInvalidationDistance versions"
+      _ <- Box.fromBool(v < t) ?~> s"$prefix the marked version must be older"
+      _ <- Box.fromBool(t - v <= maxMarkerDistance) ?~>
+        s"$prefix may reach back at most $maxMarkerDistance versions"
       _ <- Box.fromBool(v >= earliestAccessibleVersion) ?~>
         s"$prefix it is older than the earliest accessible version $earliestAccessibleVersion"
-      group <- Box.fromOption(invalidatedGroup) ?~> s"$prefix no update group found for v$v"
-      _ <- Box.fromBool(!group.exists(_.isInstanceOf[InvalidateUpdateActionsFromVersionVolumeAction])) ?~>
-        s"$prefix it contains invalidations itself"
+      group <- Box.fromOption(markedGroup) ?~> s"$prefix no update group found for v$v"
+      _ <- Box.fromBool(!group.exists(_.isInstanceOf[UpdateActionsValidityVolumeAction])) ?~>
+        s"$prefix it contains markers itself"
       partialActions = group.collect {
         case a: UpdateBucketPartialVolumeAction if a.actionTracingId == tracingId => a
       }
       _ <- Box.fromBool(partialActions.nonEmpty) ?~>
         s"$prefix it has no updateBucketPartial actions for tracing $tracingId"
-      author <- Box.fromOption(authorId) ?~> s"$prefix invalidations need an authorId"
+      author <- Box.fromOption(authorId) ?~> s"$prefix markers need an authorId"
       _ <- Box.fromBool(partialActions.forall(_.actionAuthorId.forall(_ == author))) ?~>
         s"$prefix it was authored by a different user"
-      _ <- Box.fromBool(!between.exists {
-        case (_, a: InvalidateUpdateActionsFromVersionVolumeAction) =>
-          a.actionTracingId == tracingId && a.invalidatedVersion == v
-        case _ => false
-      }) ?~> s"$prefix it is already invalidated"
+      isInvalidated = invalidatedVersions(between, tracingId).contains(v)
+      _ <- marker match {
+        case _: InvalidateUpdateActionsFromVersionVolumeAction =>
+          Box.fromBool(!isInvalidated) ?~> s"$prefix it is already invalidated"
+        case _: RevalidateUpdateActionsFromVersionVolumeAction =>
+          Box.fromBool(isInvalidated) ?~> s"$prefix it is not invalidated"
+      }
       _ <- Box.fromBool(!between.exists {
         case (_, _: RevertToVersionAnnotationAction | _: ResetToBaseAnnotationAction) => true
         case _                                                                        => false

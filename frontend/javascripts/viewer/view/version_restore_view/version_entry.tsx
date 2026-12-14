@@ -7,6 +7,7 @@ import Icon, {
   EditOutlined,
   EyeOutlined,
   FolderOpenOutlined,
+  ForwardOutlined,
   NumberOutlined,
   PictureOutlined,
   PlusOutlined,
@@ -55,6 +56,7 @@ import type {
   MergeAgglomerateUpdateAction,
   MergeSegmentItemsUpdateAction,
   MoveTreeComponentUpdateAction,
+  RevalidateUpdateActionsFromVersionUpdateAction,
   RevertToVersionUpdateAction,
   ServerUpdateAction,
   SplitAgglomerateUpdateAction,
@@ -237,6 +239,24 @@ const descriptionFns: Record<
     return {
       description: `Undid the segmentation changes of ${versions} in layer ${layerName}.`,
       icon: <BackwardOutlined />,
+    };
+  },
+  revalidateUpdateActionsFromVersion: (
+    firstAction: AsServerAction<RevalidateUpdateActionsFromVersionUpdateAction>,
+    actionCount: number,
+    annotation: StoreAnnotation,
+  ): Description => {
+    const layerName = maybeGetReadableVolumeTracingName(
+      annotation,
+      firstAction.value.actionTracingId,
+    );
+    const versions =
+      actionCount > 1
+        ? `version ${firstAction.value.revalidatedVersion} and ${actionCount - 1} more`
+        : `version ${firstAction.value.revalidatedVersion}`;
+    return {
+      description: `Redid the segmentation changes of ${versions} in layer ${layerName}.`,
+      icon: <ForwardOutlined />,
     };
   },
   createNode: (action: AsServerAction<CreateNodeUpdateAction>): Description => ({

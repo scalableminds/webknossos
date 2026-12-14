@@ -564,6 +564,36 @@ export class DataBucket {
     this.throttledTriggerLabeled();
   }
 
+  /**
+   * Makes the bucket fetch its data from the backend again, because the backend's content
+   * changed in a way that can't be applied locally: in collaborative volume annotation, an
+   * earlier version's partial updates were undone or redone (see
+   * invalidateUpdateActionsFromVersion), which the backend re-folds. Only for buckets
+   * without whole-bucket changes, and the caller must abort requests in flight (see
+   * PullQueue.abortRequests), so that their responses, which may predate the change, don't
+   * land here.
+   * The current data stays as preliminary data, so that it is shown until the backend's
+   * arrives. Pending partial changes are dropped: changes applied after this call (others',
+   * and the user's unsaved ones, re-applied during rebasing) are applied to the fetched
+   * data.
+   */
+  discardDataForRefetch(): void {
+    if (this.fullBucketSaveState.dirty || this.fullBucketSaveState.dirtyCount > 0) {
+      throw new Error("Cannot refetch a bucket with unsaved whole-bucket changes.");
+    }
+    if (this.state === BucketStateEnum.UNREQUESTED && this.data == null) {
+      return;
+    }
+    this.partialUpdateState.pendingChanges.clear();
+    const wasRequested = this.isRequested();
+    this.state = BucketStateEnum.UNREQUESTED;
+    this.invalidateValueSet();
+    // The pull queue ignores the aborted request's failure, as the bucket isn't requested
+    // anymore. Without data, nothing requests the bucket again, so those awaiting it (see
+    // ensureLoaded) are told to retry.
+    if (wasRequested) this.trigger("bucketRequestFailed");
+  }
+
   private applyPendingPartialChanges(data: BucketDataArray): void {
     for (const apply of this.partialUpdateState.pendingChanges.values()) apply(data);
     this.partialUpdateState.pendingChanges.clear();
@@ -586,7 +616,13 @@ export class DataBucket {
     // Without data on the backend, the pending partial changes apply to empty data.
     const hasPendingPartialChanges =
       this.isRequested() && this.partialUpdateState.pendingChanges.size > 0;
-    if (hasPendingPartialChanges) {
+    // A refetch keeps the bucket's previous data visible until the response arrives (see
+    // discardDataForRefetch). If the backend has no data anymore, that data is stale and is
+    // replaced with empty data.
+    const hasStaleDataDueToRefetch =
+      this.isRequested() && this.data != null && !this.fullBucketSaveState.dirty;
+    const needsNewData = hasPendingPartialChanges || hasStaleDataDueToRefetch;
+    if (needsNewData) {
       const [TypedArrayClass, channelCount] = getConstructorForElementClass(this.elementClass);
       const emptyData = new TypedArrayClass(
         channelCount * this.cube.getEffectiveBucketVoxelCount(),
@@ -601,7 +637,7 @@ export class DataBucket {
       this.invalidateValueSet();
     }
     this.markAsUnavailable(BucketStateEnum.MISSING, "bucketMissing");
-    if (hasPendingPartialChanges) this.throttledTriggerLabeled();
+    if (needsNewData) this.throttledTriggerLabeled();
   }
 
   // The bucket's request could not be read (e.g. transient error or a failure bucket). It
@@ -679,6 +715,10 @@ export class DataBucket {
             channelCount * (voxelOffsetInWireData + effectiveVoxelCount),
           ) as BucketDataArray);
 
+    // Preliminary data may already have been uploaded to the GPU, which only listens to
+    // bucketLoaded for buckets without data.
+    const replacesPreliminaryData = this.data != null && !this.fullBucketSaveState.dirty;
+
     switch (this.state) {
       case BucketStateEnum.REQUESTED: {
         // The pending partial changes are applied before the unmergedBucketDataLoaded
@@ -703,6 +743,7 @@ export class DataBucket {
 
         this.state = BucketStateEnum.LOADED;
         this.trigger("bucketLoaded", data);
+        if (replacesPreliminaryData) this.throttledTriggerLabeled();
         if (this.isNeeded()) this.cube.triggerNeededBucketDataChanged();
         break;
       }

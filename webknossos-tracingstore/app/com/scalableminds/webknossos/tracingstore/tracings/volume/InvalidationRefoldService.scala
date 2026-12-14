@@ -17,8 +17,9 @@ import scala.collection.mutable
 import scala.concurrent.ExecutionContext
 
 /*
- * Applies and validates invalidateUpdateActionsFromVersion (invalidation markers). The decisions are made by the pure
- * InvalidationRefoldPlanner, this class does the reading from FossilDB.
+ * Applies and validates invalidateUpdateActionsFromVersion (invalidation markers) and revalidateUpdateActionsFromVersion
+ * (revalidation markers). The decisions are made by the pure InvalidationRefoldPlanner, this class does the reading
+ * from FossilDB.
  */
 class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
     extends KeyValueStoreConversions
@@ -73,35 +74,41 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
   private case class FoldBase(bucketPosition: BucketPosition, baseVersion: Long, data: Array[Byte], backtracks: Int)
 
   /*
-   * Applies an invalidation marker during materialization: re-folds each bucket that the invalidated version touched,
-   * from a base that predates it, skipping the invalidated versions. The results go into the bucket buffer, which also
-   * derives the segment index changes. Buckets not touched by the invalidated version are not changed.
+   * Applies a marker (invalidation or revalidation marker) during materialization: re-folds each bucket that the
+   * marked version touched, from a base that predates it, skipping the versions that are invalidated after the marker.
+   * The results go into the bucket buffer, which also derives the segment index changes. Buckets not touched by the
+   * marked version are not changed.
    * materializedVersion is the version the annotation is materialized at before the current batch, which ends at
-   * targetVersion and contains the invalidation marker.
+   * targetVersion and contains the marker.
    */
-  def applyInvalidation(
+  def applyMarker(
       annotationId: ObjectId,
       bucketBuffer: VolumeBucketBuffer,
-      action: InvalidateUpdateActionsFromVersionVolumeAction,
+      action: UpdateActionsValidityVolumeAction,
       materializedVersion: Long,
       targetVersion: Long
   )(using ec: ExecutionContext): Fox[Unit] = {
     val before = Instant.now
     val tracingId = action.actionTracingId
-    val invalidatedVersion = action.invalidatedVersion
+    val markedVersion = action.markedVersion
+    val kind = InvalidationRefoldPlanner.markerName(action)
     val groups = new UpdateGroupCache(annotationId)
     for {
-      _ <- groups.ensureRange(invalidatedVersion, targetVersion)
-      invalidationMarkerPosition <- findInvalidationMarkerPosition(groups.all, action, materializedVersion).toFox ?~>
-        s"Could not find the invalidation of v$invalidatedVersion in (v$materializedVersion, v$targetVersion]"
-      affectedBuckets = InvalidationRefoldPlanner.affectedBuckets(groups.get(invalidatedVersion), tracingId)
+      _ <- groups.ensureRange(markedVersion, targetVersion)
+      // Markers are applied in stream order. A batch may contain identical markers (e.g. undo, redo, undo), so this
+      // one comes after the last one applied in this batch.
+      after = bucketBuffer.lastAppliedMarkerPosition.getOrElse(StreamPosition(materializedVersion, Int.MaxValue))
+      markerPosition <- findMarkerPosition(groups.all, action, after).toFox ?~>
+        s"Could not find the $kind of v$markedVersion in (v$materializedVersion, v$targetVersion]"
+      _ = bucketBuffer.lastAppliedMarkerPosition = Some(markerPosition)
+      affectedBuckets = InvalidationRefoldPlanner.affectedBuckets(groups.get(markedVersion), tracingId)
       bases <- findBases(
         annotationId,
         bucketBuffer,
         groups,
         tracingId,
-        invalidationMarkerPosition,
-        invalidatedVersion,
+        markerPosition,
+        markedVersion,
         affectedBuckets
       )
       // The refold needs each bucket's current content for the segment index diff. Load the unbuffered ones in
@@ -116,7 +123,7 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
               tracingId,
               base.bucketPosition,
               base.baseVersion,
-              invalidationMarkerPosition
+              markerPosition
             )
             .toFox
           _ <- bucketBuffer.refold(base.bucketPosition, base.data, steps)
@@ -124,7 +131,7 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
       }
       _ = Instant.logSince(
         before,
-        s"Applying invalidation of v$invalidatedVersion at v${invalidationMarkerPosition.version} for annotation " +
+        s"Applying $kind of v$markedVersion at v${markerPosition.version} for annotation " +
           s"$annotationId (tracing $tracingId): re-folded ${bases.length} buckets from base versions " +
           s"${bases.map(_.baseVersion).minOption.getOrElse("-")} to ${bases.map(_.baseVersion).maxOption.getOrElse("-")}" +
           s" (backtracked for ${bases.count(_.backtracks > 0)} buckets, at most ${bases.map(_.backtracks).maxOption.getOrElse(0)} times), replayed ${foldLengths.sum} steps (at most ${foldLengths.maxOption
@@ -134,35 +141,38 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
     } yield ()
   }
 
-  private def findInvalidationMarkerPosition(
+  private def findMarkerPosition(
       groups: Seq[(Long, Seq[UpdateAction])],
-      action: InvalidateUpdateActionsFromVersionVolumeAction,
-      materializedVersion: Long
+      action: UpdateActionsValidityVolumeAction,
+      after: StreamPosition
   ): Option[StreamPosition] =
     groups
-      .filter(_._1 > materializedVersion)
+      .filter(_._1 >= after.version)
       .flatMap { case (version, actions) =>
         actions.zipWithIndex.collect {
-          case (a: InvalidateUpdateActionsFromVersionVolumeAction, index)
-              if a.actionTracingId == action.actionTracingId && a.invalidatedVersion == action.invalidatedVersion =>
+          // A marker of the same kind, for the same tracing and version.
+          case (a: UpdateActionsValidityVolumeAction, index)
+              if a.getClass == action.getClass && a.actionTracingId == action.actionTracingId &&
+                a.markedVersion == action.markedVersion =>
             StreamPosition(version, index)
         }
       }
+      .filter(StreamPosition.ordering.gt(_, after))
       .minOption
 
   /*
-   * Finds a usable fold base for each bucket, starting at invalidatedVersion − 1. At a point (a version), the bucket's
+   * Finds a usable fold base for each bucket, starting at markedVersion − 1. At a point (a version), the bucket's
    * state is that of max(its newest stored entry ≤ point, the newest materialized annotation version ≤ point), since
    * materializing the annotation at M writes every bucket's content at M at or before M.
-   * Backtracks to an older point while an invalidation marker makes that base unusable.
+   * Backtracks to an older point while a marker makes that base unusable.
    */
   private def findBases(
       annotationId: ObjectId,
       bucketBuffer: VolumeBucketBuffer,
       groups: UpdateGroupCache,
       tracingId: String,
-      invalidationMarkerPosition: StreamPosition,
-      invalidatedVersion: Long,
+      markerPosition: StreamPosition,
+      markedVersion: Long,
       bucketPositions: Seq[BucketPosition]
   )(using ec: ExecutionContext): Fox[Seq[FoldBase]] = {
     def loop(bucketPositions: Seq[BucketPosition], point: Long, backtracks: Int): Fox[Seq[FoldBase]] =
@@ -189,17 +199,17 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
               backtracks
             )
           }
-          _ <- groups.ensureRange(candidates.map(_.baseVersion).min + 1, invalidationMarkerPosition.version)
-          invalidationMarkers = InvalidationRefoldPlanner.invalidationMarkers(
+          _ <- groups.ensureRange(candidates.map(_.baseVersion).min + 1, markerPosition.version)
+          markers = InvalidationRefoldPlanner.markers(
             groups.all,
             tracingId,
-            invalidationMarkerPosition
+            markerPosition
           )
-          _ <- groups.ensureVersions(invalidationMarkers.map(_.invalidatedVersion))
+          _ <- groups.ensureVersions(markers.map(_.markedVersion))
           backtrackPoints = candidates.map { candidate =>
             InvalidationRefoldPlanner.backtrackTo(
               candidate.baseVersion,
-              invalidationMarkers,
+              markers,
               w => InvalidationRefoldPlanner.touches(groups.get(w), tracingId, candidate.bucketPosition)
             )
           }
@@ -212,20 +222,20 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
           }
         } yield usable ++ backtracked.flatten
 
-    loop(bucketPositions, invalidatedVersion - 1, backtracks = 0)
+    loop(bucketPositions, markedVersion - 1, backtracks = 0)
   }
 
   /*
-   * Checks the invalidation markers in an update group before it is stored. groupVersion is the version it will be
-   * stored at, all earlier versions are already stored.
+   * Checks the markers (invalidation and revalidation markers) in an update group before it is stored. groupVersion
+   * is the version it will be stored at, all earlier versions are already stored.
    */
-  def validateInvalidations(annotationId: ObjectId, updateGroup: UpdateActionGroup, actions: List[UpdateAction])(using
+  def validateMarkers(annotationId: ObjectId, updateGroup: UpdateActionGroup, actions: List[UpdateAction])(using
       ec: ExecutionContext
   ): Fox[Unit] = {
-    val invalidationMarkersWithIndex = actions.zipWithIndex.collect {
-      case (a: InvalidateUpdateActionsFromVersionVolumeAction, index) => (a, index)
+    val markersWithIndex = actions.zipWithIndex.collect { case (a: UpdateActionsValidityVolumeAction, index) =>
+      (a, index)
     }
-    if (invalidationMarkersWithIndex.isEmpty) Fox.successful(())
+    if (markersWithIndex.isEmpty) Fox.successful(())
     else {
       val groups = new UpdateGroupCache(annotationId)
       val groupVersion = updateGroup.version
@@ -233,8 +243,8 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
       val oldestVersionToRead = math.max(
         0L,
         math.max(
-          invalidationMarkersWithIndex.map(_._1.invalidatedVersion).min,
-          groupVersion - InvalidationRefoldPlanner.maxInvalidationDistance
+          markersWithIndex.map(_._1.markedVersion).min,
+          groupVersion - InvalidationRefoldPlanner.maxMarkerDistance
         )
       )
       for {
@@ -244,10 +254,10 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
         )(fromProtoBytes[AnnotationProto])
         _ <- Fox.runIf(oldestVersionToRead < groupVersion)(groups.ensureRange(oldestVersionToRead, groupVersion - 1))
         allGroups = groups.all :+ (groupVersion, actions)
-        _ <- Fox.serialCombined(invalidationMarkersWithIndex) { case (invalidationMarker, index) =>
+        _ <- Fox.serialCombined(markersWithIndex) { case (marker, index) =>
           InvalidationRefoldPlanner
             .validate(
-              invalidationMarker,
+              marker,
               StreamPosition(groupVersion, index),
               updateGroup.authorId,
               newestMaterialized.value.earliestAccessibleVersion,

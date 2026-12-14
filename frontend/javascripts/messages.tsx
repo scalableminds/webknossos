@@ -132,8 +132,10 @@ A reload is necessary to return to a valid state.`,
   "undo.no_redo": "There is no action that could be redone.",
   "undo.no_undo_during_proofread":
     "Undo/redo is not supported during proofreading yet. Please use the 'Version History' entry in the menu next to the 'Save' button.",
-  "undo.no_undo_in_live_collab":
-    "Undo/redo is not supported when live collaboration ('simultaneous editing') is enabled. Please use the 'Version History' entry in the menu next to the 'Save' button. Note that this discards pending changes from collaborators of this annotation and forces them to reload the page.",
+  "undo.volume_edit_too_old_in_live_collab":
+    "This volume edit is too old to be undone or redone, as too many changes were made to this annotation since. If you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
+  "undo.volume_edit_not_undoable_in_live_collab":
+    "This volume edit cannot be undone or redone anymore. If you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
   "undo.collaboration_mode_changed":
     "Changes made before live collaboration ('simultaneous editing') was turned on or off cannot be undone. However, if you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
   "undo.import_volume_tracing":

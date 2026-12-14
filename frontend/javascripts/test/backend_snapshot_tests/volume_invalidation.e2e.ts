@@ -4,7 +4,11 @@ import { createExplorational, doWithToken, sendSaveRequestWithToken } from "admi
 import Request from "libs/request";
 import type { APIAnnotation } from "types/api_types";
 import { addVersionNumbers } from "viewer/model/sagas/saving/save_queue_draining_saga";
-import { updateBucketPartial } from "viewer/model/sagas/volume/update_actions";
+import {
+  invalidateUpdateActionsFromVersion,
+  revalidateUpdateActionsFromVersion,
+  updateBucketPartial,
+} from "viewer/model/sagas/volume/update_actions";
 import type { UpdateActionWithoutIsolationRequirement } from "viewer/model/sagas/volume/update_actions";
 import { encodeBucketDiffBase64 } from "viewer/model/volumetracing/core/bucket_diff";
 import type { SaveQueueEntry } from "viewer/store";
@@ -14,6 +18,12 @@ import { createSaveQueueFromUpdateActions } from "../helpers/saveHelpers";
 const datasetId = "59e9cfbdba632ac2ab8b23b3";
 const bucketVoxelCount = 32 ** 3;
 
+// The tests undo or redo a version that has later versions on top of it (e.g., undo v1 while
+// v2 is kept). A single user only undoes their topmost version, but in live collaboration each
+// user undoes their own versions: user A paints v1, user B paints v2, and then A undoes v1. The
+// backend has to keep B's v2 in that case, which is what these tests check. All versions are
+// saved by one user here: the backend keeps later versions the same way, no matter who saved
+// them.
 describe("Volume update invalidation (E2E)", () => {
   beforeAll(async () => {
     resetDatabase();
@@ -39,11 +49,11 @@ describe("Volume update invalidation (E2E)", () => {
   }
 
   function invalidate(tracingId: string, invalidatedVersion: number) {
-    // The frontend does not send this action yet.
-    return {
-      name: "invalidateUpdateActionsFromVersion",
-      value: { actionTracingId: tracingId, invalidatedVersion },
-    } as unknown as UpdateActionWithoutIsolationRequirement;
+    return invalidateUpdateActionsFromVersion(invalidatedVersion, tracingId);
+  }
+
+  function revalidate(tracingId: string, revalidatedVersion: number) {
+    return revalidateUpdateActionsFromVersion(revalidatedVersion, tracingId);
   }
 
   async function save(
@@ -112,6 +122,65 @@ describe("Volume update invalidation (E2E)", () => {
       ...Array(4).fill(8),
       ...Array(4).fill(0),
     ]);
+  });
+
+  it("redoes an undone version, keeping later edits, also with several markers in one batch", async () => {
+    const annotation = await createExplorational(datasetId, "volume", false, null);
+    const tracingId = annotation.annotationLayers[0].tracingId;
+
+    // v1: segment 6 on [0, 10) at mags 1 and 2. v2: segment 7 on [5, 15). v3: undo v1. v4: redo v1.
+    // v5: segment 8 on [12, 16). v6: undo v1 again. All in one request, so that they are
+    // materialized together.
+    await save(
+      annotation,
+      [
+        [stroke(tracingId, 0, 10, 6), stroke(tracingId, 0, 10, 6, [2, 2, 2])],
+        [stroke(tracingId, 5, 10, 7)],
+        [invalidate(tracingId, 1)],
+        [revalidate(tracingId, 1)],
+        [stroke(tracingId, 12, 4, 8)],
+        [invalidate(tracingId, 1)],
+      ],
+      0,
+    );
+
+    expect(await readBucket(annotation, tracingId, 6)).toEqual([
+      ...Array(5).fill(0),
+      ...Array(7).fill(7),
+      ...Array(4).fill(8),
+      ...Array(4).fill(0),
+    ]);
+    expect(await readBucket(annotation, tracingId, 6, [2, 2, 2])).toEqual(Array(20).fill(0));
+    expect(await readBucket(annotation, tracingId, 5)).toEqual([
+      ...Array(5).fill(6),
+      ...Array(7).fill(7),
+      ...Array(4).fill(8),
+      ...Array(4).fill(0),
+    ]);
+    expect(await readBucket(annotation, tracingId, 4)).toEqual([
+      ...Array(5).fill(6),
+      ...Array(10).fill(7),
+      ...Array(5).fill(0),
+    ]);
+    expect(await readBucket(annotation, tracingId, 4, [2, 2, 2])).toEqual([
+      ...Array(10).fill(6),
+      ...Array(10).fill(0),
+    ]);
+    expect(await readBucket(annotation, tracingId, 3)).toEqual([
+      ...Array(5).fill(0),
+      ...Array(10).fill(7),
+      ...Array(5).fill(0),
+    ]);
+
+    // Redo it in a separate request.
+    await save(annotation, [[revalidate(tracingId, 1)]], 6);
+    expect(await readBucket(annotation, tracingId, 7)).toEqual(
+      await readBucket(annotation, tracingId, 5),
+    );
+
+    // Revalidating a version that is valid is rejected.
+    await expect(save(annotation, [[revalidate(tracingId, 1)]], 7)).rejects.toBeDefined();
+    await expect(save(annotation, [[revalidate(tracingId, 5)]], 7)).rejects.toBeDefined();
   });
 
   it("rejects invalid invalidations", async () => {

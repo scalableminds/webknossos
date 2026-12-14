@@ -301,7 +301,7 @@ A sparse form (a short index list) would beat a 4 KB mask for buckets the stroke
 └──────────────┘
 ```
 
-The diagram above is the *data flow* — what a brush stroke passes through, in order. The one below is the *static structure* — every type in `viewer/model/volumetracing/core` (interfaces, plain records like `BucketDiff`, and real classes alike, all drawn as classes) and how they reference each other. `integration/` (the WK-specific adapters) and `not_yet_integrated/` are deliberately left out; it is thin glue over this structure, not part of it.
+The diagram above is the *data flow* — what a brush stroke passes through, in order. The one below is the *static structure* — every type in `viewer/model/volumetracing/core` (interfaces, plain records like `BucketDiff`, and real classes alike, all drawn as classes) and how they reference each other. `integration/` (the WK-specific adapters) and the test stand-ins are deliberately left out; they are thin glue over this structure, not part of it.
 
 Reading the arrows: a filled diamond (`*--`) is "owns/contains", a dashed arrow (`..>`) is "reads/calls", a solid arrow (`-->`) is "produces/returns", a hollow triangle (`<|--`) is "is a variant of", and a dashed hollow triangle (`..|>`) is "implements".
 
@@ -508,7 +508,7 @@ classDiagram
         +receiveData(address, backendData, version)
         +ensureLoaded(address) awaited bucket data
         +applyWrites(address, write)
-        +install(address, data)
+        +refoldFromJournal(address)
     }
     class FakeBackend {
         <<test double>>
@@ -519,39 +519,44 @@ classDiagram
     WorkingDataCube ..|> LoadingVoxelCube
     WorkingDataCube "1" *-- "*" CubeEntry : buckets
     WorkingDataCube ..> BackendLike : fetchBucket
-    WorkingDataCube ..> BucketJournal : setBase, foldOntoFetched
+    WorkingDataCube ..> VolumeJournal : ensureLog, recordOpenWrite, foldOntoFetched, rebuild
     FakeBackend ..|> BackendLike
 
-    %% ── BucketJournal (§5.7) ───────────────────────────────────────────
-    class BucketLogEntry {
-        +sequence : number
-        +transactionId : TransactionId
-        +runs : VoxelRun list
-        +skipped : boolean
-        +acknowledgedAtVersion : number, optional
+    %% ── VolumeJournal (§5.7) ────────────────────────────────────────────
+    class JournalEdit {
+        one transaction of the user, or one version of another user
+        +version : number, optional while unsaved
+        +transactionId : TransactionId, optional
+        +events : undo and redo markers
+        +isSkipped : boolean
+        +isSkippedOnServerAt(version) boolean
     }
     class BucketLog {
         +address : BucketAddress
         +base : version and data, optional
-        +entries : BucketLogEntry list, by sequence
+        +entries : edit and VoxelRun list, in the backend's order
+        +openWrite : BucketWrite, optional
+        +stale : boolean
     }
-    class BucketJournal {
+    class VolumeJournal {
         the truth; the array is a fold of it
-        +logFor(address) BucketLog
-        +setBase(address, data, version)
-        +append(diff)
+        +ensureLog(address, data, version)
+        +recordOpenWrite(address, write)
+        +commitOpenWrites(transactionId, bucketDiffs)
         +acknowledge(transactionId, version)
-        +foldOntoFetched(address, backendData, dataVersion) folded data
-        +rebuild(address) folded data
-        +undo(transactionId) affected BucketAddress list
-        +redo(transactionId) affected BucketAddress list
-        +unsavedBucketDiffs() BucketDiff list
+        +incorporate(address, version, runs)
+        +addUnsavedMarker(edits, skipped, markerTransactionId) affected BucketAddress list
+        +addIncorporatedMarker(markedVersion, markerVersion, skipped) affected BucketAddress list
+        +foldOntoFetched(address, data, version) FoldResult
+        +predatesSavedMarker(version) boolean
+        +rebuild(address, placeholder) folded data, optional
+        +trim(currentVersion)
     }
-    BucketLogEntry "1" *-- "*" VoxelRun : runs
-    BucketLog "1" *-- "*" BucketLogEntry : entries
-    BucketJournal "1" *-- "*" BucketLog : logs, by BucketKey
-    BucketJournal ..> TransactionDiff : append reads
-    BucketJournal --> BucketDiff : unsavedBucketDiffs produces
+    BucketLog "1" *-- "*" VoxelRun : entries' runs
+    BucketLog ..> JournalEdit : entries' edits
+    VolumeJournal "1" *-- "*" BucketLog : logs, by BucketKey
+    VolumeJournal "1" *-- "*" JournalEdit : edits, by transaction and version
+    VolumeJournal ..> BucketDiff : commitOpenWrites reads
 
     %% ── VolumeEditingSession — the orchestrator ─────────────────────────
     class VolumeEditingSession {
@@ -569,7 +574,7 @@ classDiagram
         +redoById(id)
     }
     VolumeEditingSession "1" *-- "1" WorkingDataCube : cube
-    VolumeEditingSession "1" *-- "1" BucketJournal : journal
+    VolumeEditingSession "1" *-- "1" VolumeJournal : journal
     VolumeEditingSession "1" *-- "1" MagList : mags
     VolumeEditingSession "1" o-- "0..1" VolumeTransaction : open stroke
     VolumeEditingSession ..> Rasterizer : begin/extendBrushStroke, applyMask
@@ -1176,6 +1181,8 @@ No-op writes (`newValue === oldValue`, knowable for loaded buckets) are dropped 
 
 ### 5.7 `BucketJournal` — undo/redo and the per-bucket log
 
+> Implemented as `VolumeJournal` (`core/volume_journal.ts`), used in live collaboration (§7.7). It differs from the interfaces below in the details: entries belong to a `JournalEdit` (a transaction of the user, or a version of another user), which undo and redo mark with markers instead of a `skipped` flag, and its base is the backend's data at a version rather than a local checkpoint.
+
 Requirement: per-transaction undo that does not discard edits that happened afterwards — which rules out "restore the bucket snapshot from before the transaction".
 
 **Model: a per-bucket ordered event log, not a global stack of inverses.**
@@ -1350,7 +1357,7 @@ sequenceDiagram
   participant R as Rasterizer
   participant C as WorkingDataCube
   participant P as MagPropagationService
-  participant L as BucketJournal
+  participant L as VolumeJournal
   participant S as SaveQueue
   participant K as Backend
 
@@ -1822,10 +1829,9 @@ Nothing below revises the design. This section records where the code currently 
 | `VolumeTransaction`, `BucketWriter` | 5.2 | `core/volume_transaction.ts` | minus the before-images, see §12.2 |
 | Mag propagation | 5.4 | `core/mag_propagation.ts` | upsample (step A) and downsample (step B) |
 | Diff types and run encoding | 5.6 | `core/bucket_diff.ts` | `encodeBucketDiff` (format §11.2) feeds `updateBucketPartial`; `decodeBucketDiff` is the reference decoder for tests |
-| `WorkingDataCube` | 5.5 | `not_yet_integrated/working_data_cube.ts` | production goes through `WkDataCubeAdapter` over the real `DataCube` instead |
-| `BucketJournal` | 5.7 | `not_yet_integrated/bucket_journal.ts` | the spike's version, superseded on the live path by `VolumeJournal` |
+| `WorkingDataCube` | 5.5 | `test/model/volumetracing/core/working_data_cube.ts` | test stand-in; production goes through `WkDataCubeAdapter` over the real `DataCube` instead |
 | `VolumeJournal` | 5.5, 5.7 | `core/volume_journal.ts` | live collaboration only; base + entries per bucket, markers per edit, horizon of 1000 versions (§7.7) |
-| `VolumeEditingSession` | 5 | `not_yet_integrated/volume_editing_session.ts` | the app opens transactions from the sagas instead |
+| `VolumeEditingSession` | 5 | `test/model/volumetracing/core/volume_editing_session.ts` | test stand-in; the app opens transactions from the sagas instead |
 | Undo/redo as markers, in live collaboration | 5.8, 7.7 | `sagas/undo_saga.ts`, `VolumeJournal` | refolds locally and enqueues the marker; refetches only what the journal can't refold; peers refold too |
 | Integration glue | — | `integration/` | `WkDataCubeAdapter`, `WkLoadingCubeAdapter`, `BrushDriver`, `runFloodFill`, `runMaskEdit`, `runVoxelsEdit` |
 

@@ -2,7 +2,7 @@
  * The cube contract: what the transaction, the resolver and the rasterizer
  * are allowed to assume about whatever holds bucket data. The production
  * implementation is `integration/wk_data_cube_adapter.ts`, over the real DataCube;
- * `not_yet_integrated/working_data_cube.ts` is the in-memory stand-in used by tests.
+ * `test/model/volumetracing/core/working_data_cube.ts` is the in-memory stand-in used by tests.
  */
 
 import type { BucketWrite } from "./bucket_write_map";

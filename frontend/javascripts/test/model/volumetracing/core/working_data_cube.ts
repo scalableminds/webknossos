@@ -1,11 +1,13 @@
 /**
- * NOT YET INTEGRATED — an in-memory stand-in for the real `DataCube`, so the
- * core can be exercised without the viewer. Production goes through
- * `integration/wk_data_cube_adapter.ts` instead. See ./index.ts for this folder's
- * rule: nothing here may be imported from production code.
+ * An in-memory stand-in for the real `DataCube`, so the core can be exercised
+ * without the viewer (see volume_test_harness.ts). Production goes through
+ * `integration/wk_data_cube_adapter.ts` instead.
  */
 
-import { applyBucketWriteToData, type BucketWrite } from "../core/bucket_write_map";
+import {
+  applyBucketWriteToData,
+  type BucketWrite,
+} from "viewer/model/volumetracing/core/bucket_write_map";
 import {
   type AdditionalCoordinate,
   type BoundingBox,
@@ -21,15 +23,21 @@ import {
   type Vector3,
   voxelIndexOf,
   voxelOffsetInBucket,
-} from "../core/volume_annotation_types";
-import type { BackendLike, BucketState, LoadingVoxelCube } from "../core/voxel_cube_interfaces";
-import type { BucketJournal } from "./bucket_journal";
+} from "viewer/model/volumetracing/core/volume_annotation_types";
+import type { VolumeJournal } from "viewer/model/volumetracing/core/volume_journal";
+import type {
+  BackendLike,
+  BucketState,
+  LoadingVoxelCube,
+} from "viewer/model/volumetracing/core/voxel_cube_interfaces";
 
 interface CubeEntry {
   address: BucketAddress;
   state: BucketState;
   /** Allocated as soon as the bucket becomes `pending`. */
   data: SegmentBucketData;
+  /** The backend version the data was fetched at. Null while `pending`. */
+  version: number | null;
   fetch: Promise<void> | null;
 }
 
@@ -51,7 +59,7 @@ export class WorkingDataCube implements LoadingVoxelCube {
 
   constructor(
     private readonly backend: BackendLike,
-    private readonly journal: BucketJournal,
+    private readonly journal: VolumeJournal,
   ) {}
 
   state(address: BucketAddress): BucketState {
@@ -87,6 +95,7 @@ export class WorkingDataCube implements LoadingVoxelCube {
         address,
         state: "pending",
         data: new BigUint64Array(BUCKET_VOXEL_COUNT),
+        version: null,
         fetch: null,
       };
       this.buckets.set(key, entry);
@@ -121,12 +130,13 @@ export class WorkingDataCube implements LoadingVoxelCube {
   receiveData(address: BucketAddress, backendData: SegmentBucketData, version: number): void {
     const key = bucketKey(address);
     const entry = this.buckets.get(key);
-    this.journal.setBase(address, backendData, version);
-    const folded = this.journal.foldOntoFetched(address, backendData, version);
+    // Folds in place. Without saves, the fetched data can't disagree with the local state.
+    this.journal.foldOntoFetched(address, backendData, version);
     if (entry == null) {
-      this.buckets.set(key, { address, state: "loaded", data: folded, fetch: null });
+      this.buckets.set(key, { address, state: "loaded", data: backendData, version, fetch: null });
     } else {
-      entry.data = folded;
+      entry.data = backendData;
+      entry.version = version;
       entry.state = "loaded";
     }
     this.gpuDirty.add(key);
@@ -141,11 +151,20 @@ export class WorkingDataCube implements LoadingVoxelCube {
   }
 
   /**
-   * Apply a bucket's writes at once, walking the mask's runs. A no-op when the
-   * bucket is not materialized — the diff still exists in the write set and the
-   * journal, and will be folded in whenever the bucket is eventually loaded.
+   * Apply a bucket's writes at once, walking the mask's runs. `write` is the
+   * transaction's cumulative write to the bucket so far. It is recorded in the
+   * journal as the open write, also when the bucket is not materialized: the
+   * journal folds it in whenever the bucket is eventually loaded.
    */
   applyWrites(address: BucketAddress, write: BucketWrite): void {
+    const entry = this.buckets.get(bucketKey(address));
+    // Like DataBucket.ensureJournalLog: the log's base is the backend's data, if it is loaded.
+    this.journal.ensureLog(
+      address,
+      entry?.state === "loaded" ? entry.data : null,
+      entry?.version ?? this.backendVersion(),
+    );
+    this.journal.recordOpenWrite(address, write);
     const data = this.materializedData(address);
     if (data == null) return;
     applyBucketWriteToData(data, write);
@@ -166,13 +185,25 @@ export class WorkingDataCube implements LoadingVoxelCube {
     return UNBOUNDED_BOUNDING_BOX;
   }
 
-  /** Overwrite a bucket's content outright (undo rebuild). */
-  install(address: BucketAddress, data: SegmentBucketData): void {
+  /**
+   * Replace a bucket's content with its content according to the journal (undo
+   * rebuild). A `pending` bucket refolds its placeholder from scratch.
+   */
+  refoldFromJournal(address: BucketAddress): void {
     const key = bucketKey(address);
     const entry = this.buckets.get(key);
     if (entry == null) return; // not materialized: nothing on screen to update
-    entry.data = data;
+    const placeholder =
+      entry.state === "loaded" ? undefined : new BigUint64Array(BUCKET_VOXEL_COUNT);
+    const rebuilt = this.journal.rebuild(address, placeholder);
+    if (rebuilt == null) return;
+    entry.data = rebuilt;
     this.gpuDirty.add(key);
+  }
+
+  // The version of a bucket without backend data doesn't matter (see VolumeJournal.ensureLog).
+  private backendVersion(): number {
+    return 0;
   }
 
   /** Read one voxel of a loaded bucket. Test helper, not a hot path. */

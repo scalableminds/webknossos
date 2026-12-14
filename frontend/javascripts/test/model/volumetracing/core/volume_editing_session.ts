@@ -1,15 +1,24 @@
-import type { TransactionDiff, TransactionId } from "../core/bucket_diff";
-import { resolve } from "../core/flood_fill_resolver";
-import type { BucketAddress, EditContext, MagList, Vector3 } from "../core/volume_annotation_types";
-import type { DataDependentShape, MaskShape } from "../core/volume_edit_intents";
-import { VolumeTransaction } from "../core/volume_transaction";
-import { rasterize } from "../core/voxel_rasterizer";
-import type { BucketJournal } from "./bucket_journal";
+import type { TransactionDiff, TransactionId } from "viewer/model/volumetracing/core/bucket_diff";
+import { resolve } from "viewer/model/volumetracing/core/flood_fill_resolver";
+import type {
+  BucketAddress,
+  EditContext,
+  MagList,
+  Vector3,
+} from "viewer/model/volumetracing/core/volume_annotation_types";
+import type {
+  DataDependentShape,
+  MaskShape,
+} from "viewer/model/volumetracing/core/volume_edit_intents";
+import type { VolumeJournal } from "viewer/model/volumetracing/core/volume_journal";
+import { VolumeTransaction } from "viewer/model/volumetracing/core/volume_transaction";
+import { rasterize } from "viewer/model/volumetracing/core/voxel_rasterizer";
 import type { WorkingDataCube } from "./working_data_cube";
 
 /**
- * Drives one editing session: opens transactions, routes intents to the
- * rasterizer or the resolver, commits, and records the resulting diffs.
+ * Drives one editing session in the test harness (see volume_test_harness.ts):
+ * opens transactions, routes intents to the rasterizer or the resolver, commits,
+ * and records the resulting diffs. The app does this in the sagas instead.
  *
  * Deliberately framework-free — no store, no sagas, no React. A caller feeds it
  * pointer events; it emits TransactionDiffs.
@@ -17,6 +26,7 @@ import type { WorkingDataCube } from "./working_data_cube";
 export class VolumeEditingSession {
   private sequence = 0;
   private transactionCounter = 0;
+  private markerCounter = 0;
   private stroke: {
     tx: VolumeTransaction;
     ctx: EditContext;
@@ -33,7 +43,7 @@ export class VolumeEditingSession {
 
   constructor(
     private readonly cube: WorkingDataCube,
-    private readonly journal: BucketJournal,
+    private readonly journal: VolumeJournal,
     private readonly mags: MagList,
   ) {}
 
@@ -45,7 +55,7 @@ export class VolumeEditingSession {
   private finish(tx: VolumeTransaction, toolName: string): TransactionDiff {
     this.sequence++;
     const diff = tx.commit(this.sequence, toolName);
-    this.journal.append(diff);
+    this.journal.commitOpenWrites(diff.id, diff.bucketDiffs);
     this.emitted.push(diff);
     this.undoStack.push(diff.id);
     this.redoStack.length = 0;
@@ -128,9 +138,21 @@ export class VolumeEditingSession {
 
   // ── Undo / redo ──────────────────────────────────────────────────────────
 
-  private rebuildAll(addresses: readonly BucketAddress[]): void {
+  // Undoes (skipped) or redoes the transaction with a marker, as the undo saga does, and refolds
+  // the buckets it touched. Nothing is saved here, so the markers stay unsaved.
+  private setSkipped(id: TransactionId, skipped: boolean): void {
+    const edit = this.journal.editForTransaction(id);
+    if (edit == null) return;
+    this.markerCounter++;
+    const addresses = this.journal.addUnsavedMarker(
+      [edit],
+      skipped,
+      `marker-${this.markerCounter}`,
+    );
     for (const address of addresses) {
-      this.cube.install(address, this.journal.rebuild(address));
+      // The journal also accepts addresses without additional coordinates, which mean none.
+      const fullAddress: BucketAddress = address.length === 5 ? address : [...address, null];
+      this.cube.refoldFromJournal(fullAddress);
     }
   }
 
@@ -138,7 +160,7 @@ export class VolumeEditingSession {
   undo(): TransactionId | null {
     const id = this.undoStack.pop();
     if (id == null) return null;
-    this.rebuildAll(this.journal.undo(id));
+    this.setSkipped(id, true);
     this.redoStack.push(id);
     return id;
   }
@@ -146,7 +168,7 @@ export class VolumeEditingSession {
   redo(): TransactionId | null {
     const id = this.redoStack.pop();
     if (id == null) return null;
-    this.rebuildAll(this.journal.redo(id));
+    this.setSkipped(id, false);
     this.undoStack.push(id);
     return id;
   }
@@ -157,14 +179,14 @@ export class VolumeEditingSession {
    * point of folding forward rather than inverting.
    */
   undoById(id: TransactionId): void {
-    this.rebuildAll(this.journal.undo(id));
+    this.setSkipped(id, true);
     const index = this.undoStack.indexOf(id);
     if (index >= 0) this.undoStack.splice(index, 1);
     this.redoStack.push(id);
   }
 
   redoById(id: TransactionId): void {
-    this.rebuildAll(this.journal.redo(id));
+    this.setSkipped(id, false);
     const index = this.redoStack.indexOf(id);
     if (index >= 0) this.redoStack.splice(index, 1);
     this.undoStack.push(id);

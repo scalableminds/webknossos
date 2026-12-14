@@ -17,7 +17,7 @@
  */
 
 import type { BucketDataArray } from "types/api_types";
-import { createPartialChangeKey, type DataBucket } from "viewer/model/bucket_data_handling/bucket";
+import type { DataBucket } from "viewer/model/bucket_data_handling/bucket";
 import type DataCube from "viewer/model/bucket_data_handling/data_cube";
 import { applyBucketWriteToData, type BucketWrite } from "../core/bucket_write_map";
 import {
@@ -45,9 +45,6 @@ export class WkDataCubeAdapter implements TransactionCube {
   // Buckets touched during the current stroke, so mutations can be flushed
   // ("fullBuckets" only).
   private readonly touchedFullBuckets = new Set<DataBucket>();
-  // "partialUpdates" only: one key per bucket for its pending partial change (see
-  // applyWrites).
-  private readonly partialChangeKeyByBucket = new Map<DataBucket, number>();
 
   constructor(
     protected readonly cube: DataCube,
@@ -85,19 +82,10 @@ export class WkDataCubeAdapter implements TransactionCube {
     const data = bucket.getOrCreateData();
 
     if (this.saveMode === "partialUpdates") {
-      // A stroke's write grows with it and is applied again on every flush. With one
-      // key per bucket and adapter (i.e., per edit), it replaces the bucket's pending
-      // change from the previous flush instead of adding another one (see
-      // DataBucket.applyPartialChange).
-      let key = this.partialChangeKeyByBucket.get(bucket);
-      if (key == null) {
-        key = createPartialChangeKey();
-        this.partialChangeKeyByBucket.set(bucket, key);
-      }
-      bucket.applyPartialChange(
-        (bucketData) => applyBucketWriteToData(asSegmentData(bucketData), write),
-        key,
-      );
+      // A stroke's write grows with it and is applied again on every flush. The journal
+      // keeps it as the bucket's open write until the edit is committed (see
+      // DataBucket.applyOwnWrite, createPartialBucketUpdatesTransaction).
+      bucket.applyOwnWrite(write);
       return;
     }
 

@@ -4,7 +4,7 @@ When preparing ground truth data for machine learning, accurate and consistent a
 
 While this guide focuses on dense neuron segmentation, the same principles largely apply to instance segmentation; see the end of the page for specific considerations when annotating large instances such as somata or nuclei.
 
-For detailed instructions on using WEBKNOSSOS for annotation, please watch our [Beginner’s Guide](../getting_started.md) and/or our tutorial on [Volume Annotations](./volume_annotation.md).
+For detailed instructions on annotating in WEBKNOSSOS, see [Getting Started](../getting_started.md) and the [Volume Annotation tutorial](./volume_annotation.md).
 
 ---
 
@@ -88,7 +88,7 @@ A careful review of your annotations can prevent mistakes that might impact mode
 
 *Data attribution: Briggman et al., 2024, GAUSS-EM, guided accumulation of ultrathin serial sections with a static magnetic field for volume electron microscopy*
     
-**Segment Registration and check:** Use the “Register segments in bounding box” function to compile a list of all annotated segments. Then, enable “Selective Visibility” under the annotation layer name to inspect each segment individually. Look for any inconsistencies such as:
+**Segment Registration and check:** Use the `Register segments in bounding box` function to compile a list of all annotated segments. Then, enable `Selective Visibility` under the annotation layer name to inspect each segment individually. Look for any inconsistencies such as:
 
 - Holes or gaps within segments
 - Isolated voxels that do not belong
@@ -100,7 +100,7 @@ A careful review of your annotations can prevent mistakes that might impact mode
 
 *Data attribution: Briggman et al., 2024, GAUSS-EM, guided accumulation of ultrathin serial sections with a static magnetic field for volume electron microscopy*
     
-## Annotation for instance segmentation (e.g. nuclei, somata)
+## Annotating Instances (e.g., Nuclei, Somata)
 
 When annotating instances for model training, only label the specific structures of interest instead of performing dense segmentation of the entire bounding box. Each instance should still be assigned a unique segment ID, and consistency across annotations remains critical. 
 
@@ -108,7 +108,7 @@ When annotating instances for model training, only label the specific structures
 
 *Data attribution: Loomba et al., Science 2022, Connectomic comparison of mouse and human cortex*
 
-For large structures such as somata, nuclei, or blood vessels, it is recommended to work at a lower resolution (e.g. Mag 16), using the coarsest magnification that still allows accurate annotation. In WEBKNOSSOS, this can be achieved by creating a new volume layer with restricted resolution. 
+For large structures such as somata, nuclei, or blood vessels, we recommend working at a lower resolution (e.g., Mag 16), using the coarsest magnification that still allows accurate annotation. To do so, create a new volume layer with restricted magnifications. 
 
 ![youtube-video](https://www.youtube.com/embed/i6aFzvztK74)
 

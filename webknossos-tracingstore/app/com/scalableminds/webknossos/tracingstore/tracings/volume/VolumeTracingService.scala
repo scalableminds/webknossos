@@ -19,14 +19,16 @@ import com.scalableminds.webknossos.datastore.dataformats.wkw.WKWDataFormatHelpe
 import com.scalableminds.webknossos.datastore.geometry.NamedBoundingBoxProto
 import com.scalableminds.webknossos.datastore.helpers.ProtoGeometryConversions
 import com.scalableminds.webknossos.datastore.models.*
-import com.scalableminds.webknossos.datastore.models.datasource.{AdditionalAxis, ElementClass}
+import com.scalableminds.webknossos.datastore.models.datasource.{AdditionalAxis, DataSourceId, ElementClass}
 import com.scalableminds.webknossos.datastore.models.requests.DataServiceDataRequest
 import com.scalableminds.webknossos.datastore.services.*
 import com.scalableminds.webknossos.datastore.services.mesh.{
   AdHocMesh,
   AdHocMeshRequest,
   AdHocMeshService,
-  AdHocMeshServiceHolder
+  AdHocMeshServiceHolder,
+  SegmentSurfaceWithVolume,
+  SegmentSurfaceRequest
 }
 import com.scalableminds.webknossos.tracingstore.annotation.UpdateTimingStats
 import com.scalableminds.webknossos.tracingstore.files.TsTempFileService
@@ -82,6 +84,13 @@ class VolumeTracingService @Inject() (
 
   adHocMeshServiceHolder.tracingStoreAdHocMeshConfig = (binaryDataService, 30 seconds, 1)
   val adHocMeshService: AdHocMeshService = adHocMeshServiceHolder.tracingStoreAdHocMeshService
+
+  // The cached bucket providers hold the tracing state (e.g. the mapping name that is applied to fallback data) of the
+  // request that created them. Call this when such state changed. Note that this only affects this tracingstore
+  // instance, other instances keep their providers until they expire (see bucketProviderCacheTimeToLive).
+  // The dummy data source id matches DataServiceRequest.dataSourceIdOrVolumeDummy.
+  def clearBucketProviderCache(tracingId: String): Unit =
+    binaryDataService.clearBucketProviders(DataSourceId("VolumeTracing", tracingId))
 
   // (annotationId, fallbackLayerNameOpt, userTokenOpt) → remoteFallbackLayerOpt
   private val fallbackLayerCache: AlfuCache[(ObjectId, Option[String], Option[String]), Option[RemoteFallbackLayer]] =
@@ -247,7 +256,7 @@ class VolumeTracingService @Inject() (
 
     val volumeLayer = volumeTracingLayer(annotationId, tracingId, tracingBeforeRevert)
     val bucketStreamBeforeRevert =
-      bucketStreamWithVersionIncludingReverted(volumeLayer, version = Some(tracingBeforeRevert.version))
+      decompressedBucketStreamWithVersionIncludingReverted(volumeLayer, version = Some(tracingBeforeRevert.version))
 
     for {
       fallbackLayer <- getFallbackLayer(annotationId, tracingBeforeRevert)
@@ -624,10 +633,18 @@ class VolumeTracingService @Inject() (
     for {
       isTemporaryTracing <- temporaryTracingService.isTemporaryTracing(sourceTracingId)
       sourceVolumeLayer = volumeTracingLayer(sourceAnnotationId, sourceTracingId, sourceTracing, isTemporaryTracing)
-      buckets: FoxIterator[(BucketPosition, Array[Byte])] = sourceVolumeLayer.bucketProvider.bucketStream(
-        Some(sourceTracing.version)
-      )
       destinationVolumeLayer = volumeTracingLayer(newAnnotationId, newTracingId, newTracing)
+      // The new tracing gets a segment index whenever possible (see adaptVolumeForDuplicate). If the source is persisted
+      // in FossilDB and already has one, it is copied by key prefix. Otherwise (legacy source without segment index,
+      // or temporary source tracing), it is computed from the buckets while copying them.
+      copySegmentIndexByKey = newTracing.getHasSegmentIndex && sourceTracing.getHasSegmentIndex && !isTemporaryTracing
+      computeSegmentIndexFromBuckets = newTracing.getHasSegmentIndex && !copySegmentIndexByKey
+      // If the bucket data does not need to be inspected (for the segment index), pass the stored (compressed) bytes through as-is.
+      // saveBucket only compresses data that has the uncompressed bucket size, so compressed bytes are stored unchanged.
+      copyCompressedBuckets = !isTemporaryTracing && !computeSegmentIndexFromBuckets
+      buckets: FoxIterator[(BucketPosition, Array[Byte])] =
+        if (copyCompressedBuckets) compressedBucketStream(sourceVolumeLayer, Some(sourceTracing.version))
+        else sourceVolumeLayer.bucketProvider.bucketStream(Some(sourceTracing.version))
       fallbackLayer <- getFallbackLayer(sourceAnnotationId, sourceTracing)
       mappingName <- getMappingNameUnlessEditable(sourceTracing)
       segmentIndexBuffer = new VolumeSegmentIndexBuffer(
@@ -655,7 +672,7 @@ class VolumeTracingService @Inject() (
               Some(bucketPutBuffer)
             )
             _ = bucketCount += 1
-            _ <- Fox.runIfOptionTrue(newTracing.hasSegmentIndex)(
+            _ <- Fox.runIf(computeSegmentIndexFromBuckets)(
               updateSegmentIndex(
                 sourceVolumeLayer,
                 segmentIndexBuffer,
@@ -669,6 +686,15 @@ class VolumeTracingService @Inject() (
         } else Fox.successful(())
       }
       _ <- bucketPutBuffer.flush()
+      _ <- Fox.runIf(copySegmentIndexByKey)(
+        volumeSegmentIndexService.duplicateSegmentIndex(
+          sourceTracingId,
+          newTracingId,
+          sourceTracing.version,
+          newTracing.version,
+          newTracing.mags.map(vec3IntFromProto).toSet
+        )
+      )
       _ = Instant.logSince(
         before,
         s"Duplicating $bucketCount volume buckets from $sourceTracingId v${sourceTracing.version} to $newTracingId v${newTracing.version}."
@@ -710,6 +736,33 @@ class VolumeTracingService @Inject() (
       request: WebknossosAdHocMeshRequest
   )(using tc: TokenContext): Fox[AdHocMesh] =
     for {
+      adHocMeshRequest <- adHocMeshRequestFor(annotationId, tracingId, tracing, request)
+      result <- adHocMeshService.requestAdHocMeshViaActor(adHocMeshRequest)
+    } yield result
+
+  // Measures the surface of a segment in the interior of the request's cuboid, see NativeSegmentSurface.
+  def measureAdHocSurface(
+      annotationId: ObjectId,
+      tracingId: String,
+      tracing: VolumeTracing,
+      request: WebknossosAdHocMeshRequest,
+      interiorStart: Vec3Int,
+      interiorEnd: Vec3Int
+  )(using tc: TokenContext): Fox[SegmentSurfaceWithVolume] =
+    for {
+      adHocMeshRequest <- adHocMeshRequestFor(annotationId, tracingId, tracing, request)
+      surface <- adHocMeshService.requestSurfaceViaActor(
+        SegmentSurfaceRequest(adHocMeshRequest, interiorStart, interiorEnd)
+      )
+    } yield surface
+
+  private def adHocMeshRequestFor(
+      annotationId: ObjectId,
+      tracingId: String,
+      tracing: VolumeTracing,
+      request: WebknossosAdHocMeshRequest
+  )(using tc: TokenContext): Fox[AdHocMeshRequest] =
+    for {
       isTemporaryTracing <- temporaryTracingService.isTemporaryTracing(tracingId)
       volumeLayer = volumeTracingLayer(
         annotationId,
@@ -718,22 +771,20 @@ class VolumeTracingService @Inject() (
         includeFallbackDataIfAvailable = true,
         isTemporaryTracing = isTemporaryTracing
       )
-      adHocMeshRequest = AdHocMeshRequest(
-        None,
-        None,
-        volumeLayer,
-        request.cuboid,
-        request.segmentId.toLong,
-        request.voxelSizeFactorInUnit,
-        tc,
-        None,
-        None,
-        request.additionalCoordinates,
-        request.annotationVersion,
-        request.findNeighbors
-      )
-      result <- adHocMeshService.requestAdHocMeshViaActor(adHocMeshRequest)
-    } yield result
+    } yield AdHocMeshRequest(
+      None,
+      None,
+      volumeLayer,
+      request.cuboid,
+      request.segmentId.toLong,
+      request.voxelSizeFactorInUnit,
+      tc,
+      None,
+      None,
+      request.additionalCoordinates,
+      request.annotationVersion,
+      request.findNeighbors
+    )
 
   def findData(annotationId: ObjectId, tracingId: String, tracing: VolumeTracing): Fox[Option[Vec3Int]] =
     for {
@@ -858,7 +909,7 @@ class VolumeTracingService @Inject() (
           .BoundingBoxProto(com.scalableminds.webknossos.datastore.geometry.Vec3IntProto(0, 0, 0), 0, 0, 0)
       ), // should never be empty for volumes
       userBoundingBoxes = mergedUserBoundingBoxes,
-      segments = (tracingA.segments ++ tracingBSegmentsMapped).distinctBy(_.segmentId),
+      segments = SegmentListMerger.mergeSegmentLists(tracingA.segments, tracingBSegmentsMapped),
       segmentGroups = mergedGroups,
       additionalAxes = AdditionalAxis.toProto(mergedAdditionalAxes),
       userStates = userStates
@@ -985,8 +1036,10 @@ class VolumeTracingService @Inject() (
       tracingId: String,
       tracing: VolumeTracing,
       zipFile: File,
-      currentVersion: Int
-  )(using tc: TokenContext): Fox[Long] =
+      currentVersion: Int,
+      remapSegmentIds: Boolean,
+      importedSegmentItems: Option[ImportedSegmentItems]
+  )(using tc: TokenContext): Fox[VolumeDataImportResult] =
     if (currentVersion != tracing.version)
       Fox.failure(Msg.Annotation.Volume.importVersionMismatch)
     else {
@@ -1000,12 +1053,23 @@ class VolumeTracingService @Inject() (
         val volumeLayer = volumeTracingLayer(annotationId, tracingId, tracing)
         for {
           largestSegmentId <- tracing.largestSegmentId.toFox ?~> Msg.Annotation.Volume.mergeLargestSegmentIdUnset
-          mergedVolume = new MergedVolume(tracing.elementClass, remapSegmentIds = true, largestSegmentId)
+          mergedVolume = new MergedVolume(tracing.elementClass, remapSegmentIds, largestSegmentId)
           _ <- mergedVolume.addIdSetFromDataZip(zipFile)
           _ <- mergedVolume.addFromBucketStream(sourceVolumeIndex = 0, volumeLayer.bucketProvider.bucketStream())
           _ <- mergedVolume.addFromDataZip(sourceVolumeIndex = 1, zipFile)
+          largestSegmentIdOfData = mergedVolume.largestSegmentId.getOrElse(largestSegmentId)
+          // The tracing's own segment ids are never remapped here (index 0), only the imported ones (index 1).
+          remappedSegmentItems = importedSegmentItems.map(
+            _.remapSegmentIds(mergedVolume.idMapOfSource(sourceVolumeIndex = 1), largestSegmentIdOfData)
+          )
+          // Segment items without voxels in the imported data may have ids that are larger than the ids of the
+          // volume data. largestSegmentId must cover them, too, so that new segments don't reuse them.
+          newLargestSegmentId = remappedSegmentItems
+            .flatMap(_.largestSegmentIdOpt)
+            .foldLeft(largestSegmentIdOfData)(MathUtils.maxUnsigned)
+          // Checked before any bucket is saved, so that a failing import doesn't leave orphaned buckets behind.
           _ <- ElementClass.assertLargestSegmentIdIsInRange(
-            mergedVolume.largestSegmentId,
+            Some(newLargestSegmentId),
             elementClassFromProto(tracing.elementClass)
           )
           fallbackLayer <- getFallbackLayer(annotationId, tracing)
@@ -1043,7 +1107,7 @@ class VolumeTracingService @Inject() (
             } yield ()
           }
           _ <- segmentIndexBuffer.flush()
-        } yield mergedVolume.largestSegmentId.getOrElse(largestSegmentId)
+        } yield VolumeDataImportResult(remappedSegmentItems, newLargestSegmentId)
       }
     }
 

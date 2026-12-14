@@ -2,7 +2,7 @@ import com.github.sbt.jni.build.Cargo
 import sbt._
 
 ThisBuild / version := "wk"
-ThisBuild / scalaVersion := "3.10.0"
+ThisBuild / scalaVersion := "3.10.1"
 ThisBuild / semanticdbEnabled := false
 
 // fix jni for scala version 3

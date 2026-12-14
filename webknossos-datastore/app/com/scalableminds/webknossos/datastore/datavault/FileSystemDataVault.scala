@@ -15,6 +15,7 @@ import java.nio.file.{Files, Path, StandardOpenOption}
 import java.util.stream.Collectors
 import scala.concurrent.{ExecutionContext, Promise}
 import scala.jdk.CollectionConverters.*
+import scala.util.control.NonFatal
 
 class FileSystemDataVault extends DataVault {
 
@@ -81,7 +82,7 @@ class FileSystemDataVault extends DataVault {
         }
       )
     } catch {
-      case e: Throwable =>
+      case NonFatal(e) =>
         promise.failure(e)
         if (channel != null && channel.isOpen) channel.close()
     }

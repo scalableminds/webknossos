@@ -202,10 +202,21 @@ async function maximizeTDView(ctx) {
   await ctx.waitForViewer();
 }
 
+// The tabs of the right sidebar only show the title of the active tab, so they are found via their
+// data-tab-title attribute. Other tabs are found via their visible title.
 async function tab(ctx, title, selector) {
   await ctx.page
-    .locator(".flexlayout__tab_button > .flexlayout__tab_button_content")
-    .filter({ hasText: new RegExp(`^${title}$`) })
+    .locator(".flexlayout__tab_button")
+    .filter({
+      has: ctx.page
+        .locator(`[data-tab-title="${title}"]`)
+        .or(
+          ctx.page
+            .locator(".flexlayout__tab_button_content")
+            .filter({ hasText: new RegExp(`^${title}$`) }),
+        ),
+    })
+    .first()
     .click();
   return show(ctx, selector);
 }

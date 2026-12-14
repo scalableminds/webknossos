@@ -272,7 +272,7 @@ class JobController @Inject() (
           command = JobCommand.infer_mitochondria
           mag1BoundingBox <- BoundingBox.fromLiteral(bbox).toFox
           targetMag <- dataLayer.finestMag.toFox
-          targetMagBoundingBox = mag1BoundingBox / targetMag
+          targetMagBoundingBox <- mag1BoundingBox.toMagWithValidation(targetMag).toFox
           commandArgs = Json.obj(
             "dataset_id" -> dataset._id,
             "organization_id" -> dataset._organization,
@@ -314,7 +314,7 @@ class JobController @Inject() (
             request.body.layerName
           ) ?~> Msg.Dataset.notUsable(dataset._id)
           layerMag <- layer.finestMag.toFox ?~> Msg.Dataset.noMags
-          finestMagDatasetBoundingBox = dataSource.boundingBox / layerMag
+          finestMagDatasetBoundingBox <- dataSource.boundingBox.toMagWithValidation(layerMag).toFox
           command = JobCommand.align_sections
           commandArgs = Json.obj(
             "dataset_id" -> dataset._id,
@@ -612,7 +612,9 @@ class JobController @Inject() (
   def getJobCreditCost(command: String, boundingBoxInMag: String): Action[AnyContent] =
     sil.SecuredAction.fox { implicit request =>
       for {
-        boundingBox <- BoundingBox.fromLiteral(boundingBoxInMag).toFox
+        parsedBoundingBox <- BoundingBox.fromLiteral(boundingBoxInMag).toFox
+        // Same check as on job submission, so the preview never quotes a box that would be rejected (e.g. as free).
+        boundingBox <- parsedBoundingBox.toMagWithValidation(Vec3Int.ones).toFox
         jobCommand <- JobCommand.fromString(command).toFox
         jobCostInMilliCredits <- jobService.calculateJobCostInMilliCredits(boundingBox, jobCommand)
         organizationCreditBalance <- creditTransactionDAO.getMilliCreditBalance(request.identity._organization)

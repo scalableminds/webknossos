@@ -6,7 +6,9 @@ import com.scalableminds.util.time.Instant
 import com.scalableminds.util.tools.{Fox, JsonHelper}
 import com.scalableminds.webknossos.tracingstore.tracings.volume.{
   EagerUpdateBucketVolumeAction,
+  InvalidationRefoldService,
   LazyBucketMutatingVolumeUpdateAction,
+  UpdateActionsValidityVolumeAction,
   UpdateMappingNameVolumeAction,
   VolumeTracingService
 }
@@ -17,7 +19,7 @@ import com.scalableminds.webknossos.tracingstore.{
   TracingStoreRedisStore
 }
 import com.typesafe.scalalogging.LazyLogging
-import play.api.http.Status.{BAD_REQUEST, CONFLICT}
+import play.api.http.Status.{BAD_REQUEST, CONFLICT, UNPROCESSABLE_ENTITY}
 import play.api.libs.json.Json
 
 import javax.inject.Inject
@@ -31,7 +33,8 @@ class AnnotationTransactionService @Inject() (
     tracingDataStore: TracingDataStore,
     remoteWebknossosClient: TSRemoteWebknossosClient,
     annotationService: TSAnnotationService,
-    annotationBookmarkService: AnnotationBookmarkService
+    annotationBookmarkService: AnnotationBookmarkService,
+    invalidationRefoldService: InvalidationRefoldService
 ) extends KeyValueStoreConversions
     with LazyLogging {
 
@@ -304,6 +307,9 @@ class AnnotationTransactionService @Inject() (
         bookmarkThumbnailActions,
         updateActionGroup.version
       )
+      _ <- stats.time("validateValidityMarkers")(
+        validateValidityMarkers(annotationId, updateActionGroup, updateActionsProcessed)
+      )
       _ <- applyEagerUpdateBucketActions(eagerUpdateBucketActions, annotationId, updateActionGroup.version)
       _ <- Fox.serialCombined(bookmarkThumbnailActions)(a =>
         Fox.serialCombined(a.thumbnails) { case (size, thumbnail) =>
@@ -344,6 +350,26 @@ class AnnotationTransactionService @Inject() (
       }
     } yield ()
 
+  // An invalid invalidation or revalidation marker stored in annotationUpdates would make every later materialization
+  // fail. Such markers are rejected with UNPROCESSABLE_ENTITY, before anything is stored. Clients drop markers rejected
+  // with it, and retry on other failures (e.g., of the storage, which are no verdict on the marker, and may even happen
+  // after it was stored).
+  private def validateValidityMarkers(
+      annotationId: ObjectId,
+      updateActionGroup: UpdateActionGroup,
+      updateActionsProcessed: List[UpdateAction]
+  )(using ec: ExecutionContext, tc: TokenContext): Fox[Unit] = {
+    val markedTracingIds = updateActionsProcessed.collect { case a: UpdateActionsValidityVolumeAction =>
+      a.actionTracingId
+    }.toSet
+    if (markedTracingIds.isEmpty) Fox.successful(())
+    else
+      for {
+        _ <- annotationService.assertCanApplyValidityMarkers(annotationId, markedTracingIds)
+        _ <- invalidationRefoldService.validateMarkers(annotationId, updateActionGroup, updateActionsProcessed)
+      } yield ()
+  }
+
   private def assertNoInvalidUpdateGroupCombinations(
       updateGroup: UpdateActionGroup,
       eagerBucketMutatingActions: Seq[EagerUpdateBucketVolumeAction]
@@ -360,6 +386,13 @@ class AnnotationTransactionService @Inject() (
           UpdateGroupHandling.isIsolationSensitiveAction
         )
       ) ?~> "An update group containing a revert, reset-to-base, or add-layer action must not contain any other actions"
+      // Undo/redo markers come in update groups of their own, so that a client whose markers are rejected can
+      // drop them without dropping other changes.
+      markerCount = updateGroup.actions.count(_.isInstanceOf[UpdateActionsValidityVolumeAction])
+      _ <- Fox.fromBool(
+        markerCount == 0 || markerCount == updateGroup.actions.length
+      ) ?~> "An update group containing invalidateUpdateActionsFromVersion or revalidateUpdateActionsFromVersion actions must not contain any other actions" ~>
+        UNPROCESSABLE_ENTITY
 
       _ <- Fox.fromBool(
         eagerBucketMutatingActions.isEmpty || !updateGroup.actions.exists(

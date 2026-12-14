@@ -146,6 +146,7 @@ class MeshFileService @Inject() (
   def listMeshChunksForSegmentsMerged(
       meshFileKey: MeshFileKey,
       segmentIds: Seq[Long],
+      segmentIdsAreFromAgglomerate: Boolean, // e.g. of a mapping or an editable mapping
       failOnZeroChunks: Boolean = true
   )(using
       ec: ExecutionContext,
@@ -153,7 +154,12 @@ class MeshFileService @Inject() (
   ): Fox[WebknossosSegmentInfo] =
     meshFileKey.attachment.dataFormat match {
       case LayerAttachmentDataformat.zarr3 =>
-        zarrMeshFileService.listMeshChunksForMultipleSegments(meshFileKey, segmentIds, failOnZeroChunks)
+        zarrMeshFileService.listMeshChunksForMultipleSegments(
+          meshFileKey,
+          segmentIds,
+          segmentIdsAreFromAgglomerate,
+          failOnZeroChunks
+        )
       case LayerAttachmentDataformat.hdf5 =>
         hdf5MeshFileService.listMeshChunksForMultipleSegments(meshFileKey, segmentIds, failOnZeroChunks)
       case LayerAttachmentDataformat.neuroglancerPrecomputed =>

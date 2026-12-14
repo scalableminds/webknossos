@@ -18,6 +18,9 @@ import { bucketPositionToGlobalAddress } from "viewer/model/helpers/position_con
 import Store from "viewer/store";
 import { getActiveMagIndexForLayer } from "../accessors/flycam_accessor";
 import { getConstructorForElementClass, uint8ToTypedBuffer } from "../helpers/typed_buffer";
+import type { VoxelRun } from "../volumetracing/core/bucket_diff";
+import { applyBucketWriteToData, type BucketWrite } from "../volumetracing/core/bucket_write_map";
+import type { SegmentBucketData } from "../volumetracing/core/volume_annotation_types";
 import BucketSnapshot, { type PendingOperation } from "./bucket_snapshot";
 
 export enum BucketStateEnum {
@@ -97,12 +100,6 @@ export type Containment =
       type: "no";
     };
 
-// Keys of partial changes, unique across all buckets (see DataBucket.applyPartialChange).
-let nextPartialChangeKey = 0;
-export function createPartialChangeKey(): number {
-  return nextPartialChangeKey++;
-}
-
 // Saving edits as whole buckets (updateBucket), outside of collaborative volume
 // annotation. Edits go through startDataMutationForFullBucket and
 // endDataMutationForFullBucket, the push queue and undo snapshots. This will be removed
@@ -124,16 +121,9 @@ type FullBucketSaveState = {
 };
 
 // Saving edits as partial bucket updates (updateBucketPartial), in collaborative
-// volume annotation. Edits go through applyPartialChange and don't use
-// FullBucketSaveState.
+// volume annotation. Edits go through applyOwnWrite and incorporatePartialUpdate, which
+// record them in the cube's journal (see VolumeJournal), and don't use FullBucketSaveState.
 type PartialUpdateState = {
-  // The changes made while the bucket isn't loaded, in the order they were applied.
-  // These are the user's local writes (saved or not), others' partial updates, and
-  // the user's own ones re-applied during rebasing. Once the backend's data arrives,
-  // they are applied to it. As they are absolute writes and all changes since the
-  // bucket was created are kept, it doesn't matter which of them the data already
-  // contains (see applyPartialChange).
-  pendingChanges: Map<number, (data: BucketDataArray) => void>;
   // How many partial updates of this bucket are in the save queue. While there are
   // any, the bucket isn't garbage collected: fetched again, its data would lack them.
   unsavedCount: number;
@@ -177,9 +167,11 @@ export class DataBucket {
 
   // Saving edits as partial bucket updates (see PartialUpdateState).
   partialUpdateState: PartialUpdateState = {
-    pendingChanges: new Map(),
     unsavedCount: 0,
   };
+  // The annotation version the bucket's backend data was fetched at. Null until it arrives
+  // (and for layers without versions). See VolumeJournal.foldOntoFetched.
+  fetchedVersion: number | null = null;
 
   constructor(
     elementClass: ElementClass,
@@ -252,7 +244,10 @@ export class DataBucket {
       !this.fullBucketSaveState.dirty &&
       this.state !== BucketStateEnum.REQUESTED &&
       this.fullBucketSaveState.dirtyCount === 0 &&
-      this.partialUpdateState.unsavedCount === 0;
+      this.partialUpdateState.unsavedCount === 0 &&
+      // The edit in progress isn't counted as unsaved yet. Collecting the bucket would drop the
+      // write from the journal, so that the edit couldn't be committed.
+      !(this.cube.getJournalIfExists()?.hasOpenWrite(this.zoomedAddress) ?? false);
     return mayBeCollected;
   }
 
@@ -265,6 +260,9 @@ export class DataBucket {
     this.data = null;
     this.rawBucketData = null;
     this.invalidateValueSet();
+    // A new bucket gets the backend's content at a newer version. Buckets with unsaved
+    // partial updates are never collected (see mayBeGarbageCollected).
+    this.cube.getJournalIfExists()?.dropLog(this.zoomedAddress);
     this.trigger("bucketCollected");
     // Remove all event handlers (see https://github.com/ai/nanoevents#remove-all-listeners)
     this.emitter.events = {};
@@ -536,37 +534,134 @@ export class DataBucket {
      */
     this.cube.pushQueue.insert(this);
     this.throttledTriggerLabeled();
+    // Without backend data, the journal's log is still folded onto the fetched data, before the
+    // whole-bucket changes are merged (see mergeWithFullBucket).
+    if (this.hasBackendData()) this.dropJournalLog();
+  }
+
+  // Whole-bucket changes (outside of live collaboration) bypass the journal, so the bucket's log
+  // (e.g., from live collaboration before) wouldn't reflect them. As the bucket's data reflects
+  // the log by now, the log is dropped. If live collaboration starts again, the next change
+  // starts a new log, with the data as its base.
+  private dropJournalLog(): void {
+    this.cube.getJournalIfExists()?.dropLog(this.zoomedAddress);
+  }
+
+  // Whether the data is the backend's (possibly with changes), rather than a placeholder that
+  // shows local changes while the backend's data is loading. A missing bucket is empty on
+  // the backend.
+  hasBackendData(): boolean {
+    return this.isLoaded() || this.isMissing();
+  }
+
+  // Starts the bucket's journal log before its data changes (see VolumeJournal.ensureLog).
+  // Without backend data, the bucket's current data (e.g., its previous data during a refetch)
+  // is shown until the backend's arrives.
+  private ensureJournalLog(): void {
+    const hasBackendData = this.hasBackendData();
+    this.cube
+      .getJournal()
+      .ensureLog(
+        this.zoomedAddress,
+        hasBackendData ? (this.getOrCreateData() as SegmentBucketData) : null,
+        Store.getState().annotation.version,
+        hasBackendData ? null : (this.data as SegmentBucketData | null),
+      );
   }
 
   /**
-   * Applies a change of collaborative volume annotation: a local write, another
-   * user's partial update, or the user's own one re-applied during rebasing. A bucket
-   * that isn't loaded keeps it in partialUpdateState.pendingChanges. `key` identifies
-   * the change: applying a change with the same key again (e.g., a stroke's write,
-   * which grows with the stroke) replaces it and moves it to the end of the pending
-   * changes. Without a key, the change is a new one.
+   * Applies a write of the user's volume edit in progress, in collaborative volume
+   * annotation. `write` is cumulative: it contains the edit's earlier writes to this bucket,
+   * too. The journal keeps it as the bucket's open write until the edit is committed (see
+   * VolumeJournal.commitOpenWrites). A bucket that isn't loaded shows it on placeholder data.
    */
-  applyPartialChange(
-    apply: (data: BucketDataArray) => void,
-    key: number = createPartialChangeKey(),
-  ): void {
-    if (this.isLoaded() || this.isMissing()) {
-      // A missing bucket is empty on the backend, so the change applies to empty data.
-      apply(this.getOrCreateData());
-    } else {
-      this.partialUpdateState.pendingChanges.delete(key);
-      this.partialUpdateState.pendingChanges.set(key, apply);
-      // Preliminary data, if there is any, shows the change until the backend's data
-      // arrives.
-      if (this.data != null) apply(this.data);
-    }
+  applyOwnWrite(write: BucketWrite): void {
+    this.ensureJournalLog();
+    this.cube.getJournal().recordOpenWrite(this.zoomedAddress, write);
+    applyBucketWriteToData(this.getOrCreateData() as SegmentBucketData, write);
     this.invalidateValueSet();
     this.throttledTriggerLabeled();
   }
 
-  private applyPendingPartialChanges(data: BucketDataArray): void {
-    for (const apply of this.partialUpdateState.pendingChanges.values()) apply(data);
-    this.partialUpdateState.pendingChanges.clear();
+  /**
+   * Records another user's partial update of the given version, incorporated during
+   * rebasing, in the journal. The data isn't changed: call refoldFromJournal once all
+   * missing versions are incorporated, so that the user's unsaved changes stay on top.
+   */
+  incorporatePartialUpdate(version: number, runs: VoxelRun[]): void {
+    this.ensureJournalLog();
+    this.cube.getJournal().incorporate(this.zoomedAddress, version, runs);
+  }
+
+  /**
+   * Replaces the data with its content according to the journal (see VolumeJournal.rebuild):
+   * after others' partial updates were incorporated, or an edit was undone or redone. A bucket
+   * that isn't loaded refolds its placeholder: its data from when the log started, or else empty
+   * data. Returns whether the data could be refolded; a bucket without data has nothing to refold.
+   */
+  refoldFromJournal(): boolean {
+    const journal = this.cube.getJournalIfExists();
+    if (journal == null || this.data == null) return false;
+    const emptyPlaceholder = this.hasBackendData()
+      ? undefined
+      : (new (getConstructorForElementClass(this.elementClass)[0])(
+          this.data.length,
+        ) as SegmentBucketData);
+    const rebuilt = journal.rebuild(this.zoomedAddress, emptyPlaceholder);
+    if (rebuilt == null) return false;
+    (this.data as SegmentBucketData).set(rebuilt as any);
+    this.invalidateValueSet();
+    this.throttledTriggerLabeled();
+    if (this.isNeeded()) this.cube.triggerNeededBucketDataChanged();
+    return true;
+  }
+
+  // Folds the journal's entries onto fetched (or, if missing, empty) backend data, in place (see
+  // VolumeJournal.foldOntoFetched), and fetches the bucket again where that can't make the data
+  // agree with the local state.
+  private foldJournalOnto(data: BucketDataArray, dataVersion: number): void {
+    this.fetchedVersion = dataVersion;
+    const journal = this.cube.getJournalIfExists();
+    if (journal == null) return;
+    let needsRefetch = journal.predatesSavedMarker(dataVersion);
+    // Only buckets that changed locally (by the user or, incorporated, by others) have a log.
+    if (journal.hasLog(this.zoomedAddress)) {
+      const { mismatch, waitsForUnsavedMarker } = journal.foldOntoFetched(
+        this.zoomedAddress,
+        data as SegmentBucketData,
+        dataVersion,
+      );
+      // Otherwise, the undo saga fetches it again once its marker is saved.
+      needsRefetch ||= mismatch && !waitsForUnsavedMarker;
+    }
+    if (needsRefetch) this.cube.scheduleRefetch(this.zoomedAddress);
+  }
+
+  /**
+   * Makes the bucket fetch its data from the backend again, because the backend's content
+   * changed in a way that can't be applied locally: in collaborative volume annotation, an
+   * earlier version's partial updates were undone or redone (see
+   * invalidateUpdateActionsFromVersion), which the backend re-folds. Only for buckets
+   * without whole-bucket changes, and the caller must abort requests in flight (see
+   * PullQueue.abortRequests), so that their responses, which may predate the change, don't
+   * land here.
+   * The current data stays as preliminary data, so that it is shown until the backend's
+   * arrives. The journal folds the changes the fetched data doesn't contain onto it.
+   */
+  discardDataForRefetch(): void {
+    if (this.fullBucketSaveState.dirty || this.fullBucketSaveState.dirtyCount > 0) {
+      throw new Error("Cannot refetch a bucket with unsaved whole-bucket changes.");
+    }
+    if (this.state === BucketStateEnum.UNREQUESTED && this.data == null) {
+      return;
+    }
+    const wasRequested = this.isRequested();
+    this.state = BucketStateEnum.UNREQUESTED;
+    this.invalidateValueSet();
+    // The pull queue ignores the aborted request's failure, as the bucket isn't requested
+    // anymore. Without data, nothing requests the bucket again, so those awaiting it (see
+    // ensureLoaded) are told to retry.
+    if (wasRequested) this.trigger("bucketRequestFailed");
   }
 
   markAsRequested(): void {
@@ -582,16 +677,24 @@ export class DataBucket {
   }
 
   // The bucket is not present on the datastore. It transitions to MISSING and stays there.
-  markAsMissing(): void {
-    // Without data on the backend, the pending partial changes apply to empty data.
-    const hasPendingPartialChanges =
-      this.isRequested() && this.partialUpdateState.pendingChanges.size > 0;
-    if (hasPendingPartialChanges) {
+  // `dataVersion` is the annotation version the request read.
+  markAsMissing(dataVersion: number): void {
+    // Without data on the backend, the journal's changes apply to empty data.
+    const hasJournalChanges =
+      this.isRequested() && (this.cube.getJournalIfExists()?.hasLog(this.zoomedAddress) ?? false);
+    // A refetch keeps the bucket's previous data visible until the response arrives (see
+    // discardDataForRefetch). If the backend has no data anymore, that data is stale and is
+    // replaced with empty data.
+    const hasStaleDataDueToRefetch =
+      this.isRequested() && this.data != null && !this.fullBucketSaveState.dirty;
+    const needsNewData = hasJournalChanges || hasStaleDataDueToRefetch;
+    if (this.isRequested()) this.fetchedVersion = dataVersion;
+    if (needsNewData) {
       const [TypedArrayClass, channelCount] = getConstructorForElementClass(this.elementClass);
       const emptyData = new TypedArrayClass(
         channelCount * this.cube.getEffectiveBucketVoxelCount(),
       );
-      this.applyPendingPartialChanges(emptyData);
+      this.foldJournalOnto(emptyData, dataVersion);
       if (this.fullBucketSaveState.dirty && this.data != null) {
         // Like for fetched data, the changes made while the bucket was requested come last.
         this.mergeWithFullBucket(emptyData);
@@ -599,9 +702,15 @@ export class DataBucket {
         this.data = emptyData;
       }
       this.invalidateValueSet();
+    } else if (
+      this.isRequested() &&
+      this.cube.getJournalIfExists()?.predatesSavedMarker(dataVersion)
+    ) {
+      // The bucket may not be missing anymore (see VolumeJournal.predatesSavedMarker).
+      this.cube.scheduleRefetch(this.zoomedAddress);
     }
     this.markAsUnavailable(BucketStateEnum.MISSING, "bucketMissing");
-    if (hasPendingPartialChanges) this.throttledTriggerLabeled();
+    if (needsNewData) this.throttledTriggerLabeled();
   }
 
   // The bucket's request could not be read (e.g. transient error or a failure bucket). It
@@ -635,6 +744,8 @@ export class DataBucket {
 
   receiveData(
     arrayBuffer: Uint8Array<ArrayBuffer> | null | undefined,
+    // The annotation version the request read (see VolumeJournal.foldOntoFetched).
+    dataVersion: number,
     computeValueSet: boolean = false,
     voxelOffsetInWireData: number = 0,
   ): void {
@@ -679,13 +790,16 @@ export class DataBucket {
             channelCount * (voxelOffsetInWireData + effectiveVoxelCount),
           ) as BucketDataArray);
 
+    // Preliminary data may already have been uploaded to the GPU, which only listens to
+    // bucketLoaded for buckets without data.
+    const replacesPreliminaryData = this.data != null && !this.fullBucketSaveState.dirty;
+
     switch (this.state) {
       case BucketStateEnum.REQUESTED: {
-        // The pending partial changes are applied before the unmergedBucketDataLoaded
-        // event. Swapping the order would work just as well, because the two cases
-        // (A) non-empty partial changes and B) fullBucketSaveState.dirty) are mutually
-        // exclusive.
-        this.applyPendingPartialChanges(data);
+        // The journal's changes are applied before the unmergedBucketDataLoaded event.
+        // Swapping the order would work just as well, because the two cases (A) partial
+        // changes and B) fullBucketSaveState.dirty) are mutually exclusive.
+        this.foldJournalOnto(data, dataVersion);
         if (this.fullBucketSaveState.dirty) {
           // Clone the data for the unmergedBucketDataLoaded event,
           // as the following merge operation is done in-place.
@@ -703,6 +817,7 @@ export class DataBucket {
 
         this.state = BucketStateEnum.LOADED;
         this.trigger("bucketLoaded", data);
+        if (replacesPreliminaryData) this.throttledTriggerLabeled();
         if (this.isNeeded()) this.cube.triggerNeededBucketDataChanged();
         break;
       }
@@ -778,6 +893,7 @@ export class DataBucket {
     }
 
     this.data = fetchedData;
+    this.dropJournalLog();
 
     if (this.fullBucketSaveState.pendingOperations.length === 0) {
       // This can happen when mutating an unloaded bucket and then

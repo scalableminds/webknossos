@@ -1,0 +1,152 @@
+// Decorations of the seasonal Christmas theme. Its colors live in theme.ts; this file only adds
+// the ornaments: falling snow, a light garland below the navbar and a Santa hat on the logo.
+// The theme provider adds `.christmas-theme` next to `.dark-theme`.
+
+@christmas-red: #ff4d5e;
+@christmas-gold: #f2c14e;
+@christmas-green: #3fd68a;
+@christmas-blue: #6fb8ff;
+
+.christmas-garland-bulbs(@c1, @c2, @c3, @c4) {
+  background-image:
+    radial-gradient(circle at 15px 7px, @c1 0 3.5px, transparent 4.5px),
+    radial-gradient(circle at 45px 7px, @c2 0 3.5px, transparent 4.5px),
+    radial-gradient(circle at 75px 7px, @c3 0 3.5px, transparent 4.5px),
+    radial-gradient(circle at 105px 7px, @c4 0 3.5px, transparent 4.5px);
+}
+
+.christmas-theme {
+  // The dark theme tints sliders with the WEBKNOSSOS blue, see dark.less.
+  .ant-slider-track,
+  .ant-slider-handle {
+    background-color: var(--ant-color-primary);
+  }
+
+  .ant-slider:hover {
+    .ant-slider-track,
+    .ant-slider-handle {
+      background-color: var(--ant-color-primary-hover);
+    }
+  }
+
+  // A string of lights along the bottom edge of the navbar. It has to stay inside the header,
+  // which clips its overflow. Two layers with the bulb colors in a different order cross-fade,
+  // so the lights appear to twinkle.
+  .navbar-header {
+    &::before,
+    &::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 12px;
+      z-index: 2;
+      pointer-events: none;
+      background-size: 120px 12px;
+      background-repeat: repeat-x;
+    }
+
+    // The wire plus the first set of bulbs
+    &::before {
+      background-image:
+        radial-gradient(circle at 15px 7px, @christmas-red 0 3.5px, transparent 4.5px),
+        radial-gradient(circle at 45px 7px, @christmas-gold 0 3.5px, transparent 4.5px),
+        radial-gradient(circle at 75px 7px, @christmas-green 0 3.5px, transparent 4.5px),
+        radial-gradient(circle at 105px 7px, @christmas-blue 0 3.5px, transparent 4.5px),
+        linear-gradient(
+          to bottom,
+          transparent 2px,
+          rgba(255, 255, 255, 0.28) 2px,
+          rgba(255, 255, 255, 0.28) 3px,
+          transparent 3px
+        );
+      filter: drop-shadow(0 0 3px rgba(255, 220, 150, 0.7));
+    }
+
+    &::after {
+      .christmas-garland-bulbs(@christmas-gold, @christmas-blue, @christmas-red, @christmas-green);
+      filter: drop-shadow(0 0 4px rgba(255, 220, 150, 0.9));
+      animation: christmas-twinkle 2.4s ease-in-out infinite alternate;
+    }
+  }
+
+  // A Santa hat on the WEBKNOSSOS logo
+  .ant-layout-header .logo {
+    position: relative;
+
+    &::after {
+      content: "";
+      position: absolute;
+      top: -12px;
+      left: 7px;
+      width: 28px;
+      height: 21px;
+      pointer-events: none;
+      transform: rotate(14deg);
+      background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 24'%3E%3Cpath d='M2 20C4 10 12 3 21 3c5 0 8 4 7 10l-3-.5c0-3-1.5-5-4-5-2 0-2.5 4-2 12.5z' fill='%23d42a3e'/%3E%3Crect x='.5' y='17' width='21' height='6' rx='3' fill='%23fff'/%3E%3Ccircle cx='27.5' cy='14' r='3.5' fill='%23fff'/%3E%3C/svg%3E")
+        no-repeat center / contain;
+      filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.5));
+    }
+  }
+}
+
+// Falling snow, see components/snowfall.tsx
+.christmas-snowfall {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  // Above the page content, below antd's popups and modals (z-index 1000+).
+  z-index: 900;
+}
+
+.christmas-snowflake {
+  position: absolute;
+  top: -10px;
+  left: var(--flake-left);
+  width: var(--flake-size);
+  height: var(--flake-size);
+  border-radius: 50%;
+  background: white;
+  opacity: var(--flake-opacity);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.6);
+  animation: christmas-snowfall var(--flake-duration) linear var(--flake-delay) infinite;
+}
+
+// Snow would get in the way of annotating.
+.christmas-theme:has(.tracing-layout) .christmas-snowfall {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .christmas-snowfall {
+    display: none;
+  }
+
+  .christmas-theme .navbar-header::after {
+    animation: none;
+  }
+}
+
+@keyframes christmas-snowfall {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+
+  to {
+    transform: translate3d(var(--flake-drift), 105vh, 0);
+  }
+}
+
+@keyframes christmas-twinkle {
+  0%,
+  35% {
+    opacity: 0;
+  }
+
+  65%,
+  100% {
+    opacity: 1;
+  }
+}

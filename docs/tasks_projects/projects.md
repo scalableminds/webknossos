@@ -1,13 +1,15 @@
-# Projects 
+# Projects
 
-A group of many related Tasks is called a Project. Projects have a priority assigned to them which affects the order of assignment to users. Projects may be paused and resumed to manage the user workloads and priorities. 
+A project is a group of related tasks. Each project has a priority that affects the order in which its tasks are assigned to users. You can pause and resume projects to manage workloads and priorities.
+
 ## Creating a Project
 
-To create a project, follow these steps:
-1. Open `Task Management > Annotation Projects` and click on `Add Project`.
-2. Fill out the form to create the _Project_.
-   - Note that you can assign a `Priority` to the Project. A higher value means that Tasks from this Project will be more likely to be assigned to users.
-   - With the `Time Limit per Task Instance` property, you can specify the expected completion time of a Task Instance. The project owner gets an email notification if an annotator exceeds this limit.
+To create a project:
+
+1. Open `Task Management > Annotation Projects` and click `Add Project`.
+2. Fill out the form to create the project:
+    - `Priority`: Tasks of projects with a higher priority are assigned to users first.
+    - `Time Limit per Task Instance`: The expected completion time of a task instance. The project owner gets an email notification if an annotator exceeds this limit.
 
 ![Create a Project](../images/tasks_project.jpeg)
 /// caption
@@ -17,9 +19,9 @@ Create a Project
 To pause or resume a project, open `Task Management > Annotation Projects` and click the pause/resume icon in the project's `Actions` column.
 
 
-## Project progress and statistics
+## Project Progress and Statistics
 
-You can view your project's progress from your dashboard in the Statistics menu item, in the top bar. 
+The `Task Management` menu in the navigation bar contains two reports for tracking the progress of your projects.
 
 ![youtube-video](https://www.youtube.com/embed/E6BA0GXCtiw)
 
@@ -27,9 +29,9 @@ You can view your project's progress from your dashboard in the Statistics menu 
 
 The `Project Progress` report gives a compact overview across all projects of a selected team.
 
-1. Select `Task Management > Project Progress` in the top navigation bar.
+1. Select `Task Management > Project Progress` in the navigation bar.
 2. Pick a team in the filter section.
-3. Click Search
+3. Click `Search`.
 
 The table includes:
 
@@ -41,14 +43,14 @@ The table includes:
 
 Notes:
 
-- The view refreshes automatically in regular intervals and can also be refreshed manually.
+- The view refreshes automatically at regular intervals and can also be refreshed manually.
 - You can re-open the team filter panel at any time via the settings button.
 
 ### Time Tracking View
 
 The `Annotation Time per User` report helps analyze workload and throughput per user.
 
-1. Open `Task Management > Time Tracking` in the top navigation bar.
+1. Open `Task Management > Time Tracking` in the navigation bar.
 2. Configure filters to narrow the results:
    - Include only tasks from projects and/or all annotations
    - Teams

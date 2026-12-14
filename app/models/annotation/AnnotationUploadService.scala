@@ -32,6 +32,9 @@ case class UploadedVolumeLayer(
   def getDataZipFrom(otherFiles: Map[String, File]): Option[File] =
     otherFiles.get(dataZipLocation)
 
+  def isDataZipMissingIn(otherFiles: Map[String, File]): Boolean =
+    dataZipLocation.nonEmpty && !otherFiles.contains(dataZipLocation)
+
   def getEditableMappingEdgesZipFrom(otherFiles: Map[String, File]): Option[File] =
     editedMappingEdgesLocation.flatMap(otherFiles.get)
 

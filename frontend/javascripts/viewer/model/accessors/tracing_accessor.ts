@@ -3,10 +3,11 @@ import compact from "lodash-es/compact";
 import type { TracingType } from "types/api_types";
 import { TracingTypeEnum } from "types/api_types";
 import type { Vector3 } from "viewer/constants";
+import type { ReservableIdDomain } from "viewer/model/actions/id_reservation_actions";
 import type { SaveQueueType } from "viewer/model/actions/save_actions";
 import type {
   EditableMapping,
-  IdReservation,
+  IdBlock,
   MipLayerConfig,
   ReadOnlyTracing,
   SkeletonTracing,
@@ -141,12 +142,14 @@ export const getUserBoundingBoxesThatContainPosition = (
   return bboxes.filter((el) => new BoundingBox(el.boundingBox).containsPoint(position));
 };
 
-export function getIdReservationsForBoundingBoxes(state: WebknossosState): IdReservation[] {
-  return state.localAnnotationState.idReservationsForBoundingBoxes;
-}
-
-export function getIdReservationsForBookmarks(state: WebknossosState): IdReservation[] {
-  return state.localAnnotationState.idReservationsForBookmarks;
+export function getIdBlocks(
+  state: WebknossosState,
+  tracingId: string,
+  domain: ReservableIdDomain,
+): IdBlock[] {
+  return state.localAnnotationState.idBlocks.filter(
+    (block) => block.domain === domain && block.tracingId === tracingId,
+  );
 }
 
 export type MipEnabledBBox = { bbox: UserBoundingBox; configs: MipLayerConfig[] };

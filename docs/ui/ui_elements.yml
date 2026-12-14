@@ -1,0 +1,134 @@
+# UI elements of the WEBKNOSSOS viewer that are hard to find by their name alone, e.g. because the UI shows only
+# an icon for them.
+#
+# The docs build (ui_elements.py in webknossos-libs/docs) finds mentions such as "the Segments tab", "the Segments
+# list" or "the Brush tool" in the pages and renders the name with its icon, a dotted underline and the description
+# as a tooltip. Write the names as plain text, not as `code` or **bold**.
+#
+# - words: the words that follow the name in the docs, e.g. "tab"; the first one is used in the tooltip
+# - location: where the element is, shown in the tooltip
+# - title: the name of the element in the UI
+# - aliases: other names under which the docs refer to the element
+# - icon: the icon file in frontend/assets/images/icons/, if the UI shows one
+# - description: shown on hover
+groups:
+  # BorderTabs in frontend/javascripts/viewer/constants.ts, icons in border_tab_icons.tsx
+  - words: [tab, list]
+    location: right-hand sidebar of the WEBKNOSSOS viewer
+    elements:
+      - id: DatasetInfoTabView
+        title: Info
+        aliases: [Dataset Info]
+        icon: icon-info.svg
+        description: Information about the dataset and the annotation, such as name, description and metadata.
+      - id: SkeletonTabView
+        title: Skeleton
+        aliases: [Skeleton Tree, Skeleton Trees, Tree, Trees]
+        icon: icon-skeleton.svg
+        description: Lists the trees of the skeleton annotation and lets you organize them in groups.
+      - id: CommentTabView
+        title: Comments
+        aliases: [Comment]
+        icon: icon-comment.svg
+        description: Lists the comments on skeleton nodes.
+      - id: SegmentsView
+        title: Segments
+        aliases: [Segment]
+        icon: icon-segment.svg
+        description: Lists the segments and their meshes and lets you organize them in groups.
+      - id: BoundingBoxTab
+        title: BBoxes
+        aliases: [Bounding Boxes, Bounding Box]
+        icon: icon-bounding-box.svg
+        description: Lists the bounding boxes of the annotation.
+      - id: BookmarksTab
+        title: Bookmarks
+        aliases: [Bookmark]
+        icon: icon-bookmark.svg
+        description: Saved views of the annotation to jump back to.
+      - id: AbstractTreeTab
+        title: AbsTree
+        aliases: [Abstract Tree]
+        icon: icon-abstract-tree.svg
+        description: A 2D representation of the active skeleton tree. Opened from the Skeleton tab.
+      - id: SegmentStatisticsTab
+        title: Statistics
+        aliases: [Segment Statistics]
+        icon: icon-bar-chart.svg
+        description: Statistics of segments, such as volume and bounding box. Opened from the Segments tab.
+      - id: ConnectomeView
+        title: Connectome
+        icon: icon-connectome.svg
+        description: Explore the synapses and the connectome of the dataset. Only shown for datasets with a connectome file.
+  # BorderTabs in frontend/javascripts/viewer/constants.ts. These tabs show their name instead of an icon.
+  - words: [tab]
+    location: left-hand sidebar of the WEBKNOSSOS viewer
+    elements:
+      - id: LayerSettingsTab
+        title: Layers
+        description: The data layers of the dataset and the annotation, with their rendering settings.
+      - id: ControlsAndRenderingSettingsTab
+        title: Settings
+        description: General settings for the controls and the rendering of the viewer.
+  # AnnotationTool in frontend/javascripts/viewer/model/accessors/tool_accessor.ts
+  - words: [tool]
+    location: toolbar of the WEBKNOSSOS viewer
+    elements:
+      - id: MOVE
+        title: Move
+        icon: icon-move.svg
+        description: Left-click to move around, right-click to open a context menu.
+      - id: SKELETON
+        title: Skeleton
+        icon: icon-skeleton.svg
+        description: Left-click to create, select and move nodes. Right-click opens a context menu with further options.
+      - id: BRUSH
+        title: Brush
+        icon: icon-brush.svg
+        description: Label voxels by drawing over them. Adjust the brush size with Shift + mouse wheel.
+      - id: TRACE
+        title: Trace
+        icon: icon-lasso.svg
+        description: Label voxels by drawing an outline around them.
+      - id: ERASE_BRUSH
+        title: Eraser
+        aliases: [Erase, Brush Erase]
+        icon: icon-eraser-brush.svg
+        description: Erase voxels by drawing over them. Shares its toolbar button with the Trace Erase tool.
+      - id: ERASE_TRACE
+        title: Trace Erase
+        icon: icon-eraser-lasso.svg
+        description: Erase voxels by drawing an outline around them. Shares its toolbar button with the Eraser tool.
+      - id: FILL_CELL
+        title: Fill
+        aliases: [Flood-fill, Flood Fill]
+        icon: icon-fill.svg
+        description: Flood-fill the clicked region in 2D or 3D.
+      - id: VOXEL_PIPETTE
+        title: Voxel Pipette
+        icon: icon-pipette.svg
+        description: Inspect the data values of a voxel in all layers.
+      - id: QUICK_SELECT
+        title: Quick Select
+        aliases: [Quick-select]
+        icon: icon-quick-select.svg
+        description: Click on a segment or draw a rectangle around it to detect it automatically.
+      - id: BOUNDING_BOX
+        title: Bounding Box
+        icon: icon-bounding-box.svg
+        description: Create, resize and modify bounding boxes.
+      - id: PROOFREAD
+        title: Proofreading
+        icon: icon-proofreading.svg
+        description: Merge and split the segments of an agglomerated segmentation.
+      - id: LINE_MEASUREMENT
+        title: Measurement
+        aliases: [Line Measurement]
+        icon: icon-line-measurement.svg
+        description: >-
+          Measure distances along connected lines or, in its area mode, the area of a polygon. Line and area
+          measurement share one toolbar button.
+      - id: AREA_MEASUREMENT
+        title: Area Measurement
+        icon: icon-area-measurement.svg
+        description: Measure the area of a polygon. Shares its toolbar button with the Measurement tool.

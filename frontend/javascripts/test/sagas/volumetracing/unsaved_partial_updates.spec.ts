@@ -1,4 +1,5 @@
 import Deferred from "libs/async/deferred";
+import { sleep } from "libs/utils";
 import {
   createBucketResponseFunction,
   setupWebknossosForTestingWithRestrictions,
@@ -8,7 +9,10 @@ import { WkDevFlags } from "viewer/api/wk_dev";
 import { OrthoViews, OverwriteModeEnum, type Vector3 } from "viewer/constants";
 import { AnnotationTool } from "viewer/model/accessors/tool_accessor";
 import { setCollaborationModeAction } from "viewer/model/actions/annotation_actions";
-import { dispatchEnsureHasNewestVersionAsync } from "viewer/model/actions/save_actions";
+import {
+  dispatchEnsureHasNewestVersionAsync,
+  setVersionNumberAction,
+} from "viewer/model/actions/save_actions";
 import { updateUserSettingAction } from "viewer/model/actions/settings_actions";
 import { setToolAction } from "viewer/model/actions/ui_actions";
 import {
@@ -29,7 +33,7 @@ import { mockInitialBucketAndAgglomerateData } from "../proofreading/proofreadin
 // In live collaboration, volume edits are saved as partial bucket updates. Until their
 // save succeeds, their buckets aren't garbage collected. A bucket that is still loading
 // applies them, and others' partial updates, when its data arrives (see
-// DataBucket.applyPartialChange). During rebasing, they are re-applied on top of others'
+// VolumeJournal.foldOntoFetched). During rebasing, the journal keeps them on top of others'
 // updates.
 
 const VOLUME_TRACING_ID = "volumeTracingId";
@@ -175,6 +179,97 @@ describe("Unsaved partial bucket updates", () => {
     expect(getBucketOf(position).mayBeGarbageCollected(false)).toBe(false);
     await context.api.tracing.save();
     expect(getBucketOf(position).mayBeGarbageCollected(false)).toBe(true);
+  });
+
+  it<WebknossosTestContext>("keep their bucket from being garbage collected while the edit is in progress", async (context) => {
+    await setup(context);
+    vi.mocked(context.mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction(LAYERS, 0, 0),
+    );
+    await context.api.data.reloadAllBuckets();
+    expect(await getValueAt(context, position)).toBe(0);
+    expect(getBucketOf(position).mayBeGarbageCollected(false)).toBe(true);
+
+    // The stroke isn't finished, so it isn't counted as unsaved yet.
+    Store.dispatch(startEditingAction(position, OrthoViews.PLANE_XY));
+    Store.dispatch(addToContourListAction(position));
+    const { cube } = Model.getSegmentationTracingLayer(VOLUME_TRACING_ID);
+    const findWrittenBucket = () =>
+      cube.buckets.find((bucket) => cube.getJournalIfExists()?.hasOpenWrite(bucket.zoomedAddress));
+    await vi.waitFor(() => expect(findWrittenBucket()).toBeDefined());
+    const writtenBucket = findWrittenBucket()!;
+    expect(writtenBucket.partialUpdateState.unsavedCount).toBe(0);
+    expect(writtenBucket.mayBeGarbageCollected(false)).toBe(false);
+
+    Store.dispatch(finishEditingAction());
+    Store.dispatch(resetContourAction());
+    await context.api.tracing.save();
+    expect(await getValueAt(context, position)).toBe(5);
+    expect(writtenBucket.mayBeGarbageCollected(false)).toBe(true);
+  });
+
+  it<WebknossosTestContext>("keep a refetched bucket's previous data when others' partial updates are incorporated meanwhile", async (context) => {
+    await setup(context);
+    vi.mocked(context.mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction(LAYERS, 3, 0),
+    );
+    await context.api.data.reloadAllBuckets();
+    expect(await getValueAt(context, position)).toBe(3);
+
+    // The bucket is fetched again (e.g., after another user's undo), which is held back. It
+    // shows its previous data meanwhile.
+    const heldRequest = holdBackFirstRequestOfBucket(
+      context,
+      createBucketResponseFunction(LAYERS, 3, 0),
+    );
+    const bucket = getBucketOf(position);
+    const { cube } = Model.getSegmentationTracingLayer(VOLUME_TRACING_ID);
+    cube.refetchBuckets([bucket.zoomedAddress]);
+    await vi.waitFor(() => expect(heldRequest.getRequestCount()).toBe(1));
+    expect(bucket.hasBackendData()).toBe(false);
+
+    // Another user's partial update of the bucket is incorporated.
+    const [x, y, z] = position.map((coordinate, axis) => coordinate - bucketOrigin[axis]);
+    bucket.incorporatePartialUpdate(Store.getState().annotation.version + 1, [
+      { start: voxelIndexOf(x, y, z), length: 1, value: 9n },
+    ]);
+    expect(bucket.refoldFromJournal()).toBe(true);
+    const valueInBucket = (voxel: Vector3) => {
+      const [vx, vy, vz] = voxel.map((coordinate, axis) => coordinate - bucketOrigin[axis]);
+      return bucket.getData()[voxelIndexOf(vx, vy, vz)];
+    };
+    expect(valueInBucket(position)).toBe(9);
+    // The rest of the bucket keeps its previous data instead of turning empty.
+    expect(valueInBucket([60, 60, 43])).toBe(3);
+
+    heldRequest.release();
+    await vi.waitFor(() => expect(bucket.isLoaded()).toBe(true));
+    expect(valueInBucket([60, 60, 43])).toBe(3);
+  });
+
+  it<WebknossosTestContext>("aren't fetched again before the annotation version includes the newest saved marker", async (context) => {
+    await setup(context);
+    vi.mocked(context.mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction(LAYERS, 0, 0),
+    );
+    await context.api.data.reloadAllBuckets();
+    expect(await getValueAt(context, position)).toBe(0);
+
+    // Another user's marker is incorporated during rebasing. The annotation version is set
+    // only once its whole batch is incorporated.
+    const { cube } = Model.getSegmentationTracingLayer(VOLUME_TRACING_ID);
+    const { version } = Store.getState().annotation;
+    cube.getJournal().addIncorporatedMarker(version, version + 1, true);
+    const refetchBuckets = vi.spyOn(cube, "refetchBuckets");
+    const { zoomedAddress } = getBucketOf(position);
+    cube.scheduleRefetch(zoomedAddress);
+    // A request now would read the version before the marker, and be fetched again.
+    await sleep(20);
+    expect(refetchBuckets).not.toHaveBeenCalled();
+
+    Store.dispatch(setVersionNumberAction(version + 1));
+    await vi.waitFor(() => expect(refetchBuckets).toHaveBeenCalledWith([zoomedAddress]));
+    expect(refetchBuckets).toHaveBeenCalledTimes(1);
   });
 
   it<WebknossosTestContext>("are applied when the backend has no data for a bucket that was loading", async (context) => {

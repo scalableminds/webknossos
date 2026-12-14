@@ -1,5 +1,5 @@
 {
-  "dataset": "l4dense_motta_et_al_demo_v2",
+  "dataset": "l4dense_motta_et_al_demo",
   "viewer": {
     "position": [2827, 4498, 1792],
     "zoomStep": 1,
@@ -64,7 +64,7 @@
   "exampleDatasets": {
     "tag": "Example data",
     "datasets": {
-      "l4dense_motta_et_al_demo_v2": {
+      "l4dense_motta_et_al_demo": {
         "description": "Dense connectomic reconstruction of layer 4 of mouse primary somatosensory cortex (Motta et al., Science 2019). Serial block-face EM with automated segmentation, agglomerates and synapse predictions.",
         "tags": ["SBEM", "Mouse", "Cortex L4", "Connectomics", "Published"],
         "metadata": [

@@ -137,32 +137,25 @@ class Hdf5AgglomerateService @Inject() (config: DataStoreConfig) extends DataCon
         if (edgeCount > edgeLimit) {
           throw new Exception(s"Agglomerate has too many edges ($edgeCount > $edgeLimit)")
         }
-        val positions: Array[Array[Long]] =
-          if (nodeCount == 0L) {
-            Array.empty[Array[Long]]
-          } else {
-            reader
-              .uint64()
-              .readMatrixBlockWithOffset(keyAgglomerateToPositions, nodeCount.toInt, 3, positionsRange(0), 0)
-          }
-        val edges: Array[Array[Long]] =
-          if (edgeCount == 0L) {
-            Array.empty[Array[Long]]
-          } else {
-            reader.uint64().readMatrixBlockWithOffset(keyAgglomerateToEdges, edgeCount.toInt, 2, edgesRange(0), 0)
-          }
+        val positions = readFlatRows(reader, keyAgglomerateToPositions, nodeCount, columns = 3, positionsRange(0))
+        val edges = readFlatRows(reader, keyAgglomerateToEdges, edgeCount, columns = 2, edgesRange(0))
 
         val nodeIdStartAtOneOffset = 1
 
-        val nodes = positions.zipWithIndex.map { case (pos, idx) =>
-          NodeDefaults.createInstance.copy(
+        val defaultNode = NodeDefaults.createInstance
+        val nodes = tabulateUnboxed(nodeCount.toInt) { idx =>
+          defaultNode.copy(
             id = idx + nodeIdStartAtOneOffset,
-            position = Vec3IntProto(pos(0).toInt, pos(1).toInt, pos(2).toInt)
+            position =
+              Vec3IntProto(positions(3 * idx).toInt, positions(3 * idx + 1).toInt, positions(3 * idx + 2).toInt)
           )
         }
 
-        val treeEdges = edges.map { e =>
-          Edge(source = e(0).toInt + nodeIdStartAtOneOffset, target = e(1).toInt + nodeIdStartAtOneOffset)
+        val treeEdges = tabulateUnboxed(edgeCount.toInt) { idx =>
+          Edge(
+            source = edges(2 * idx).toInt + nodeIdStartAtOneOffset,
+            target = edges(2 * idx + 1).toInt + nodeIdStartAtOneOffset
+          )
         }
 
         val trees = Seq(
@@ -208,16 +201,8 @@ class Hdf5AgglomerateService @Inject() (config: DataStoreConfig) extends DataCon
           if (nodeCount == 0L) Array[Long]()
           else
             reader.uint64().readArrayBlockWithOffset(keyAgglomerateToSegments, nodeCount.toInt, positionsRange(0))
-        val positions: Array[Array[Long]] =
-          if (nodeCount == 0L) Array[Array[Long]]()
-          else
-            reader
-              .uint64()
-              .readMatrixBlockWithOffset(keyAgglomerateToPositions, nodeCount.toInt, 3, positionsRange(0), 0)
-        val edges: Array[Array[Long]] =
-          if (edgeCount == 0L) Array[Array[Long]]()
-          else
-            reader.uint64().readMatrixBlockWithOffset(keyAgglomerateToEdges, edgeCount.toInt, 2, edgesRange(0), 0)
+        val positions = readFlatRows(reader, keyAgglomerateToPositions, nodeCount, columns = 3, positionsRange(0))
+        val edges = readFlatRows(reader, keyAgglomerateToEdges, edgeCount, columns = 2, edgesRange(0))
         val affinities: Array[Float] =
           if (edgeCount == 0L || !includeAffinities) Array[Float]()
           else
@@ -226,15 +211,25 @@ class Hdf5AgglomerateService @Inject() (config: DataStoreConfig) extends DataCon
         AgglomerateGraph(
           // unsafeWrapArray is fine, because the underlying arrays are never mutated
           segments = ArraySeq.unsafeWrapArray(segmentIds),
-          edges = ArraySeq.unsafeWrapArray(
-            edges.map(e => AgglomerateEdge(source = segmentIds(e(0).toInt), target = segmentIds(e(1).toInt)))
-          ),
-          positions =
-            ArraySeq.unsafeWrapArray(positions.map(pos => Vec3IntProto(pos(0).toInt, pos(1).toInt, pos(2).toInt))),
+          edges = ArraySeq.unsafeWrapArray(tabulateUnboxed(edgeCount.toInt) { idx =>
+            AgglomerateEdge(source = segmentIds(edges(2 * idx).toInt), target = segmentIds(edges(2 * idx + 1).toInt))
+          }),
+          positions = ArraySeq.unsafeWrapArray(tabulateUnboxed(nodeCount.toInt) { idx =>
+            Vec3IntProto(positions(3 * idx).toInt, positions(3 * idx + 1).toInt, positions(3 * idx + 2).toInt)
+          }),
           affinities = ArraySeq.unsafeWrapArray(affinities)
         )
       }
     }
+
+  // Row-major, without the per-row arrays of readMatrixBlockWithOffset
+  private def readFlatRows(reader: IHDF5Reader, key: String, rowCount: Long, columns: Int, rowOffset: Long) =
+    if (rowCount == 0L) Array.empty[Long]
+    else
+      reader
+        .uint64()
+        .readMDArrayBlockWithOffset(key, Array(rowCount.toInt, columns), Array(rowOffset, 0L))
+        .getAsFlatArray
 
   def segmentIdsForAgglomerateId(agglomerateFileKey: AgglomerateFileKey, agglomerateId: Long): Box[Seq[Long]] =
     withHdf5Reader(agglomerateFileKey) { reader =>

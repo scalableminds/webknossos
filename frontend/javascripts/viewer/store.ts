@@ -53,6 +53,7 @@ import defaultState from "viewer/default_state";
 import type { TracingStats } from "viewer/model/accessors/annotation_accessor";
 import type { AnnotationTool, AnnotationToolId } from "viewer/model/accessors/tool_accessor";
 import type { Action } from "viewer/model/actions/actions";
+import type { ReservableIdDomain } from "viewer/model/actions/id_reservation_actions";
 import actionLoggerMiddleware from "viewer/model/helpers/action_logger_middleware";
 import overwriteActionMiddleware from "viewer/model/helpers/overwrite_action_middleware";
 import reduceReducers from "viewer/model/helpers/reduce_reducers";
@@ -66,6 +67,8 @@ import { eventEmitterMiddleware } from "./model/helpers/event_emitter_middleware
 import OrganizationReducer from "./model/reducers/organization_reducer";
 import type { TreeGroup, TreeMap } from "./model/types/tree_types";
 import type { StartAiJobDrawerState } from "./view/ai_jobs/constants";
+import type { LandmarkPairInfo } from "./view/layer_registration/helpers/layer_registration_helpers";
+import type { LayerRegistrationViewState } from "./view/layer_registration/layer_registration_protocol";
 
 export type UserBoundingBoxForServer = {
   boundingBox: BoundingBoxObject;
@@ -578,6 +581,9 @@ export type SaveState = {
   readonly mutexState: AnnotationMutexInformation;
   readonly rebaseRelevantServerAnnotationState: RebaseRelevantAnnotationState;
   readonly proofreadingPostProcessingInfo: ProofreadingPostProcessingInfo | undefined | null;
+  // The versions recently saved transactions got (see notifyAboutSavedTransactionsAction),
+  // at most MAX_REMEMBERED_TRANSACTION_VERSIONS. Undo/redo markers refer to edits by version.
+  readonly versionByTransactionId: Readonly<Record<string, number>>;
 };
 export type Flycam = {
   readonly zoomStep: number;
@@ -700,6 +706,11 @@ type BaseMeshInformation = {
 export type AdHocMeshInformation = BaseMeshInformation & {
   readonly isPrecomputed: false;
   readonly mappingType: MappingType | null | undefined;
+  // The index of the mag the mesh was computed in.
+  readonly magIndex: number;
+  // Whether the mesh was meshed per unmapped segment (supervoxel), so that its supervoxels can be
+  // selected in the 3D viewport. Only meshes computed with an editable mapping are.
+  readonly isSplitByUnmappedSegment: boolean;
 };
 export type PrecomputedMeshInformation = BaseMeshInformation & {
   readonly isPrecomputed: true;
@@ -729,9 +740,18 @@ export type LocalMeshesInfo =
   | Record<LayerNameAsKey, Record<BigIntAsKey, MeshInformation> | undefined>
   | undefined;
 
-// A single entry of the id reservation mechanism (see id_reservation_saga.ts). `used`
-// marks whether the id has already been assigned to a newly created item.
-export type IdReservation = { id: number; used: boolean };
+// A block of ids reserved for this tab (see id_reservation_saga.ts). The ids nextId..lastId
+// (inclusive) have not been handed out yet. domain and tracingId identify the backend counter
+// the block belongs to (tracingId is ANNOTATION_SCOPED_TRACING_ID for bookmarks). Blocks reserved
+// from the backend have a reservationId, which is needed to give back their unused ids. Locally
+// created blocks have none.
+export type IdBlock = {
+  domain: ReservableIdDomain;
+  tracingId: string;
+  nextId: number;
+  lastId: number;
+  reservationId?: string;
+};
 
 // LocalSegmentationState holds per-layer segmentation state that is not
 // persisted on the server (in contrast to the VolumeTracing which must only
@@ -765,7 +785,6 @@ export type LocalSegmentationState = {
   readonly contourTracingMode: ContourMode;
   // Stores points of the currently drawn region in layer-space coordinates.
   readonly contourList: Array<Vector3>;
-  readonly idReservations: Record<"SegmentGroup", IdReservation[]>;
   // The position of the "proofreading marker" (a cross) is stored separately.
   // In earlier versions, the anchor position of the current segment was simply used.
   // However, the anchor position can be updated by another user (in collab mode) which
@@ -783,12 +802,8 @@ export type LocalSegmentationState = {
 // in contrast to StoreAnnotation, which mirrors the persisted/synced annotation and is stashed
 // and restored during rebasing, see rebasing_sagas.ts).
 export type LocalAnnotationState = {
-  // Bounding boxes are shared/mirrored across all tracings of an annotation (see
-  // updateUserBoundingBoxes in annotation_reducer.ts), so their id reservations are
-  // tracked here on the annotation level instead of per segmentation layer.
-  readonly idReservationsForBoundingBoxes: IdReservation[];
-  // Bookmarks belong to the annotation, see ANNOTATION_SCOPED_TRACING_ID.
-  readonly idReservationsForBookmarks: IdReservation[];
+  // The id blocks of this tab for all domains and tracings, in the order they were reserved.
+  readonly idBlocks: IdBlock[];
 };
 
 export type StoreDataset = APIDataset & {
@@ -818,6 +833,14 @@ export type OperationContextState = {
   }>;
 };
 
+// What the layer registration page tells a landmark iframe (see
+// layer_registration_landmark_iframe.ts). The page sends each part with the cross-origin command of
+// the same name. Null until it did, and always null outside of the landmark iframes.
+export type LayerRegistrationLandmarkIframeState = {
+  readonly viewState: LayerRegistrationViewState | null;
+  readonly landmarkPairInfo: LandmarkPairInfo | null;
+};
+
 export type WebknossosState = {
   readonly datasetConfiguration: DatasetConfiguration;
   readonly userConfiguration: UserConfiguration;
@@ -841,6 +864,7 @@ export type WebknossosState = {
   readonly localSkeletonState: LocalSkeletonState;
   readonly localAnnotationState: LocalAnnotationState;
   readonly operationContext: OperationContextState;
+  readonly layerRegistrationLandmarkIframe: LayerRegistrationLandmarkIframeState;
 };
 const sagaMiddleware = createSagaMiddleware();
 export type Reducer = (state: WebknossosState, action: Action) => WebknossosState;

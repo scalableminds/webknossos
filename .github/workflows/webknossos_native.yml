@@ -14,6 +14,7 @@ on:
 jobs:
   rust-checks:
     runs-on: ubuntu-22.04
+    timeout-minutes: 20 # normally ~1 min
     defaults:
       run:
         working-directory: webknossos-native

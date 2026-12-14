@@ -7,6 +7,7 @@ on:
 jobs:
   check-todos:
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     if: "!github.event.pull_request.draft"
     steps:
       - uses: actions/checkout@v7

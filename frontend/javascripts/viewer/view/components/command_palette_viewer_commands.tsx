@@ -1,5 +1,7 @@
 import type { ItemType } from "antd/es/menu/interface";
+import { copyToClipboard } from "libs/clipboard";
 import { useWkSelector } from "libs/react_hooks";
+import Toast from "libs/toast";
 import { getPhraseFromCamelCaseString } from "libs/utils";
 import compact from "lodash-es/compact";
 import noop from "lodash-es/noop";
@@ -8,16 +10,24 @@ import { useDispatch } from "react-redux";
 import { ColorWKBlue } from "theme";
 import { ViewModeValues } from "viewer/constants";
 import { mayEditAnnotation } from "viewer/model/accessors/annotation_accessor";
-import { AnnotationTool, Toolkits } from "viewer/model/accessors/tool_accessor";
+import { getDisabledInfoForTools } from "viewer/model/accessors/disabled_tool_accessor";
+import {
+  AnnotationTool,
+  type AnnotationToolId,
+  Toolkits,
+} from "viewer/model/accessors/tool_accessor";
 import { setViewModeAction, updateUserSettingAction } from "viewer/model/actions/settings_actions";
 import { setToolAction } from "viewer/model/actions/ui_actions";
+import { Store } from "viewer/singletons";
 import type { UserConfiguration } from "viewer/store";
 import { flattenMenuGroups } from "../action_bar/menu_groups";
 import { getViewDatasetMenuGroups } from "../action_bar/menu_items";
+import { openInMenu } from "../action_bar/open_in/open_in_menu";
 import {
   type TracingViewMenuProps,
   useTracingViewMenuGroups,
 } from "../action_bar/use_tracing_view_menu_groups";
+import type { KeyboardShortcutId } from "../keyboard_shortcuts/keyboard_shortcut_constants";
 import { getShortcutDisplayString } from "../keyboard_shortcuts/keyboard_shortcut_utils";
 import { LayoutEvents, layoutEmitter } from "../layouting/layout_persistence";
 import { addBookmarkForCurrentViewFromAnywhere } from "../right_border_tabs/bookmarks_tab/add_bookmark";
@@ -35,9 +45,18 @@ const getLabelForAction = (action: NonNullable<ItemType>) => {
 
 const mapMenuActionsToCommands = (menuActions: Array<ItemType>): CommandWithoutId[] => {
   return compact(
-    menuActions.map((action) => {
-      if (action == null) {
+    menuActions.flatMap((action) => {
+      // Disabled actions (e.g., Share for logged-out users) are only shown greyed out in the menu.
+      if (action == null || ("disabled" in action && action.disabled)) {
         return null;
+      }
+      if (action.key === openInMenu.key && "children" in action && action.children != null) {
+        // Expose the entries of the "Open in" submenu as individual commands.
+        const parentLabel = getLabelForAction(action);
+        return mapMenuActionsToCommands(action.children).map((command) => ({
+          ...command,
+          name: `${parentLabel} ${command.name}`,
+        }));
       }
       const onClickAction = "onClick" in action && action.onClick != null ? action.onClick : noop;
       return {
@@ -49,17 +68,22 @@ const mapMenuActionsToCommands = (menuActions: Array<ItemType>): CommandWithoutI
   );
 };
 
-const shortCutDictForTools: Record<string, string> = {
-  [AnnotationTool.MOVE.id]: "Ctrl + K, M",
-  [AnnotationTool.SKELETON.id]: "Ctrl + K, S",
-  [AnnotationTool.BRUSH.id]: "Ctrl + K, B",
-  [AnnotationTool.ERASE_BRUSH.id]: "Ctrl + K, E",
-  [AnnotationTool.TRACE.id]: "Ctrl + K, L",
-  [AnnotationTool.ERASE_TRACE.id]: "Ctrl + K, R",
-  [AnnotationTool.VOXEL_PIPETTE.id]: "Ctrl + K, P",
-  [AnnotationTool.QUICK_SELECT.id]: "Ctrl + K, Q",
-  [AnnotationTool.BOUNDING_BOX.id]: "Ctrl + K, X",
-  [AnnotationTool.PROOFREAD.id]: "Ctrl + K, O",
+// The keyboard shortcut that switches to each tool (see the plane controller's key bindings). The
+// palette shows the shortcuts as configured by the user.
+const shortcutIdForTool: Record<AnnotationToolId, KeyboardShortcutId> = {
+  [AnnotationTool.MOVE.id]: "SWITCH_TO_MOVE_TOOL",
+  [AnnotationTool.SKELETON.id]: "SWITCH_TO_SKELETON_TOOL",
+  [AnnotationTool.BRUSH.id]: "SWITCH_TO_BRUSH_TOOL",
+  [AnnotationTool.ERASE_BRUSH.id]: "SWITCH_TO_BRUSH_ERASE_TOOL",
+  [AnnotationTool.TRACE.id]: "SWITCH_TO_LASSO_TOOL",
+  [AnnotationTool.ERASE_TRACE.id]: "SWITCH_TO_LASSO_ERASE_TOOL",
+  [AnnotationTool.FILL_CELL.id]: "SWITCH_TO_FILL_TOOL",
+  [AnnotationTool.VOXEL_PIPETTE.id]: "SWITCH_TO_SEGMENT_PICKER_TOOL",
+  [AnnotationTool.QUICK_SELECT.id]: "SWITCH_TO_QUICK_SELECT_TOOL",
+  [AnnotationTool.BOUNDING_BOX.id]: "SWITCH_TO_BOUNDING_BOX_TOOL",
+  [AnnotationTool.PROOFREAD.id]: "SWITCH_TO_PROOFREADING_TOOL",
+  [AnnotationTool.LINE_MEASUREMENT.id]: "SWITCH_TO_LINE_MEASUREMENT_TOOL",
+  [AnnotationTool.AREA_MEASUREMENT.id]: "SWITCH_TO_AREA_MEASUREMENT_TOOL",
 };
 
 // Adds the commands which are only available within the viewer to the command palette. The palette
@@ -68,7 +92,15 @@ export function CommandPaletteViewerCommands() {
   const dispatch = useDispatch();
 
   const userConfig = useWkSelector((state) => state.userConfiguration);
-  const isViewMode = useWkSelector((state) => state.temporaryConfiguration.controlMode === "VIEW");
+  const shortcutsConfig = useWkSelector((state) => state.keyboardConfiguration.shortcutsConfig);
+  const unmodifiedLayoutMap = useWkSelector(
+    (state) => state.keyboardConfiguration.unmodifiedLayoutMap,
+  );
+  const controlMode = useWkSelector((state) => state.temporaryConfiguration.controlMode);
+  const isViewMode = controlMode === "VIEW";
+  // The dataset in the store is a placeholder until the viewer has loaded.
+  const isUiReady = useWkSelector((state) => state.uiInformation.isUiReady);
+  const datasetId = useWkSelector((state) => state.dataset.id);
   const isInAnnotationView = useWkSelector((state) => state.uiInformation.isInAnnotationView);
   const addBookmarkShortcut = useWkSelector((state) =>
     getShortcutDisplayString(
@@ -110,8 +142,24 @@ export function CommandPaletteViewerCommands() {
       availableTools.forEach((tool) => {
         commands.push({
           name: `Switch to ${tool.readableName}`,
-          command: () => dispatch(setToolAction(tool)),
-          shortcut: shortCutDictForTools[tool.id] || "",
+          command: () => {
+            // Like the toolbar, explain why a tool is unavailable (e.g., because of the plan or
+            // the zoom level) instead of silently switching back to the move tool. Read at
+            // selection time, so that the commands aren't rebuilt whenever this changes (e.g., on
+            // zooming).
+            const { isDisabled, explanation } = getDisabledInfoForTools(Store.getState())[tool.id];
+            if (isDisabled) {
+              Toast.warning(explanation);
+              return;
+            }
+            dispatch(setToolAction(tool));
+          },
+          shortcut:
+            getShortcutDisplayString(
+              shortcutsConfig,
+              shortcutIdForTool[tool.id],
+              unmodifiedLayoutMap,
+            ) ?? "",
           color: ColorWKBlue,
         });
       });
@@ -141,12 +189,36 @@ export function CommandPaletteViewerCommands() {
         if (typeof userConfig[key] === "boolean" && key !== "renderWatermark") {
           // removing the watermark is a paid feature
           commands.push({
-            name: `Toggle ${getPhraseFromCamelCaseString(key)}`,
+            name: `Toggle ${getPhraseFromCamelCaseString(key)} (currently ${userConfig[key] ? "on" : "off"})`,
             command: () => dispatch(updateUserSettingAction(key, !userConfig[key])),
             color: ColorWKBlue,
           });
         }
       });
+      return commands;
+    };
+
+    const getCopyIdEntries = () => {
+      const commands: CommandWithoutId[] = [];
+      // Sandbox annotations aren't stored, so their ID would be useless.
+      if (controlMode === "TRACE" && annotationId !== "") {
+        commands.push({
+          name: "Copy Annotation ID",
+          command: async () => {
+            await copyToClipboard(annotationId, "annotation ID");
+          },
+          color: ColorWKBlue,
+        });
+      }
+      if (isUiReady) {
+        commands.push({
+          name: "Copy Dataset ID",
+          command: async () => {
+            await copyToClipboard(datasetId, "dataset ID");
+          },
+          color: ColorWKBlue,
+        });
+      }
       return commands;
     };
 
@@ -172,13 +244,20 @@ export function CommandPaletteViewerCommands() {
       ...getBookmarkEntries(),
       ...mapMenuActionsToCommands(menuActions),
       ...getTabsAndSettingsMenuItems(),
+      ...getCopyIdEntries(),
     ];
   }, [
     isInAnnotationView,
     isViewMode,
+    controlMode,
     allowUpdate,
     userConfig,
+    shortcutsConfig,
+    unmodifiedLayoutMap,
     tracingMenuGroups,
+    annotationId,
+    isUiReady,
+    datasetId,
     dispatch,
     addBookmarkShortcut,
   ]);

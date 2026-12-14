@@ -35,6 +35,7 @@ const mockedCube = {
   previousBucketPickerTick: 0,
   onBucketMarkedAsNeeded: () => {},
   getEffectiveBucketVoxelCount: () => Constants.BUCKET_SIZE,
+  getJournalIfExists: () => null,
 } as any as DataCube;
 
 vi.mock("viewer/store", () => ({
@@ -163,7 +164,7 @@ describe("wkstore_adapter", () => {
         }),
       );
 
-    const [buffer1, buffer2] = await requestWithFallback(colorLayer, batch);
+    const [buffer1, buffer2] = await requestWithFallback(colorLayer, batch, 0);
     expect(buffer1).toEqual({ type: "data", data: bucketData1 });
     expect(buffer2).toEqual({ type: "data", data: bucketData2 });
     expect(RequestMock.sendJSONReceiveArraybufferWithHeaders).toHaveBeenCalledTimes(2);
@@ -208,7 +209,7 @@ describe("wkstore_adapter", () => {
     const expectedUrl = "url/data/datasets/datasetId/layers/color/data?token=token2";
     const expectedOptions = createExpectedOptions();
 
-    await requestWithFallback(colorLayer, batch).then(() => {
+    await requestWithFallback(colorLayer, batch, 0).then(() => {
       const RequestMock = vi.mocked(Request);
       expect(RequestMock.sendJSONReceiveArraybufferWithHeaders).toHaveBeenCalledTimes(1);
 
@@ -229,7 +230,7 @@ describe("wkstore_adapter", () => {
     const expectedOptions = createExpectedOptions(true);
 
     const RequestMock = vi.mocked(Request);
-    await requestWithFallback(colorLayer, batch).then(() => {
+    await requestWithFallback(colorLayer, batch, 0).then(() => {
       expect(RequestMock.sendJSONReceiveArraybufferWithHeaders).toHaveBeenCalledTimes(1);
       expect(RequestMock.sendJSONReceiveArraybufferWithHeaders).toHaveBeenCalledWith(
         expectedUrl,
@@ -248,7 +249,7 @@ describe("wkstore_adapter", () => {
     const expectedOptions = createExpectedOptions(false);
 
     const RequestMock = vi.mocked(Request);
-    await requestWithFallback(segmentationLayer, batch).then(() => {
+    await requestWithFallback(segmentationLayer, batch, 0).then(() => {
       expect(RequestMock.sendJSONReceiveArraybufferWithHeaders).toHaveBeenCalledTimes(1);
       expect(RequestMock.sendJSONReceiveArraybufferWithHeaders).toHaveBeenCalledWith(
         expectedUrl,
@@ -274,7 +275,7 @@ describe("wkstore_adapter", () => {
       "failure-bucket-indices": "[]",
       "missing-buckets": "[1]",
     });
-    const [buffer1, buffer2] = await requestWithFallback(colorLayer, batch);
+    const [buffer1, buffer2] = await requestWithFallback(colorLayer, batch, 0);
     expect(buffer1).toEqual({ type: "data", data: bucketData1 });
     expect(buffer2).toEqual({ type: "empty" });
   });
@@ -289,7 +290,7 @@ describe("wkstore_adapter", () => {
       "failure-bucket-indices": "[1]",
       "missing-buckets": "[1]",
     });
-    const [buffer1, buffer2] = await requestWithFallback(colorLayer, batch);
+    const [buffer1, buffer2] = await requestWithFallback(colorLayer, batch, 0);
     expect(buffer1).toEqual({ type: "data", data: bucketData1 });
     expect(buffer2).toEqual({ type: "failure" });
   });
@@ -302,7 +303,7 @@ describe("wkstore_adapter", () => {
     mockResponse(bucketData1.buffer, {
       "missing-buckets": "[1]",
     });
-    const [buffer1, buffer2] = await requestWithFallback(colorLayer, batch);
+    const [buffer1, buffer2] = await requestWithFallback(colorLayer, batch, 0);
     expect(buffer1).toEqual({ type: "data", data: bucketData1 });
     expect(buffer2).toEqual({ type: "empty" });
   });
@@ -318,7 +319,7 @@ describe("wkstore_adapter", () => {
     );
 
     bucket1.markAsRequested();
-    bucket1.receiveData(data);
+    bucket1.receiveData(data, 0);
 
     const bucket2 = new DataBucket(
       "uint8",
@@ -328,7 +329,7 @@ describe("wkstore_adapter", () => {
       mockedCube,
     );
     bucket2.markAsRequested();
-    bucket2.receiveData(data);
+    bucket2.receiveData(data, 0);
 
     const batch = [bucket1, bucket2];
     const getBucketData = vi.fn();

@@ -13,11 +13,11 @@ import {
   calculateGlobalPos,
   calculateMaybeGlobalPos,
 } from "viewer/model/accessors/view_mode_accessor";
-import { dispatchGetNewIdAsync } from "viewer/model/actions/actions";
 import {
   addUserBoundingBoxAction,
   changeUserBoundingBoxAction,
 } from "viewer/model/actions/annotation_actions";
+import { dispatchGetNewIdAsync } from "viewer/model/actions/id_reservation_actions";
 import type { DimensionIndices, DimensionMap } from "viewer/model/dimensions";
 import Dimension from "viewer/model/dimensions";
 import { getVoxelPerPixel } from "viewer/model/scaleinfo";

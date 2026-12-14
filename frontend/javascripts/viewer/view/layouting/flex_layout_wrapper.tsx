@@ -1,7 +1,8 @@
 import { sendAnalyticsEvent } from "admin/rest_api";
 import { ConfigProvider, Layout } from "antd";
+import FastTooltip from "components/fast_tooltip";
 import features from "features";
-import type { Action, BorderNode, TabNode, TabSetNode } from "flexlayout-react";
+import type { Action, BorderNode, ITabRenderValues, TabNode, TabSetNode } from "flexlayout-react";
 import { Actions, DockLocation, Layout as FlexLayoutComponent, Model } from "flexlayout-react";
 import { InputKeyboard } from "libs/input";
 import Toast from "libs/toast";
@@ -12,7 +13,7 @@ import type React from "react";
 import { Fragment, PureComponent } from "react";
 import { connect } from "react-redux";
 import type { Dispatch } from "redux";
-import { getAntdTheme } from "theme";
+import { getActiveThemeVariant, getAntdTheme, type ThemeVariant } from "theme";
 import type { BorderTabType, OrthoView } from "viewer/constants";
 import { BorderTabs, FlightViews, OrthoViews } from "viewer/constants";
 import {
@@ -26,10 +27,12 @@ import { listenToStoreProperty } from "viewer/model/helpers/listener_helpers";
 import type { BorderOpenStatus, WebknossosState } from "viewer/store";
 import Store from "viewer/store";
 import InputCatcher from "viewer/view/input_catcher";
+import { isLayerRegistrationLandmarkIframe } from "viewer/view/layer_registration/layer_registration_protocol";
 import type { LayoutKeys } from "viewer/view/layouting/default_layout_configs";
 import {
   DEFAULT_LAYOUT_NAME,
   getGroundTruthLayoutRect,
+  getLayerRegistrationLandmarkIframeLayoutConfig,
   getTabDescriptorForBorderTab,
   resetDefaultLayouts,
 } from "viewer/view/layouting/default_layout_configs";
@@ -47,12 +50,14 @@ import SegmentsView from "viewer/view/right_border_tabs/segments_tab/segments_ta
 import SkeletonTabView from "viewer/view/right_border_tabs/skeleton_tab/skeleton_tab_view";
 import Statusbar from "viewer/view/statusbar/statusbar";
 import TDViewControls from "viewer/view/td_view_controls";
+import { getViewerCapabilities } from "viewer/viewer_capabilities";
 import BorderToggleButton from "../components/border_toggle_button";
 import type {
   KeyboardShortcutHandlerMap,
   KeyboardShortcutsMap,
 } from "../keyboard_shortcuts/keyboard_shortcut_types";
 import { buildKeyBindingsFromConfig } from "../keyboard_shortcuts/keyboard_shortcut_utils";
+import { getIconForBorderTab } from "./border_tab_icons";
 import {
   adjustModelToBorderOpenStatus,
   getBorderOpenStatus,
@@ -72,6 +77,7 @@ type StateProps = {
   displayScalebars: boolean;
   isUpdateTracingAllowed: boolean;
   isBlocked: boolean;
+  themeVariant: ThemeVariant;
 };
 type OwnProps = {
   layoutKey: LayoutKeys;
@@ -223,7 +229,9 @@ class FlexLayoutWrapper extends PureComponent<Props, State> {
 
   loadCurrentModel() {
     const { layoutName, layoutKey } = this.props;
-    const layout = getLayoutConfig(layoutKey, layoutName);
+    const layout = isLayerRegistrationLandmarkIframe()
+      ? getLayerRegistrationLandmarkIframeLayoutConfig(layoutKey)
+      : getLayoutConfig(layoutKey, layoutName);
     const model = Model.fromJson(layout);
     this.removeStatisticsTab(model);
     return model;
@@ -273,6 +281,9 @@ class FlexLayoutWrapper extends PureComponent<Props, State> {
   // If the tab is not part of the layout (e.g., because it is not part of the default layout
   // or was closed), it is added next to tabToAddNextTo if given.
   openRightBorderTabById(tabType: BorderTabType, tabToAddNextTo?: BorderTabType) {
+    if (this.isBorderLocked("right")) {
+      return;
+    }
     const rightBorderModel = this.getRightBorderModel(this.state.model);
     if (rightBorderModel == null) return;
     if (rightBorderModel.getNodeById(tabType.id) == null) {
@@ -656,29 +667,66 @@ class FlexLayoutWrapper extends PureComponent<Props, State> {
     }
   }
 
-  renderSubLayout(node: TabNode) {
-    const model = getSubLayoutModel(node);
+  // Update / inform the parent layout about changes of a sub layout.
+  // This will trigger the parents onModelChange and this will then save the model changes.
+  private onSubLayoutModelChange(node: TabNode) {
+    this.state.model.doAction(
+      Actions.updateNodeAttributes(node.getId(), {
+        config: {
+          model: node.getExtraData().model.toJson(),
+        },
+      }),
+    );
+    if (node.getId() === rightBorderId) {
+      // Deferred, because the statistics mode changes the layout, which must not happen while
+      // flexlayout is still processing the change that triggered this callback.
+      setTimeout(this.syncStatisticsMode, 0);
+    }
+  }
 
+  // Tabs with an icon (the ones of the right sidebar) show their title only if they are active (to save
+  // space). All of them show their title as a tooltip. The tooltip must not be disabled for the active tab:
+  // Clicking a tab would then remove the anchor of the open (shared) tooltip, which would then show the
+  // content of another anchor.
+  onRenderSidebarTab = (node: TabNode, renderValues: ITabRenderValues) => {
+    const icon = getIconForBorderTab(node.getId());
+    if (icon == null) return;
+
+    const title = node.getName();
+    const isActive = node.isSelected();
+    // Inactive tabs show no title, so the icon carries the name of the tab for assistive technology.
+    // data-tab-title is a stable hook for automation (e.g., tools/docs-screenshots).
+    renderValues.leading = (
+      <FastTooltip title={title} placement="bottom">
+        {isActive ? (
+          <span className="border-tab-icon" data-tab-title={title} aria-hidden>
+            {icon}
+          </span>
+        ) : (
+          <span className="border-tab-icon" data-tab-title={title} role="img" aria-label={title}>
+            {icon}
+          </span>
+        )}
+      </FastTooltip>
+    );
+    renderValues.content = isActive ? title : null;
+  };
+
+  // The tabs of the sidebars are wrapped so that their content can be spaced from the tab bar
+  // (see flex_layout_overwrites.less).
+  sidebarLayoutFactory = (node: TabNode): React.ReactNode | null | undefined => {
+    const content = this.layoutFactory(node);
+    if (node.getComponent() !== "border-tab") return content;
+    return <div className="sidebar-tab-frame">{content}</div>;
+  };
+
+  renderSubLayout(node: TabNode) {
     return (
       <FlexLayoutComponent
-        model={model}
-        factory={(...args) => this.layoutFactory(...args)}
-        onModelChange={() => {
-          // Update / inform parent layout about the changes.
-          // This will trigger the parents onModelChange and this will then save the model changes.
-          this.state.model.doAction(
-            Actions.updateNodeAttributes(node.getId(), {
-              config: {
-                model: node.getExtraData().model.toJson(),
-              },
-            }),
-          );
-          if (node.getId() === rightBorderId) {
-            // Deferred, because the statistics mode changes the layout, which must not happen while
-            // flexlayout is still processing the change that triggered this callback.
-            setTimeout(this.syncStatisticsMode, 0);
-          }
-        }}
+        model={getSubLayoutModel(node)}
+        factory={this.sidebarLayoutFactory}
+        onRenderTab={this.onRenderSidebarTab}
+        onModelChange={() => this.onSubLayoutModelChange(node)}
       />
     );
   }
@@ -775,7 +823,15 @@ class FlexLayoutWrapper extends PureComponent<Props, State> {
     return action;
   };
 
+  // A border that can't be shown stays closed.
+  isBorderLocked(side: BorderOpenStatusKeys) {
+    return side === "right" && !getViewerCapabilities().showRightBorder;
+  }
+
   toggleBorder(side: BorderOpenStatusKeys, toggleInternalState: boolean = true) {
+    if (this.isBorderLocked(side)) {
+      return;
+    }
     // The most recent version of borderOpenStatus is needed as two border toggles might be executed directly after another.
     // If borderOpenStatus was passed via props, the first update  of borderOpenStatus will overwritten by the second update.
     const borderOpenStatusCopy = cloneDeep(Store.getState().uiInformation.borderOpenStatus);
@@ -804,7 +860,7 @@ class FlexLayoutWrapper extends PureComponent<Props, State> {
   ) => {
     const { isTopMost, isRightMost, isLeftMost } = getPositionStatusOf(tabSetNode);
 
-    if (isTopMost && isRightMost) {
+    if (isTopMost && isRightMost && !this.isBorderLocked("right")) {
       renderValues.buttons.push(
         <BorderToggleButton side="right" key="right-border-toggle-button-top" />,
       );
@@ -830,7 +886,7 @@ class FlexLayoutWrapper extends PureComponent<Props, State> {
     const { model } = this.state;
     return (
       <Fragment>
-        <div className="flex-layout-container">
+        <div className="flex-layout-container flexlayout-underline-tabs">
           <FlexLayoutComponent
             model={model}
             factory={(...args) => this.layoutFactory(...args)}
@@ -840,7 +896,7 @@ class FlexLayoutWrapper extends PureComponent<Props, State> {
             classNameMapper={this.classNameMapper}
           />
         </div>
-        <ConfigProvider theme={getAntdTheme("dark")}>
+        <ConfigProvider theme={getAntdTheme("dark", this.props.themeVariant)}>
           <Footer className="statusbar-footer">
             <Statusbar />
           </Footer>
@@ -855,6 +911,7 @@ function mapStateToProps(state: WebknossosState): StateProps {
     displayScalebars: state.userConfiguration.displayScalebars,
     isUpdateTracingAllowed: mayEditAnnotation(state),
     isBlocked: isUserInterfaceBlocked(state),
+    themeVariant: getActiveThemeVariant(state),
   };
 }
 

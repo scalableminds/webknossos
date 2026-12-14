@@ -504,6 +504,8 @@ function AnnotationReducer(state: WebknossosState, action: Action): WebknossosSt
         seedAdditionalCoordinates,
         mappingName,
         mappingType,
+        magIndex,
+        isSplitByUnmappedSegment,
         opacity,
         isVisible,
       } = action;
@@ -517,6 +519,8 @@ function AnnotationReducer(state: WebknossosState, action: Action): WebknossosSt
         opacity,
         mappingName,
         mappingType,
+        magIndex,
+        isSplitByUnmappedSegment,
       };
       const additionalCoordinates = state.flycam.additionalCoordinates;
       const additionalCoordKey = getAdditionalCoordinatesAsString(additionalCoordinates);
@@ -660,26 +664,36 @@ function AnnotationReducer(state: WebknossosState, action: Action): WebknossosSt
     }
 
     case "SET_COLLABORATION_MODE": {
-      return updateKey(state, "annotation", {
-        collaborationMode: action.collaborationMode,
+      if (action.collaborationMode === state.annotation.collaborationMode) {
+        return state;
+      }
+      // Id blocks are reserved at the backend in live collaboration mode and created locally
+      // otherwise (see id_reservation_saga.ts). Neither kind may be used in the new mode, so all
+      // blocks are marked as exhausted. They are kept instead of being cleared, because ids that
+      // were handed out may not have been added to the annotation yet. New local blocks must start
+      // after them (see fetchNewBlock). Nothing is given back to the backend for these blocks.
+      return update(state, {
+        annotation: { collaborationMode: { $set: action.collaborationMode } },
+        localAnnotationState: {
+          idBlocks: {
+            $set: state.localAnnotationState.idBlocks.map((block) => ({
+              ...block,
+              nextId: block.lastId + 1,
+              reservationId: undefined,
+            })),
+          },
+        },
       });
     }
 
-    case "SET_ID_RESERVATIONS": {
-      // BoundingBox and Bookmark reservations are annotation-wide (bounding boxes are mirrored across all
-      // tracings, see updateUserBoundingBoxes above), unlike SegmentGroup/Segment reservations
-      // which are handled per segmentation layer in volumetracing_reducer.ts.
-      if (action.domain === "BoundingBox") {
-        return updateKey(state, "localAnnotationState", {
-          idReservationsForBoundingBoxes: action.reservations,
-        });
-      }
-      if (action.domain === "Bookmark") {
-        return updateKey(state, "localAnnotationState", {
-          idReservationsForBookmarks: action.reservations,
-        });
-      }
-      return state;
+    case "SET_ID_BLOCKS_FOR_DOMAIN_OF_TRACING": {
+      // Replaces the blocks of the given domain and tracing, the others stay as they are.
+      const otherBlocks = state.localAnnotationState.idBlocks.filter(
+        (block) => block.domain !== action.domain || block.tracingId !== action.tracingId,
+      );
+      return updateKey(state, "localAnnotationState", {
+        idBlocks: [...otherBlocks, ...action.blocks],
+      });
     }
 
     default:

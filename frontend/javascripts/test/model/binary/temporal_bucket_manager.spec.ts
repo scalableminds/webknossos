@@ -39,6 +39,7 @@ describe("TemporalBucketManager", () => {
       previousBucketPickerTick: 0,
       onBucketMarkedAsNeeded: vi.fn(),
       getEffectiveBucketVoxelCount: () => 32 ** 3,
+      getJournalIfExists: () => null,
     };
 
     const manager = new TemporalBucketManager(pullQueue as any, pushQueue as any);
@@ -76,7 +77,7 @@ describe("TemporalBucketManager", () => {
   it<TestContext>("should not be added when bucket has been received", ({ manager, cube }) => {
     const bucket = new DataBucket("uint8", [0, 0, 0, 0], manager, { type: "full" }, cube);
     bucket.markAsRequested();
-    bucket.receiveData(new Uint8Array(1 << 15));
+    bucket.receiveData(new Uint8Array(1 << 15), 0);
 
     expect(bucket.isLoaded()).toBe(true);
 
@@ -89,7 +90,7 @@ describe("TemporalBucketManager", () => {
     fakeLabel(bucket);
 
     bucket.markAsRequested();
-    bucket.receiveData(new Uint8Array(1 << 15));
+    bucket.receiveData(new Uint8Array(1 << 15), 0);
 
     expect(manager.getCount()).toBe(0);
   });
@@ -134,7 +135,7 @@ describe("TemporalBucketManager", () => {
     manager.getAllLoadedPromise().then(() => {
       resolved = true;
     });
-    bucket1.receiveData(new Uint8Array(1 << 15));
+    bucket1.receiveData(new Uint8Array(1 << 15), 0);
 
     expect(resolved).toBe(false);
   });
@@ -148,8 +149,8 @@ describe("TemporalBucketManager", () => {
     manager.getAllLoadedPromise().then(() => {
       resolved = true;
     });
-    bucket1.receiveData(new Uint8Array(1 << 15));
-    bucket2.receiveData(new Uint8Array(1 << 15));
+    bucket1.receiveData(new Uint8Array(1 << 15), 0);
+    bucket2.receiveData(new Uint8Array(1 << 15), 0);
 
     await sleep(0); // sleep a bit so that the event loop can process the `then` from above
     expect(resolved).toBe(true);

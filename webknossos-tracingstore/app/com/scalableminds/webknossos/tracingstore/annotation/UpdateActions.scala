@@ -78,8 +78,12 @@ object UpdateAction {
         case "updateActiveNode" => deserialize[UpdateActiveNodeSkeletonAction](jsonValue)
 
         // Volume
-        case "updateBucket"                     => deserialize[EagerUpdateBucketVolumeAction](jsonValue)
-        case "updateBucketPartial"              => deserialize[UpdateBucketPartialVolumeAction](jsonValue)
+        case "updateBucket"                       => deserialize[EagerUpdateBucketVolumeAction](jsonValue)
+        case "updateBucketPartial"                => deserialize[UpdateBucketPartialVolumeAction](jsonValue)
+        case "invalidateUpdateActionsFromVersion" =>
+          deserialize[InvalidateUpdateActionsFromVersionVolumeAction](jsonValue)
+        case "revalidateUpdateActionsFromVersion" =>
+          deserialize[RevalidateUpdateActionsFromVersionVolumeAction](jsonValue)
         case "updateVolumeTracing"              => deserialize[UpdateTracingVolumeAction](jsonValue)
         case "updateLargestSegmentId"           => deserialize[UpdateLargestSegmentIdVolumeAction](jsonValue)
         case "updateVolumeBucketDataHasChanged" =>
@@ -237,6 +241,10 @@ object UpdateAction {
         Json.obj("name" -> "updateBucket", "value" -> Json.toJson(s))
       case s: UpdateBucketPartialVolumeAction =>
         Json.obj("name" -> "updateBucketPartial", "value" -> Json.toJson(s))
+      case s: InvalidateUpdateActionsFromVersionVolumeAction =>
+        Json.obj("name" -> "invalidateUpdateActionsFromVersion", "value" -> Json.toJson(s))
+      case s: RevalidateUpdateActionsFromVersionVolumeAction =>
+        Json.obj("name" -> "revalidateUpdateActionsFromVersion", "value" -> Json.toJson(s))
       case s: UpdateTracingVolumeAction =>
         Json.obj("name" -> "updateVolumeTracing", "value" -> Json.toJson(s))
       case s: UpdateLargestSegmentIdVolumeAction =>

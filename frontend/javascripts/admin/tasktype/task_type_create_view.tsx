@@ -223,7 +223,7 @@ function TaskTypeCreateView() {
   return (
     <AdminPage
       title={`${titlePrefix} Task Type`}
-      descriptionURI="https://docs.webknossos.org/webknossos/tasks_projects/concepts.html"
+      descriptionURI="https://docs.webknossos.org/webknossos/tasks_projects/index.html#concepts"
       description="Define task type behavior, allowed modes, annotation settings, and optional recommended configuration."
       contentMaxWidth={960}
     >

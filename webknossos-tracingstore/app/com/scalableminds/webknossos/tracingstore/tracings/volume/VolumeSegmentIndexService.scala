@@ -17,10 +17,12 @@ import com.scalableminds.webknossos.datastore.models.AdditionalCoordinate
 import com.scalableminds.webknossos.tracingstore.annotation.UpdateTimingStats
 import com.scalableminds.webknossos.tracingstore.tracings.{
   FossilDBClient,
+  FossilDBPutBuffer,
   KeyValueStoreConversions,
   RemoteFallbackLayer,
   TemporaryTracingService,
-  TracingDataStore
+  TracingDataStore,
+  VersionedFossilDbIterator
 }
 import com.typesafe.scalalogging.LazyLogging
 import Box.tryo
@@ -57,6 +59,35 @@ class VolumeSegmentIndexService @Inject() (
   // Add segment index to merged tracing if all source tracings have a segment index
   def shouldCreateSegmentIndexForMerged(tracings: Seq[VolumeTracing]): Boolean =
     tracings.forall(_.getHasSegmentIndex)
+
+  // Copies the segment index entries of a persisted tracing to a new tracing id by rewriting the key prefix,
+  // instead of recomputing the index bucket by bucket. Only entries for mags in magsToKeep are copied.
+  def duplicateSegmentIndex(
+      sourceTracingId: String,
+      newTracingId: String,
+      sourceVersion: Long,
+      newVersion: Long,
+      magsToKeep: Set[Vec3Int]
+  )(implicit ec: ExecutionContext): Fox[Unit] = {
+    val putBuffer = new FossilDBPutBuffer(volumeSegmentIndexClient, version = Some(newVersion))
+    val sourceIterator =
+      new VersionedFossilDbIterator(
+        segmentIndexKeyPrefix(sourceTracingId),
+        volumeSegmentIndexClient,
+        Some(sourceVersion)
+      )
+    for {
+      _ <- Fox.serialCombined(sourceIterator) { keyValuePair =>
+        for {
+          mag <- magFromSegmentIndexKey(keyValuePair.key).toFox ?~> s"Malformed segment index key ${keyValuePair.key}"
+          newKey <- segmentIndexKeyWithTracingId(keyValuePair.key, sourceTracingId, newTracingId).toFox ?~>
+            s"Unexpected segment index key ${keyValuePair.key}"
+          _ <- Fox.runIf(magsToKeep.contains(mag))(putBuffer.put(newKey, keyValuePair.value))
+        } yield ()
+      }
+      _ <- putBuffer.flush()
+    } yield ()
+  }
 
   def updateFromBucket(
       volumeLayer: VolumeTracingLayer,

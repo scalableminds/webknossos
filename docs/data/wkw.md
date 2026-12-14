@@ -1,14 +1,14 @@
 # WKW
 
 [webknossos-wrap (WKW)](https://github.com/scalableminds/webknossos-wrap) is a format optimized for large datasets of 3D voxel imagery and supports compression, efficient cutouts, multi-channel, and several base datatypes.
-It works well for large datasets and is built with modern file systems in mind and drives a lot of WEBKNOSSOS datasets.
+It is built with modern file systems in mind and is used by many WEBKNOSSOS datasets.
 
 WKW is versatile in the image formats it can hold: Grayscale, Multi-Channel, Segmentation, RGB, as well as a range of data types (e.g., `uint8`, `uint16`, `float32`).
 Additionally, WKW supports compression for disk space efficiency.
 
 ## Examples
 
-You can try the WKW support with the following datasets. Upload them to WEBKNOSSOS using the [web uploader](./upload_ui.md): 
+You can try the WKW support with the following datasets. Upload them to WEBKNOSSOS using the [web uploader](./upload_ui.md):
 
 - Mouse Retina SBEM and segmentation (sample cutout, 120MB)
     - [https://static.webknossos.org/data/e2006_wkw.zip](https://static.webknossos.org/data/e2006_wkw.zip)  
@@ -24,6 +24,7 @@ You can try the WKW support with the following datasets. Upload them to WEBKNOSS
 
 
 ## WKW Folder Structure
+
 WEBKNOSSOS expects the following file structure for WKW datasets:
 
 ```
@@ -44,21 +45,23 @@ my_dataset             # One root folder per dataset
 ```
 
 ## KNOSSOS Datasets
-You can convert KNOSSOS-cube datasets with the [WEBKNOSSOS CLI tool](https://docs.webknossos.org/cli/) to WKW and import that.
+
+Convert KNOSSOS cube datasets with the [WEBKNOSSOS CLI](https://docs.webknossos.org/cli/) and import the result:
 
 ```
 webknossos convert-knossos --layer-name color --voxel-size 11.24,11.24,25 data/source/mag1 data/target
 ```
 
-## Download "Volume Annotation" File Format
+## Volume Annotation Download Format
 
-Volume annotations can be downloaded and imported using ZIP files that contain [WKW](../data/wkw.md) datasets.
-The ZIP archive contains one NML file that holds meta information including the dataset name and the user's position.
-Additionally, there is another embedded ZIP file that contains the volume annotations in WKW file format.
+Volume annotations that you download in WKW format are ZIP archives with:
+
+- one [NML file](./nml.md) with metadata, such as the dataset name and the user's position,
+- an embedded ZIP file that contains the volume annotation as a WKW dataset.
 
 !!! info 
-    In contrast to on-disk WKW datasets, the WKW files in downloaded volume annotations only contain a single 32^3 bucket in each file.
-    Therefore, also the addressing of the WKW files (e.g. `z48/y5444/x5748.wkw`) is in steps of 32 instead of 1024.
+    In contrast to on-disk WKW datasets, each WKW file in a downloaded volume annotation only contains a single 32^3 bucket.
+    Therefore, the WKW files are also addressed in steps of 32 instead of 1024 (e.g., `z48/y5444/x5748.wkw`).
 
 ```
 volumetracing.zip # A ZIP file containing the volume annotation

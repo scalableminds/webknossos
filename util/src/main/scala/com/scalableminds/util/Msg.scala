@@ -1,5 +1,6 @@
 package com.scalableminds.util
 
+import com.scalableminds.util.geometry.Vec3Int
 import com.scalableminds.util.objectid.ObjectId
 
 import scala.concurrent.duration.FiniteDuration
@@ -44,6 +45,8 @@ object Msg {
     }
     object Delete {
       val referencedByInferences: String = "Cannot delete AI models that are referenced by existing inferences."
+      val pretrained: String = "Pretrained AI models cannot be deleted."
+      val notAllowed: String = "Only the owner of the AI model or an administrator of its organization can delete it."
     }
     object Reserve {
       val notPending: String = "Cannot reserve upload to path for AI model that is not currently marked as pending."
@@ -113,6 +116,11 @@ object Msg {
     val notActive: String = "The annotation is not active and cannot be finished."
     val finishNotAllowed: String = "Could not access annotation to finish it."
     def reserveTooManyIds(limit: Int): String = s"Cannot reserve more than $limit ids in one request."
+    val reserveTooFewIds: String = "Must reserve at least one id."
+    val reservedIdsExhausted: String = "No more ids can be reserved, because the largest possible id was reached."
+    val reserveIdsOnlyInConcurrentMode: String =
+      "Ids can only be reserved while the annotation is in live collaboration mode. The collaboration mode was probably changed in the meantime. Please reload the page."
+    val invalidUnusedIdRange: String = "Invalid range of unused ids."
     def reservedIdsTracingIdMismatch(domain: String): String =
       s"The tracingId must be empty for annotation-scoped id domains and set for all others (domain $domain)."
     val countListableFailed: String = "Could not count listable annotations."
@@ -162,6 +170,12 @@ object Msg {
     object Restrictions {
       val notFound: String = "Could not determine annotation access restrictions."
       val failedToCheck: String = "Could not check annotation access."
+    }
+    object LayerRegistration {
+      val tooFewLayers: String = "Registering layers needs a dataset with at least two layers."
+      def layerNotFound(layerName: String): String = s"The dataset has no layer “$layerName”."
+      val createFailed: String = "Could not create the layer registration annotation."
+      val listFailed: String = "Could not list the layer registration annotations."
     }
     object Merge {
       val failed: String = "Could not merge annotations."
@@ -321,6 +335,12 @@ object Msg {
       val deleteSuccess: String = "Annotation private link was successfully deleted."
       val publicWritesFailed: String = "Could not convert annotation private link to json."
     }
+  }
+  object BoundingBox {
+    val empty: String = "The bounding box is empty."
+    def nonPositiveMag(mag: Vec3Int): String =
+      s"Cannot convert the bounding box to mag “${mag.toMagLiteral(allowScalar = false)}”, all mag factors must be positive."
+    val exceedsCoordinateRange: String = "The bounding box exceeds the supported coordinate range."
   }
   object Passkeys {
     val notEnabled: String = "Passkeys are not enabled for this WEBKNOSSOS instance."
@@ -738,6 +758,10 @@ object Msg {
   }
   object Nml {
     val uploadSuccess: String = "Successfully uploaded annotation file."
+    def volumeDataZipMissing(fileName: String, layerName: Option[String], dataZipLocation: String): String =
+      s"The volume layer${layerName.map(n => s" “$n”").getOrElse("")} in “$fileName” references the volume data “$dataZipLocation”, " +
+        "which was not part of the upload. The layer was created without that volume data. " +
+        "To include it, upload the ZIP file that was downloaded together with the NML."
     val zipFileNotFound: String = "Could not extract zipped data from upload request."
     val differentDatasets: String =
       "Cannot upload annotations that belong to different datasets at once."
@@ -852,8 +876,16 @@ object Msg {
     val magNeededForAdHoc: String = "A mag needs to be provided for ad-hoc mesh computation."
     val seedPosNeededForAdHoc: String = "A seed position needs to be provided for ad-hoc mesh computation."
     val segmentIdZeroForAdHoc: String = "Cannot compute an ad-hoc mesh for segment id 0."
+    def elementClassUnsupportedForAdHoc(elementClass: String): String =
+      s"Ad-hoc meshing is not supported for element class $elementClass."
+    val mappingNotAllowedForAdHocSplit: String = "An ad-hoc mesh split by unmapped segment can't apply a mapping."
     def tooManyAdHocMeshRequests(max: Int): String =
       s"Segment is too large for ad-hoc full mesh computation (more than $max meshing requests). Consider computing a mesh file."
+    val segmentIndexNeededForSurface: String =
+      "Measuring the surface of a segment requires a segment index."
+    val measureSurfaceFailed: String = "Could not measure the surface of the segment."
+    def surfaceNeedsAgglomerateMapping(mappingName: String): String =
+      s"Measuring the surface of a segment supports only agglomerate mappings, but “$mappingName” is not an agglomerate file of the layer."
     object File {
       val meshFileNameRequired: String =
         "Trying to load mesh from mesh file, but no mesh file name was supplied."

@@ -101,9 +101,12 @@ export type BucketRequestResult =
 
 // With applyServerMapping: false, the active agglomerate mapping is not applied by the server, so
 // that the unmapped data is returned even if the buckets of the layer are usually requested mapped.
+// `annotationVersion` is the version at which volume annotation buckets are read. It is passed
+// in, so that the caller knows which version the data reflects.
 export async function requestWithFallback(
   layerInfo: DataLayerType,
   batch: Array<BucketAddress>,
+  annotationVersion: number,
   { applyServerMapping = true }: { applyServerMapping?: boolean } = {},
 ): Promise<Array<BucketRequestResult>> {
   const state = Store.getState();
@@ -136,6 +139,7 @@ export async function requestWithFallback(
     batch,
     maybeVolumeTracing,
     maybeVolumeTracing != null ? state.annotation.annotationId : undefined,
+    annotationVersion,
     false,
     applyServerMapping,
   );
@@ -168,6 +172,7 @@ export async function requestWithFallback(
     fallbackBatch,
     maybeVolumeTracing,
     maybeVolumeTracing != null ? state.annotation.annotationId : undefined,
+    annotationVersion,
     true,
     applyServerMapping,
   );
@@ -187,6 +192,7 @@ async function requestFromStore(
   batch: Array<BucketAddress>,
   maybeVolumeTracing: VolumeTracing | null | undefined,
   maybeAnnotationId: string | undefined,
+  annotationVersion: number,
   isVolumeFallback: boolean,
   applyServerMapping: boolean,
 ): Promise<Array<BucketRequestResult>> {
@@ -215,9 +221,7 @@ async function requestFromStore(
 
   const magInfo = getMagInfo(layerInfo.mags);
   const version =
-    !isVolumeFallback && isSegmentation && maybeVolumeTracing != null
-      ? state.annotation.version
-      : null;
+    !isVolumeFallback && isSegmentation && maybeVolumeTracing != null ? annotationVersion : null;
   const bucketInfo = batch.map((zoomedAddress) =>
     createRequestBucketInfo(
       zoomedAddress,

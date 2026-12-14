@@ -26,9 +26,11 @@ import {
 import {
   addBookmark,
   createEdge,
+  invalidateUpdateActionsFromVersion,
   updateActiveNode,
   updateActiveSegmentId,
   updateBookmarkThumbnail,
+  updateBucketPartial,
   updateCameraAnnotation,
   updateSegmentPartialVolumeAction,
 } from "viewer/model/sagas/volume/update_actions";
@@ -112,6 +114,13 @@ function createMinimalStore(queue: SaveQueueEntry[]) {
   const sagaMiddleware = createSagaMiddleware();
   const store = createStore(reducer, applyMiddleware(sagaMiddleware));
   return { store, sagaMiddleware };
+}
+
+// Answers the select of the tracing store url and the one of the saved transactions' versions
+// (see resolveMarkedTransactions), and returns the effect after those.
+function nextAfterTracingStoreUrl(saga: ReturnType<typeof sendSaveRequestToServer>) {
+  saga.next(TRACINGSTORE_URL);
+  return saga.next({});
 }
 
 describe("Save Saga", () => {
@@ -217,6 +226,30 @@ describe("Save Saga", () => {
     ]);
   });
 
+  it("should neither remove nor merge entries of split transactions", () => {
+    const [before, ...splitTransaction] = createSaveQueueFromUpdateActions(
+      [
+        [updateSegmentPartialVolumeAction({ id: 3n, color: [1, 2, 3] }, VOLUME_TRACING_ID)],
+        [updateCameraAnnotation([1, 2, 3], null, [1, 2, 3], 1)],
+        [updateSegmentPartialVolumeAction({ id: 3n, name: "3 some name" }, VOLUME_TRACING_ID)],
+        // Rebasing may empty an entry of a split transaction (see removeEmptySaveQueueEntries).
+        [],
+      ],
+      TIMESTAMP,
+    );
+    // The tracingstore commits a split transaction only once all of its entries arrived.
+    const saveQueue = [
+      before,
+      ...splitTransaction.map((entry, transactionGroupIndex) => ({
+        ...entry,
+        transactionId: "splitTransaction",
+        transactionGroupCount: splitTransaction.length,
+        transactionGroupIndex,
+      })),
+    ];
+    expect(compactSaveQueue([...saveQueue, before])).toEqual([...saveQueue, before]);
+  });
+
   it("should send request to server", () => {
     const saveQueue = createSaveQueueFromUpdateActions(
       [[createEdge(1, 0, 1, tracingId)], [createEdge(1, 1, 2, tracingId)]],
@@ -234,7 +267,7 @@ describe("Save Saga", () => {
     expect(versionIncrement).toBe(2);
     expectValueDeepEqual(
       expect,
-      saga.next(TRACINGSTORE_URL),
+      nextAfterTracingStoreUrl(saga),
       call(
         sendSaveRequestWithToken,
         `${TRACINGSTORE_URL}/tracings/annotation/${annotationId}/update?token=`,
@@ -246,6 +279,57 @@ describe("Save Saga", () => {
         },
       ),
     );
+  });
+
+  it("should send undo/redo markers in a request of their own", () => {
+    const saveQueue = createSaveQueueFromUpdateActions(
+      [
+        [createEdge(1, 0, 1, tracingId)],
+        [invalidateUpdateActionsFromVersion(3, tracingId)],
+        [createEdge(1, 1, 2, tracingId)],
+      ],
+      TIMESTAMP,
+    );
+    const saga = sendSaveRequestToServer(true);
+    saga.next();
+    saga.next(saveQueue);
+    saga.next(LAST_VERSION);
+    saga.next(annotationId);
+    const request = nextAfterTracingStoreUrl(saga).value as ReturnType<typeof call>;
+    const { data } = request.payload.args[1] as { data: SaveQueueEntry[] };
+    expect(data.map((entry) => entry.actions[0].name)).toEqual(["createEdge"]);
+  });
+
+  it("should refuse save queue entries that mix undo/redo markers with other update actions", () => {
+    const saveQueue = createSaveQueueFromUpdateActions(
+      [[createEdge(1, 0, 1, tracingId), invalidateUpdateActionsFromVersion(3, tracingId)]],
+      TIMESTAMP,
+    );
+    const saga = sendSaveRequestToServer(true);
+    saga.next();
+    expect(() => saga.next(saveQueue)).toThrow(/must not mix undo\/redo markers/);
+  });
+
+  it("should drop undo/redo markers that refer to an edit of unknown version, like rejected ones", () => {
+    const saveQueue = createSaveQueueFromUpdateActions(
+      [[invalidateUpdateActionsFromVersion(null, tracingId, "unknownTransactionId")]],
+      TIMESTAMP,
+    );
+    const saga = sendSaveRequestToServer(true);
+    saga.next();
+    saga.next(saveQueue);
+    saga.next(LAST_VERSION);
+    saga.next(annotationId);
+    // No version is known for the marked transaction.
+    const drop = nextAfterTracingStoreUrl(saga).value as ReturnType<typeof call>;
+    expect(drop.type).toBe("CALL");
+    expect(drop.payload.fn.name).toBe("dropRejectedMarkers");
+    expect(drop.payload.args[0]).toBe(saveQueue);
+    // Nothing is sent: the next step finishes the saga.
+    expect(saga.next()).toEqual({
+      done: true,
+      value: { numberOfSentItems: 1, hadConflict: false },
+    });
   });
 
   it("should retry update actions", () => {
@@ -271,7 +355,7 @@ describe("Save Saga", () => {
     saga.next(saveQueue);
     saga.next(LAST_VERSION);
     saga.next(annotationId);
-    expectValueDeepEqual(expect, saga.next(TRACINGSTORE_URL), requestWithTokenCall);
+    expectValueDeepEqual(expect, nextAfterTracingStoreUrl(saga), requestWithTokenCall);
     saga.throw("Timeout");
     expectValueDeepEqual(expect, saga.next("Explorational"), call(setSaveErrorDisplay, true));
     // wait for airbrake
@@ -299,7 +383,7 @@ describe("Save Saga", () => {
     expect(versionIncrement).toBe(2);
     expectValueDeepEqual(
       expect,
-      saga.next(TRACINGSTORE_URL),
+      nextAfterTracingStoreUrl(saga),
       call(
         sendSaveRequestWithToken,
         `${TRACINGSTORE_URL}/tracings/annotation/${annotationId}/update?token=`,
@@ -325,6 +409,32 @@ describe("Save Saga", () => {
     expect(() => saga.next()).toThrow();
   });
 
+  it("should not send a request again if updating the volume journals fails after it was saved", () => {
+    const saveQueue = createSaveQueueFromUpdateActions(
+      [
+        [
+          updateBucketPartial(
+            { position: [0, 0, 0], additionalCoordinates: null, mag: [1, 1, 1], cubeSize: 32 },
+            "",
+            tracingId,
+          ),
+        ],
+      ],
+      TIMESTAMP,
+    );
+    const saga = sendSaveRequestToServer(true);
+
+    saga.next();
+    saga.next(saveQueue);
+    saga.next(LAST_VERSION);
+    saga.next(annotationId);
+    nextAfterTracingStoreUrl(saga);
+    // The request succeeded. The journals are updated after the volume tracing ids are
+    // selected, which fails, as the layer doesn't exist here.
+    saga.next();
+    expect(() => saga.next([tracingId])).toThrow();
+  });
+
   it("should remove the correct update actions", () => {
     const saveQueue = createSaveQueueFromUpdateActions(
       [[updateActiveNode(initialState.annotation)], [updateActiveNode(initialState.annotation)]],
@@ -336,7 +446,7 @@ describe("Save Saga", () => {
     saga.next(saveQueue);
     saga.next(LAST_VERSION);
     saga.next(annotationId);
-    saga.next(TRACINGSTORE_URL);
+    nextAfterTracingStoreUrl(saga);
 
     expectValueDeepEqual(expect, saga.next(), put(setVersionNumberAction(3)));
     expectValueDeepEqual(expect, saga.next(), put(setLastSaveTimestampAction()));
@@ -358,7 +468,7 @@ describe("Save Saga", () => {
     saga.next(saveQueue);
     saga.next(LAST_VERSION);
     saga.next(annotationId);
-    saga.next(TRACINGSTORE_URL);
+    nextAfterTracingStoreUrl(saga);
 
     expectValueDeepEqual(expect, saga.next(), put(setVersionNumberAction(LAST_VERSION + 3)));
     expectValueDeepEqual(expect, saga.next(), put(setLastSaveTimestampAction()));
@@ -380,7 +490,7 @@ describe("Save Saga", () => {
     saga.next(saveQueue);
     saga.next(LAST_VERSION);
     saga.next(annotationId);
-    saga.next(TRACINGSTORE_URL);
+    nextAfterTracingStoreUrl(saga);
 
     // two of the updateTracing update actions are removed by compactSaveQueue
     expectValueDeepEqual(expect, saga.next(), put(setVersionNumberAction(LAST_VERSION + 1)));

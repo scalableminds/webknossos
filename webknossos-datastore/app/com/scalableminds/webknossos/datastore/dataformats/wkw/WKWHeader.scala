@@ -108,7 +108,8 @@ case class WKWHeader(
   override def voxelOffset: Array[Int] = Array(0, 0, 0, 0)
 
   private lazy val nullCompressor = new NullCompressor
-  private lazy val lz4Compressor = new Lz4Compressor
+  // bytesPerChunk is a Long, so that a crafted header cannot overflow it into a plausible size
+  private lazy val lz4Compressor = new Lz4Compressor(bytesPerChunk)
 
   override def isSharded: Boolean = true
 }
@@ -155,7 +156,13 @@ object WKWHeader {
       )
       blockType <- tryo(ChunkType(blockTypeId)) ?~> error("Specified blockType is not supported")
       voxelType <- tryo(ArrayDataType.fromWKWTypeId(voxelTypeId)) ?~> error("Specified voxelType is not supported")
-      numChannels = numBytesPerVoxel / ArrayDataType.bytesPerElement(voxelType)
+      bytesPerElement = ArrayDataType.bytesPerElement(voxelType)
+      _ <- Box.fromBool(numBytesPerVoxel > 0 && numBytesPerVoxel % bytesPerElement == 0) ?~> error(
+        "Specified voxelSize is not a positive multiple of the voxelType size",
+        s"multiple of $bytesPerElement",
+        numBytesPerVoxel
+      )
+      numChannels = numBytesPerVoxel / bytesPerElement
     } yield {
       val jumpTable = if (ChunkType.isCompressed(blockType) && readJumpTable) {
         val numChunksPerShard = numChunksPerShardDimension * numChunksPerShardDimension * numChunksPerShardDimension

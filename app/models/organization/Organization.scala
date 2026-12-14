@@ -189,44 +189,36 @@ class OrganizationDAO @Inject() (sqlClient: SqlClient)(implicit ec: ExecutionCon
       _ <- run(q"UPDATE webknossos.organizations SET _partner = $partnerId WHERE _id = $organizationId".asUpdate)
     } yield ()
 
-  // Note that storage reports are separated into two tables; one for dataset mags and one for attachments.
-  def deleteUsedStorage(organizationId: String): Fox[Unit] =
-    for {
-      _ <- run(
-        DBIO
-          .sequence(
-            Seq(
-              q"DELETE FROM webknossos.organization_usedStorage_mags WHERE _organization = $organizationId".asUpdate,
-              q"DELETE FROM webknossos.organization_usedStorage_attachments WHERE _organization = $organizationId".asUpdate
-            )
-          )
-          .transactionally
-      )
-    } yield ()
-
-  def deleteUsedStorageForDataset(datasetId: ObjectId): Fox[Unit] =
-    for {
-      _ <- run(
-        DBIO
-          .sequence(
-            Seq(
-              q"DELETE FROM webknossos.organization_usedStorage_mags WHERE _dataset = $datasetId".asUpdate,
-              q"DELETE FROM webknossos.organization_usedStorage_attachments WHERE _dataset = $datasetId".asUpdate
-            )
-          )
-          .transactionally
-      )
-    } yield ()
-
-  def updateLastStorageScanTime(organizationId: String, time: Instant): Fox[Unit] =
-    for {
-      _ <- run(q"UPDATE webknossos.organizations SET lastStorageScanTime = $time WHERE _id = $organizationId".asUpdate)
-    } yield ()
-
-  def upsertUsedStorage(
+  /* Replaces the used storage reports of an organization (or of one of its datasets, if datasetIdOpt is set) by new ones.
+     Note that storage reports are separated into two tables; one for dataset mags and one for attachments.
+     Reports of keptPaths are not deleted, so that paths that could not be measured this time keep their last
+     known usage instead of temporarily counting as empty. This only applies while their last successful measurement
+     is more recent than keptPathsMeasuredAfter, so that paths that can never be measured again (e.g. because their
+     data is gone) do not count towards the used storage forever.
+     Deleting and inserting in one transaction ensures that concurrent readers (e.g. the storage warning check)
+     never see the reports half-replaced. */
+  def replaceUsedStorage(
+      organizationId: String,
+      datasetIdOpt: Option[ObjectId],
       datasetMagReports: Seq[DatasetMagStorageReport],
-      dataLayerAttachmentReports: Seq[DataLayerAttachmentStorageReport]
+      dataLayerAttachmentReports: Seq[DataLayerAttachmentStorageReport],
+      keptPaths: Seq[String],
+      keptPathsMeasuredAfter: Instant
   ): Fox[Unit] = {
+    val scopePredicate = datasetIdOpt match {
+      case Some(datasetId) => q"_dataset = $datasetId"
+      case None            => q"_organization = $organizationId"
+    }
+    val keptPathsPredicate =
+      if (keptPaths.isEmpty) q""
+      else // one array parameter, as there may be many paths
+        q"AND NOT (path = ANY(${keptPaths.distinct.toList}::TEXT[]) AND lastUpdated > $keptPathsMeasuredAfter)"
+    val deleteQueries = Seq(
+      q"""DELETE FROM webknossos.organization_usedStorage_mags
+          WHERE $scopePredicate $keptPathsPredicate""".asUpdate,
+      q"""DELETE FROM webknossos.organization_usedStorage_attachments
+          WHERE $scopePredicate $keptPathsPredicate""".asUpdate
+    )
     val datasetMagReportsQueries = datasetMagReports.map(r =>
       q"""
           INSERT INTO webknossos.organization_usedStorage_mags (
@@ -257,9 +249,16 @@ class OrganizationDAO @Inject() (sqlClient: SqlClient)(implicit ec: ExecutionCon
     )
 
     for {
-      _ <- run(DBIO.sequence(datasetMagReportsQueries ++ dataLayerAttachmentReportsQueries).transactionally)
+      _ <- run(
+        DBIO.sequence(deleteQueries ++ datasetMagReportsQueries ++ dataLayerAttachmentReportsQueries).transactionally
+      )
     } yield ()
   }
+
+  def updateLastStorageScanTime(organizationId: String, time: Instant): Fox[Unit] =
+    for {
+      _ <- run(q"UPDATE webknossos.organizations SET lastStorageScanTime = $time WHERE _id = $organizationId".asUpdate)
+    } yield ()
 
   def getUsedStorage(organizationId: String): Fox[Long] =
     for {
@@ -464,8 +463,39 @@ class OrganizationDAO @Inject() (sqlClient: SqlClient)(implicit ec: ExecutionCon
               ON CONFLICT DO NOTHING""".asUpdate)
     }
 
-  // Re-arms the given thresholds, so that crossing them again sends a new email.
-  def deleteNotifiedEmailThresholds(
+  /* Counts one more consecutive storage scan in which the usage was clearly below the given thresholds and re-arms
+     those that were below for rearmAfterScans scans in a row, so that crossing them again sends a new email. */
+  def countScanBelowRearmLevel(
+      organizationId: String,
+      emailThresholdType: EmailThresholdType,
+      thresholds: Seq[Int],
+      rearmAfterScans: Int
+  ): Fox[Unit] =
+    if (thresholds.isEmpty) Fox.successful(())
+    else
+      for {
+        _ <- run(
+          DBIO
+            .sequence(
+              Seq(
+                q"""UPDATE webknossos.organization_notifiedEmailThresholds
+                    SET scansBelowRearmLevel = scansBelowRearmLevel + 1
+                    WHERE _organization = $organizationId
+                    AND emailThresholdType = $emailThresholdType
+                    AND threshold IN ${SqlToken.tupleFromList(thresholds.toList)}""".asUpdate,
+                q"""DELETE FROM webknossos.organization_notifiedEmailThresholds
+                    WHERE _organization = $organizationId
+                    AND emailThresholdType = $emailThresholdType
+                    AND threshold IN ${SqlToken.tupleFromList(thresholds.toList)}
+                    AND scansBelowRearmLevel >= $rearmAfterScans""".asUpdate
+              )
+            )
+            .transactionally
+        )
+      } yield ()
+
+  // Restarts counting the scans below the re-arm level of the given thresholds, see countScanBelowRearmLevel.
+  def resetScansBelowRearmLevel(
       organizationId: String,
       emailThresholdType: EmailThresholdType,
       thresholds: Seq[Int]
@@ -473,10 +503,12 @@ class OrganizationDAO @Inject() (sqlClient: SqlClient)(implicit ec: ExecutionCon
     if (thresholds.isEmpty) Fox.successful(())
     else
       for {
-        _ <- run(q"""DELETE FROM webknossos.organization_notifiedEmailThresholds
+        _ <- run(q"""UPDATE webknossos.organization_notifiedEmailThresholds
+                     SET scansBelowRearmLevel = 0
                      WHERE _organization = $organizationId
                      AND emailThresholdType = $emailThresholdType
-                     AND threshold IN ${SqlToken.tupleFromList(thresholds.toList)}""".asUpdate)
+                     AND threshold IN ${SqlToken.tupleFromList(thresholds.toList)}
+                     AND scansBelowRearmLevel > 0""".asUpdate)
       } yield ()
 
   /* Re-arms the plan expiry reminders of all organizations whose expiry date is further away again than the

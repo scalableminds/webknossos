@@ -37,6 +37,7 @@ import com.scalableminds.webknossos.tracingstore.tracings.skeleton.updating.Skel
 import com.scalableminds.webknossos.tracingstore.tracings.volume.*
 import com.scalableminds.webknossos.tracingstore.{TSRemoteDatastoreClient, TSRemoteWebknossosClient}
 import com.typesafe.scalalogging.LazyLogging
+import play.api.http.Status.UNPROCESSABLE_ENTITY
 import play.api.libs.json.{JsObject, JsValue, Json}
 
 import javax.inject.Inject
@@ -53,7 +54,8 @@ class TSAnnotationService @Inject() (
     temporaryTracingService: TemporaryTracingService,
     annotationBookmarkService: AnnotationBookmarkService,
     val remoteDatastoreClient: TSRemoteDatastoreClient,
-    tracingDataStore: TracingDataStore
+    tracingDataStore: TracingDataStore,
+    invalidationRefoldService: InvalidationRefoldService
 ) extends KeyValueStoreConversions
     with FallbackDataHelper
     with ProtoGeometryConversions
@@ -216,6 +218,9 @@ class TSAnnotationService @Inject() (
         Fox.failure("Received updateVolumeBucketDataHasChanged action with value=false, which is not allowed.")
       case a: UpdateBucketPartialVolumeAction =>
         annotationWithTracings.applyUpdateBucketPartialVolumeAction(a)
+      case a: UpdateActionsValidityVolumeAction =>
+        applyValidityMarker(annotationId, annotationWithTracings, a, targetVersion) ?~>
+          s"Failed to apply the ${InvalidationRefoldPlanner.markerName(a)} for v${a.markedVersion}."
       case a: DeleteSegmentDataVolumeAction =>
         applyDeleteSegmentDataVolumeAction(annotationId, annotationWithTracings, a, targetVersion) ?~>
           "Failed to delete segment data."
@@ -549,6 +554,51 @@ class TSAnnotationService @Inject() (
       bufferedBucketPositions = bucketBuffer.bucketPositionsWithPendingAddition(action.id.toLong)
       bucketPositions = (indexedBucketPositions ++ bufferedBucketPositions).distinct
       _ <- bucketBuffer.applyDeleteSegmentDataAction(bucketPositions, action.id.toLong)
+    } yield annotationWithTracings
+
+  /*
+   * Markers (invalidation and revalidation markers) are applied by re-folding the layer's buckets in its bucket buffer,
+   * which only exists for persisted volume layers without an editable mapping. Checked when saving, on the newest
+   * version before the markers (InvalidationRefoldPlanner.validate covers changes between the marked version and the
+   * marker).
+   */
+  def assertCanApplyValidityMarkers(annotationId: ObjectId, tracingIds: Set[String])(using
+      ec: ExecutionContext,
+      tc: TokenContext
+  ): Fox[Unit] =
+    for {
+      isTemporaryAnnotation <- temporaryTracingService.isTemporaryAnnotation(annotationId)
+      _ <- Fox.fromBool(!isTemporaryAnnotation) ?~>
+        "Cannot invalidate or revalidate update actions of temporary annotations." ~> UNPROCESSABLE_ENTITY
+      annotation <- getWithTracings(annotationId, None)
+      _ <- Fox.serialCombined(tracingIds.toSeq) { tracingId =>
+        for {
+          tracing <- annotation.getVolume(tracingId).toFox ?~>
+            s"Cannot invalidate or revalidate update actions: no volume layer $tracingId." ~> UNPROCESSABLE_ENTITY
+          _ <- Fox.fromBool(!tracing.getHasEditableMapping) ?~>
+            s"Cannot invalidate or revalidate update actions of volume layer $tracingId, it has an editable mapping." ~>
+            UNPROCESSABLE_ENTITY
+        } yield ()
+      }
+    } yield ()
+
+  private def applyValidityMarker(
+      annotationId: ObjectId,
+      annotationWithTracings: AnnotationWithTracings,
+      action: UpdateActionsValidityVolumeAction,
+      targetVersion: Long
+  )(using ec: ExecutionContext): Fox[AnnotationWithTracings] =
+    for {
+      _ <- annotationWithTracings.getVolume(action.actionTracingId).toFox
+      bucketBuffer <- annotationWithTracings.volumeBucketBuffersByTracingId.get(action.actionTracingId).toFox ?~>
+        "Cannot invalidate or revalidate update actions of volume layers with an editable mapping."
+      _ <- invalidationRefoldService.applyMarker(
+        annotationId,
+        bucketBuffer,
+        action,
+        materializedVersion = annotationWithTracings.version,
+        targetVersion
+      )
     } yield annotationWithTracings
 
   private def applyPendingUpdates(
@@ -889,10 +939,19 @@ class TSAnnotationService @Inject() (
       case a: AddLayerAnnotationAction => a.tracingId // tracingId is an option, but filled on save. Drop Nones
       case _                           => None
     }.toSet
+    // Cached bucket providers of the volume tracing store must not outlive a mapping change, because the mapping is
+    // applied to the fallback data. A revert or reset may change it as well.
+    val tracingIdsWithMappingChange: Set[String] = updates.collect { case a: UpdateMappingNameVolumeAction =>
+      a.actionTracingId
+    }.toSet
     for {
       _ <- Fox.serialCombined(annotationWithTracings.getVolumes) {
         case (volumeTracingId, volumeTracing) if allMayHaveUpdates || tracingIdsWithUpdates.contains(volumeTracingId) =>
-          volumeTracingService.saveVolume(volumeTracingId, volumeTracing.version, volumeTracing)
+          for {
+            _ <- volumeTracingService.saveVolume(volumeTracingId, volumeTracing.version, volumeTracing)
+            _ = if (allMayHaveUpdates || tracingIdsWithMappingChange.contains(volumeTracingId))
+              volumeTracingService.clearBucketProviderCache(volumeTracingId)
+          } yield ()
         case _ => Fox.successful(())
       }
       _ <- Fox.serialCombined(annotationWithTracings.getSkeletons) {

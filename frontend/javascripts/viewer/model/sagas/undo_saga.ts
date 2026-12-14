@@ -2,8 +2,10 @@ import createProgressCallback from "libs/progress_callback";
 import Toast from "libs/toast";
 import messages from "messages";
 import type { Channel } from "redux-saga";
-import { actionChannel, call, delay, put, take } from "typed-redux-saga";
+import type { ActionPattern } from "redux-saga/effects";
+import { actionChannel, call, delay, fork, put, take, takeEvery } from "typed-redux-saga";
 import type { APIAnnotationBookmark } from "types/api_types";
+import type { BucketAddress } from "viewer/constants";
 import { enforceSkeletonTracing } from "viewer/model/accessors/skeletontracing_accessor";
 import { AnnotationTool } from "viewer/model/accessors/tool_accessor";
 import { getUserBoundingBoxesFromState } from "viewer/model/accessors/tracing_accessor";
@@ -28,7 +30,16 @@ import {
   setUserBoundingBoxesAction,
 } from "viewer/model/actions/annotation_actions";
 import { undoOrRedoCaveEditAction } from "viewer/model/actions/proofread_actions";
-import type { RedoAction, UndoAction } from "viewer/model/actions/save_actions";
+import {
+  type NotifyAboutRejectedTransactionsAction,
+  type NotifyAboutSavedTransactionsAction,
+  type PushSaveQueueTransaction,
+  pushValidityMarkerTransaction,
+  type RedoAction,
+  saveNowAction,
+  tryToEnsureHasNewestVersionAsync,
+  type UndoAction,
+} from "viewer/model/actions/save_actions";
 import type { SkeletonTracingAction } from "viewer/model/actions/skeletontracing_actions";
 import {
   centerActiveNodeAction,
@@ -40,18 +51,27 @@ import {
   type BatchUpdateGroupsAndSegmentsAction,
   cancelQuickSelectAction,
   type FinishAnnotationStrokeAction,
-  type ImportVolumeTracingAction,
   type RemoveSegmentAction,
   type SetSegmentGroupsAction,
   setSegmentGroupsAction,
   setSegmentsAction,
   type UpdateSegmentAction,
+  type VolumeDataImportedAction,
 } from "viewer/model/actions/volumetracing_actions";
+import { globalPositionToBucketPositionWithMag } from "viewer/model/helpers/position_converter";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select } from "viewer/model/sagas/effect_generators";
-import { createOperationContext } from "viewer/model/sagas/operation_context_saga";
+import {
+  createOperationContext,
+  type OperationContext,
+} from "viewer/model/sagas/operation_context_saga";
 import { UNDO_HISTORY_SIZE } from "viewer/model/sagas/saving/save_saga_constants";
-import { Model } from "viewer/singletons";
+import { getTimeOfLastVersionCheck } from "viewer/model/sagas/saving/version_poll_saga";
+import {
+  invalidateUpdateActionsFromVersion,
+  revalidateUpdateActionsFromVersion,
+} from "viewer/model/sagas/volume/update_actions";
+import { Model, Store } from "viewer/singletons";
 import type {
   SegmentGroup,
   SegmentMap,
@@ -85,6 +105,20 @@ type VolumeUndoState = {
     tracingId: string;
   };
 };
+// A volume edit in live collaboration, where edits are saved as partial bucket updates (see
+// getVolumeSaveMode). It is undone and redone locally, by refolding its buckets from the journal
+// (see VolumeJournal), and on the backend, by invalidating or revalidating the versions that hold
+// its partial updates (see invalidateUpdateActionsFromVersion). Edits that others (or the user)
+// made afterwards are kept. The same entry serves undo and redo.
+type VolumePartialUndoState = {
+  type: "volume_partial";
+  data: {
+    tracingId: string;
+    // The save queue transactions with the edit's partial bucket updates. Each is saved as one
+    // version.
+    transactions: PartialUpdatesTransaction[];
+  };
+};
 type BoundingBoxUndoState = {
   type: "bounding_box";
   data: Array<UserBoundingBox>;
@@ -100,11 +134,44 @@ type WarnUndoState = {
 type UndoState =
   | SkeletonUndoState
   | VolumeUndoState
+  | VolumePartialUndoState
   | BoundingBoxUndoState
   | BookmarkUndoState
   | WarnUndoState;
+// A volume edit's save queue transaction with partial bucket updates, and the buckets (of all
+// mags) they address.
+type PartialUpdatesTransaction = {
+  transactionId: string;
+  bucketAddresses: BucketAddress[];
+};
+// An undo or redo whose marker isn't saved yet (see applyVolumePartialUndoState).
+type PendingMarker = {
+  undoState: VolumePartialUndoState;
+  // The stack the entry was moved to. It is removed from there if the marker is rejected.
+  stack: Array<UndoState>;
+};
+
+// How far back (in versions) an edit may be undone or redone in live collaboration. The backend
+// rejects more than 1000 (InvalidationRefoldPlanner.maxMarkerDistance). Less, because the
+// known annotation version may be behind (see MAX_AGE_OF_VERSION_CHECK_FOR_UNDO_IN_MS), and
+// others' versions may be added until the marker is saved.
+const MAX_UNDO_DISTANCE_IN_VERSIONS = 900;
+// How long ago newer annotation versions may have been checked for, so that the distance check
+// above can rely on the known version. Otherwise, the annotation is synced first. Polling usually
+// happens every 10 seconds in live collaboration (see VERSION_POLL_INTERVAL_COLLAB), but not in
+// a throttled background tab or while the computer sleeps.
+const MAX_AGE_OF_VERSION_CHECK_FOR_UNDO_IN_MS = 2 * 60 * 1000;
+
+function isPartialBucketUpdatesTransaction(action: Action): action is PushSaveQueueTransaction {
+  return (
+    action.type === "PUSH_SAVE_QUEUE_TRANSACTION" &&
+    action.items.length > 0 &&
+    action.items.every((item) => item.name === "updateBucketPartial")
+  );
+}
 type RelevantActionsForUndoRedo = {
   setCollaborationModeAction?: SetCollaborationModeAction;
+  partialBucketUpdatesAction?: PushSaveQueueTransaction;
   skeletonUserAction?: SkeletonTracingAction;
   addBucketToUndoAction?: AddBucketToUndoAction;
   finishAnnotationStrokeAction?: FinishAnnotationStrokeAction;
@@ -113,7 +180,7 @@ type RelevantActionsForUndoRedo = {
   bookmarkVersionAction?:
     | SetBookmarkCreatedAtVersionAction
     | SetBookmarkThumbnailSavedAtVersionAction;
-  importVolumeTracingAction?: ImportVolumeTracingAction;
+  volumeDataImportedAction?: VolumeDataImportedAction;
   undo?: UndoAction;
   redo?: RedoAction;
   updateSegment?: UpdateSegmentAction;
@@ -126,6 +193,10 @@ function unpackRelevantActionForUndo(action: Action): RelevantActionsForUndoRedo
   if (action.type === "SET_COLLABORATION_MODE") {
     return {
       setCollaborationModeAction: action,
+    };
+  } else if (isPartialBucketUpdatesTransaction(action)) {
+    return {
+      partialBucketUpdatesAction: action,
     };
   } else if (action.type === "ADD_BUCKET_TO_UNDO") {
     return {
@@ -142,9 +213,9 @@ function unpackRelevantActionForUndo(action: Action): RelevantActionsForUndoRedo
     return {
       bookmarkVersionAction: action,
     };
-  } else if (action.type === "IMPORT_VOLUMETRACING") {
+  } else if (action.type === "VOLUME_DATA_IMPORTED") {
     return {
-      importVolumeTracingAction: action,
+      volumeDataImportedAction: action,
     };
   } else if (action.type === "UNDO") {
     return {
@@ -217,6 +288,10 @@ function* manageUndoStates(): Saga<never> {
       // to the stack and cleared afterwards. This means the set is always
       // empty unless a volume operation is ongoing.
       currentBucketSnapshots: BucketSnapshot[];
+      // In live collaboration, the save queue transactions with partial bucket updates of the
+      // current volume operation. Like currentBucketSnapshots, empty unless a volume operation
+      // is ongoing.
+      currentPartialUpdatesTransactions: PartialUpdatesTransaction[];
       // The "old" segment list that needs to be added to the next volume undo stack
       // entry so that that segment list can be restored upon undo.
       prevSegments: SegmentMap;
@@ -234,6 +309,7 @@ function* manageUndoStates(): Saga<never> {
   for (const volumeTracing of volumeTracings) {
     volumeInfoById[volumeTracing.tracingId] = {
       currentBucketSnapshots: [],
+      currentPartialUpdatesTransactions: [],
       // Segments and SegmentGroups are always handled as immutable. So, no need to copy. If there's no volume
       // tracing, prevSegments can remain empty as it's not needed.
       prevSegments: volumeTracing.segments,
@@ -258,14 +334,53 @@ function* manageUndoStates(): Saga<never> {
     // mouse button.
     const volumeTracings = yield* select((state) => getVolumeTracings(state.annotation));
     for (const volumeTracing of volumeTracings) {
-      if (volumeInfoById[volumeTracing.tracingId].currentBucketSnapshots.length > 0) {
+      const volumeInfo = volumeInfoById[volumeTracing.tracingId];
+      if (
+        volumeInfo.currentBucketSnapshots.length > 0 ||
+        volumeInfo.currentPartialUpdatesTransactions.length > 0
+      ) {
         return false;
       }
     }
     return true;
   }
 
+  // Undos and redos whose markers aren't saved yet, by the markers' save queue transaction.
+  // Settled outside of the channel below, which may be busy with other actions meanwhile.
+  const pendingMarkers: Map<string, PendingMarker> = new Map();
+  yield* fork(function* () {
+    yield* takeEvery(
+      "NOTIFY_ABOUT_SAVED_TRANSACTIONS",
+      ({ versionByTransactionId: savedVersions }: NotifyAboutSavedTransactionsAction) => {
+        for (const transactionId of savedVersions.keys()) {
+          const pendingMarker = pendingMarkers.get(transactionId);
+          if (pendingMarker == null) continue;
+          pendingMarkers.delete(transactionId);
+          refetchWhatTheJournalCantRefold(pendingMarker.undoState);
+        }
+      },
+    );
+  });
+  yield* fork(function* () {
+    yield* takeEvery(
+      "NOTIFY_ABOUT_REJECTED_TRANSACTIONS",
+      ({ transactionIds }: NotifyAboutRejectedTransactionsAction) => {
+        for (const transactionId of transactionIds) {
+          const pendingMarker = pendingMarkers.get(transactionId);
+          if (pendingMarker == null) continue;
+          pendingMarkers.delete(transactionId);
+          // The save queue reverted the marker in the journal (see dropRejectedMarkers). A
+          // rejection won't go away by retrying, so the entry is dropped.
+          const index = pendingMarker.stack.lastIndexOf(pendingMarker.undoState);
+          if (index !== -1) pendingMarker.stack.splice(index, 1);
+          Toast.warning(messages["undo.volume_edit_rejected_in_live_collab"]);
+        }
+      },
+    );
+  });
+
   const channel: Channel<Action> = yield* actionChannel([
+    isPartialBucketUpdatesTransaction,
     ...SkeletonTracingSaveRelevantActions,
     ...UndoRedoRelevantBoundingBoxActions,
     ...BookmarkUndoRelevantActions,
@@ -275,17 +390,17 @@ function* manageUndoStates(): Saga<never> {
     "ADD_BUCKET_TO_UNDO",
     "SET_SEGMENT_GROUPS",
     "FINISH_ANNOTATION_STROKE",
-    "IMPORT_VOLUMETRACING",
+    "VOLUME_DATA_IMPORTED",
     "UPDATE_SEGMENT",
     "REMOVE_SEGMENT",
     "UNDO",
     "REDO",
     "BATCH_UPDATE_GROUPS_AND_SEGMENTS",
     "SET_COLLABORATION_MODE",
-  ]);
-  // Volume edits are saved differently in live collaboration, where undo/redo is
-  // unavailable (see getVolumeSaveMode). Switching between the two discards the
-  // undo history.
+  ] as ActionPattern<Action>);
+  // In live collaboration, volume edits are saved differently (see getVolumeSaveMode),
+  // and only they can be undone, differently (see VolumePartialUndoState). Switching
+  // between the two discards the undo history.
   let wasLiveCollaboration = yield* select(isConcurrentCollaborationMode);
   let loopCounter = 0;
 
@@ -300,13 +415,14 @@ function* manageUndoStates(): Saga<never> {
 
     const currentAction = yield* take(channel);
     const {
+      partialBucketUpdatesAction,
       skeletonUserAction,
       addBucketToUndoAction,
       finishAnnotationStrokeAction,
       userBoundingBoxAction,
       bookmarkAction,
       bookmarkVersionAction,
-      importVolumeTracingAction,
+      volumeDataImportedAction,
       undo,
       redo,
       updateSegment,
@@ -335,13 +451,15 @@ function* manageUndoStates(): Saga<never> {
           undoState.data = applyBookmarkVersionAction(undoState.data, bookmarkVersionAction);
         }
       }
-    } else if (importVolumeTracingAction) {
+    } else if (volumeDataImportedAction) {
       redoStack.splice(0);
       undoStack.splice(0);
       undoStack.push({
         type: "warning",
         reason: messages["undo.import_volume_tracing"],
       } as WarnUndoState);
+      // The import may have changed the segment lists (they are merged on the server).
+      yield* call(setPrevSegmentsAndGroupsToCurrent);
     } else if (undo) {
       if (yield* select(isProofreadingCaveGraph)) {
         // Edits of a CAVE graph are not part of the annotation's history. CAVE undoes them.
@@ -371,6 +489,8 @@ function* manageUndoStates(): Saga<never> {
               prevUserBoundingBoxes,
               prevBookmarks,
               "undo",
+              pendingMarkers,
+              ctx,
             );
 
             // Since the current segments map changed, we need to update our reference to it.
@@ -411,6 +531,8 @@ function* manageUndoStates(): Saga<never> {
             prevUserBoundingBoxes,
             prevBookmarks,
             "redo",
+            pendingMarkers,
+            ctx,
           );
 
           // See undo branch for an explanation.
@@ -426,8 +548,42 @@ function* manageUndoStates(): Saga<never> {
       // entry on the undo stack because the annotation was edited.
 
       let shouldClearRedoState = false;
+      // In live collaboration, only volume edits can be undone (see VolumePartialUndoState).
+      const isLiveCollaboration = yield* select(isConcurrentCollaborationMode);
 
-      if (skeletonUserAction && prevSkeletonUndoData != null) {
+      if (partialBucketUpdatesAction) {
+        const firstPartialUpdate = partialBucketUpdatesAction.items.find(
+          (item) => item.name === "updateBucketPartial",
+        );
+        const volumeInfo =
+          firstPartialUpdate != null
+            ? volumeInfoById[firstPartialUpdate.value.actionTracingId]
+            : null;
+        if (volumeInfo != null) {
+          shouldClearRedoState = true;
+          volumeInfo.currentPartialUpdatesTransactions.push({
+            transactionId: partialBucketUpdatesAction.transactionId,
+            bucketAddresses: partialBucketUpdatesAction.items.flatMap((item) =>
+              item.name === "updateBucketPartial"
+                ? [
+                    globalPositionToBucketPositionWithMag(
+                      item.value.position,
+                      item.value.mag,
+                      item.value.additionalCoordinates,
+                    ),
+                  ]
+                : [],
+            ),
+          });
+        }
+      } else if (isLiveCollaboration && !finishAnnotationStrokeAction) {
+        // Not undoable in live collaboration. The previous states are updated below.
+        if (skeletonUserAction) previousAction = skeletonUserAction;
+        if (userBoundingBoxAction) previousAction = userBoundingBoxAction;
+        if (updateSegment || removeSegment || setSegmentGroups || batchUpdateGroupsAndSegments) {
+          yield* call(setPrevSegmentsAndGroupsToCurrent);
+        }
+      } else if (skeletonUserAction && prevSkeletonUndoData != null) {
         const skeletonUndoState = yield* call(
           getSkeletonTracingToUndoState,
           skeletonUserAction,
@@ -456,15 +612,27 @@ function* manageUndoStates(): Saga<never> {
           getVolumeTracingById(state.annotation, finishAnnotationStrokeAction.tracingId),
         );
         const volumeInfo = volumeInfoById[activeVolumeTracing.tracingId];
-        undoStack.push({
-          type: "volume",
-          data: {
-            buckets: volumeInfo.currentBucketSnapshots,
-            segments: volumeInfo.prevSegments,
-            segmentGroups: volumeInfo.prevSegmentGroups,
-            tracingId: activeVolumeTracing.tracingId,
-          },
-        });
+        if (isLiveCollaboration) {
+          // The segment list isn't restored: that would undo others' changes to it, too.
+          const transactions = volumeInfo.currentPartialUpdatesTransactions;
+          if (transactions.length > 0) {
+            undoStack.push({
+              type: "volume_partial",
+              data: { tracingId: activeVolumeTracing.tracingId, transactions },
+            });
+          }
+        } else {
+          undoStack.push({
+            type: "volume",
+            data: {
+              buckets: volumeInfo.currentBucketSnapshots,
+              segments: volumeInfo.prevSegments,
+              segmentGroups: volumeInfo.prevSegmentGroups,
+              tracingId: activeVolumeTracing.tracingId,
+            },
+          });
+        }
+        volumeInfo.currentPartialUpdatesTransactions = [];
         // Segments and SegmentGroups are always handled as immutable. So, no need to copy.
         volumeInfo.prevSegments = activeVolumeTracing.segments;
         volumeInfo.prevSegmentGroups = activeVolumeTracing.segmentGroups;
@@ -696,6 +864,8 @@ function* applyStateOfStack(
   prevUserBoundingBoxes: Array<UserBoundingBox> | null | undefined,
   prevBookmarks: Array<APIAnnotationBookmark>,
   direction: "undo" | "redo",
+  pendingMarkers: Map<string, PendingMarker>,
+  operationContext: OperationContext,
 ): Saga<void> {
   if (sourceStack.length <= 0) {
     const warningMessage =
@@ -705,15 +875,8 @@ function* applyStateOfStack(
   }
 
   const activeTool = yield* select((state) => state.uiInformation.activeTool);
-  const isLiveCollaboration = yield* select(isConcurrentCollaborationMode);
-  const notSupportedWarning =
-    activeTool === AnnotationTool.PROOFREAD
-      ? messages["undo.no_undo_during_proofread"]
-      : isLiveCollaboration
-        ? messages["undo.no_undo_in_live_collab"]
-        : null;
-  if (notSupportedWarning) {
-    Toast.warning(notSupportedWarning);
+  if (activeTool === AnnotationTool.PROOFREAD) {
+    Toast.warning(messages["undo.no_undo_during_proofread"]);
     return;
   }
 
@@ -723,7 +886,28 @@ function* applyStateOfStack(
     return;
   }
 
-  if (stateToRestore.type === "skeleton") {
+  if (stateToRestore.type === "volume_partial") {
+    const isMergerModeEnabled = yield* select(
+      (state) => state.temporaryConfiguration.isMergerModeEnabled,
+    );
+    if (isMergerModeEnabled) {
+      Toast.info(messages["tracing.edit_volume_in_merger_mode"]);
+      sourceStack.push(stateToRestore);
+      return;
+    }
+    if (!(yield* call(ensureRecentAnnotationVersion, operationContext))) {
+      // Syncing failed. That isn't recovered from, so the user is asked to reload. The entry is
+      // kept anyway.
+      Toast.warning(messages["undo.volume_edit_sync_failed_in_live_collab"]);
+      sourceStack.push(stateToRestore);
+      return;
+    }
+    const markerTransactionId = yield* call(applyVolumePartialUndoState, stateToRestore, direction);
+    if (markerTransactionId != null) {
+      stackToPushTo.push(stateToRestore);
+      pendingMarkers.set(markerTransactionId, { undoState: stateToRestore, stack: stackToPushTo });
+    }
+  } else if (stateToRestore.type === "skeleton") {
     if (prevSkeletonUndoData != null) {
       stackToPushTo.push({
         type: "skeleton",
@@ -775,6 +959,143 @@ function* applyStateOfStack(
   } else if (stateToRestore.type === "warning") {
     Toast.info(stateToRestore.reason);
   }
+}
+
+// Syncs the annotation if newer versions weren't checked for recently (see
+// MAX_AGE_OF_VERSION_CHECK_FOR_UNDO_IN_MS). False if syncing failed.
+function* ensureRecentAnnotationVersion(operationContext: OperationContext): Saga<boolean> {
+  if (Date.now() - getTimeOfLastVersionCheck() <= MAX_AGE_OF_VERSION_CHECK_FOR_UNDO_IN_MS) {
+    return true;
+  }
+  return yield* call(tryToEnsureHasNewestVersionAsync, Store.dispatch, operationContext);
+}
+
+/*
+ * Undoes or redoes a volume edit made in live collaboration, without waiting for the backend:
+ * refolds the buckets whose journal logs have the edit's entries (see VolumeJournal), and
+ * enqueues the invalidation or revalidation of the edit's versions. A marker for an edit that
+ * isn't saved yet refers to its transaction, which the save queue resolves to the version when
+ * sending. Returns the marker's transaction id, or null if the edit can't be undone or redone
+ * anymore (with a warning).
+ */
+function* applyVolumePartialUndoState(
+  undoState: VolumePartialUndoState,
+  direction: "undo" | "redo",
+): Saga<string | null> {
+  const { tracingId, transactions } = undoState.data;
+  const volumeTracing = yield* select((state) =>
+    getVolumeTracings(state.annotation).find((tracing) => tracing.tracingId === tracingId),
+  );
+  if (volumeTracing == null || volumeTracing.hasEditableMapping) {
+    // The backend can't re-fold a layer with an editable mapping.
+    Toast.warning(messages["undo.volume_edit_not_undoable_in_live_collab"]);
+    return null;
+  }
+
+  const savedVersions = yield* select((state) => state.save.versionByTransactionId);
+  const saveQueue = yield* select((state) => state.save.queue);
+  const transactionInfos = transactions.map(({ transactionId }) => ({
+    transactionId,
+    version: savedVersions[transactionId] ?? null,
+    isUnsaved: saveQueue.some((entry) => entry.transactionId === transactionId),
+  }));
+  if (transactionInfos.some(({ version, isUnsaved }) => version == null && !isUnsaved)) {
+    // Neither saved recently nor still unsaved, which shouldn't happen.
+    Toast.warning(messages["undo.volume_edit_not_undoable_in_live_collab"]);
+    return null;
+  }
+  const knownVersions = transactionInfos.flatMap(({ version }) =>
+    version != null ? [version] : [],
+  );
+  const currentVersion = yield* select((state) => state.annotation.version);
+  if (
+    knownVersions.length > 0 &&
+    currentVersion + 1 - Math.min(...knownVersions) > MAX_UNDO_DISTANCE_IN_VERSIONS
+  ) {
+    Toast.warning(messages["undo.volume_edit_too_old_in_live_collab"]);
+    return null;
+  }
+
+  const { cube } = Model.getSegmentationTracingLayer(tracingId);
+  const journal = cube.getJournal();
+  // The journal knows the user's edits by their transaction, saved or not (see
+  // VolumeJournal.commitOpenWrites), until they are trimmed. That only happens beyond the
+  // horizon, which the distance check above rules out. Should an edit be missing anyway, the
+  // marker is still saved, and its buckets are fetched again afterwards (see
+  // refetchWhatTheJournalCantRefold).
+  const edits = transactionInfos.flatMap(({ transactionId }) => {
+    const edit = journal.editForTransaction(transactionId);
+    return edit != null ? [edit] : [];
+  });
+  const markerTransaction = pushValidityMarkerTransaction(
+    transactionInfos.map(({ transactionId, version }) => {
+      // The transaction is only needed while the version is unknown, i.e. the edit is unsaved.
+      // The save queue resolves it to the version when sending (see resolveMarkedTransactions).
+      const reference = version == null ? transactionId : undefined;
+      return direction === "undo"
+        ? invalidateUpdateActionsFromVersion(version, tracingId, reference)
+        : revalidateUpdateActionsFromVersion(version, tracingId, reference);
+    }),
+  );
+  const refoldableAddresses = journal.addUnsavedMarker(
+    edits,
+    direction === "undo",
+    markerTransaction.transactionId,
+  );
+  for (const address of refoldableAddresses) {
+    const bucket = cube.getBucket(address);
+    if (bucket.type === "data") bucket.refoldFromJournal();
+  }
+  yield* put(markerTransaction);
+  if (addressesTheJournalCantRefold(undoState).length > 0) {
+    // These buckets show the state from before the undo or redo until the marker is saved and
+    // they are fetched again (see refetchWhatTheJournalCantRefold). Saving right away keeps that
+    // short. Otherwise, the marker is saved with the next regular save.
+    yield* put(saveNowAction());
+  }
+  return markerTransaction.transactionId;
+}
+
+/*
+ * The buckets that an undo or redo of the given edits can't be applied to locally: they show the
+ * edits' state from before it until they are fetched again, once the marker is saved. Those
+ * that the journal can't refold, because they lack the edits' entries (e.g. their data was
+ * fetched after the edit was saved, or they were evicted and fetched again), and those whose
+ * fetched data disagrees with the local state (see VolumeJournal.foldOntoFetched).
+ */
+function addressesTheJournalCantRefold(undoState: VolumePartialUndoState): BucketAddress[] {
+  const { tracingId, transactions } = undoState.data;
+  const { cube } = Model.getSegmentationTracingLayer(tracingId);
+  const journal = cube.getJournal();
+  const addresses: BucketAddress[] = [];
+  for (const { transactionId, bucketAddresses } of transactions) {
+    const edit = journal.editForTransaction(transactionId);
+    for (const address of bucketAddresses) {
+      const bucket = cube.getBucket(address);
+      // Requests in flight may predate the marker, too.
+      const mayShowStaleData = bucket.type === "data" && (bucket.hasData() || bucket.isRequested());
+      if (mayShowStaleData && (edit == null || !journal.hasEntryOf(address, edit))) {
+        addresses.push(address);
+      }
+    }
+  }
+  addresses.push(...journal.staleAddresses());
+  return addresses;
+}
+
+/*
+ * Once an undo's or redo's marker is saved, the backend re-folded the edit's buckets. Fetches
+ * those again that the journal can't apply it to (see addressesTheJournalCantRefold). The
+ * annotation version includes the marker by now, so the fetched data does, too.
+ */
+function refetchWhatTheJournalCantRefold(undoState: VolumePartialUndoState): void {
+  const addresses = addressesTheJournalCantRefold(undoState);
+  if (addresses.length === 0) return;
+  const { cube, layerRenderingManager } = Model.getSegmentationTracingLayer(
+    undoState.data.tracingId,
+  );
+  cube.refetchBuckets(addresses);
+  layerRenderingManager.refresh();
 }
 
 function* applyAndGetRevertingVolumeUndoState(

@@ -93,6 +93,7 @@ class WkConf @Inject() (configuration: Configuration, certificateValidationServi
     object StorageWarningEmails {
       val enabled: Boolean = get[Boolean]("webKnossos.storageWarningEmails.enabled")
       val thresholdsPercent: List[Int] = getList[Int]("webKnossos.storageWarningEmails.thresholdsPercent")
+      val rearmAfterScans: Int = get[Int]("webKnossos.storageWarningEmails.rearmAfterScans")
     }
 
     object SampleOrganization {
@@ -113,6 +114,8 @@ class WkConf @Inject() (configuration: Configuration, certificateValidationServi
       val rescanInterval: FiniteDuration = get[FiniteDuration]("webKnossos.fetchUsedStorage.rescanInterval")
       val tickerInterval: FiniteDuration = get[FiniteDuration]("webKnossos.fetchUsedStorage.tickerInterval")
       val scansPerTick: Int = get[Int]("webKnossos.fetchUsedStorage.scansPerTick")
+      val keepUnmeasurablePathsFor: FiniteDuration =
+        get[FiniteDuration]("webKnossos.fetchUsedStorage.keepUnmeasurablePathsFor")
     }
 
     object TermsOfService {
@@ -324,6 +327,8 @@ class WkConf @Inject() (configuration: Configuration, certificateValidationServi
     val uri: String = get[String]("segmentAnything.uri")
     val user: String = get[String]("segmentAnything.user")
     val password: String = get[String]("segmentAnything.password")
+    val apiKey: String = get[String]("segmentAnything.apiKey")
+    val maxRequestSizeBytes: Int = get[Int]("segmentAnything.maxRequestSizeBytes")
   }
 
   val children: List[Object] =

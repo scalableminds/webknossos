@@ -4,8 +4,8 @@
  *
  * Framework-free by construction: no store, no sagas, no React, and only two
  * imports from `viewer/` (see volume_annotation_types.ts). Everything that bridges to the running
- * app lives in `../integration`; everything that exists only to exercise this
- * code lives in `../not_yet_integrated`.
+ * app lives in `../integration`. The in-memory stand-ins that exercise this code
+ * without the viewer live in `test/model/volumetracing/core`.
  */
 
 export {

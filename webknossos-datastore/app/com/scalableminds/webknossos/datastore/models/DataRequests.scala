@@ -54,7 +54,9 @@ case class WebknossosAdHocMeshRequest(
     additionalCoordinates: Option[Seq[AdditionalCoordinate]] = None,
     annotationVersion: Option[Long],
     findNeighbors: Boolean = true,
-    indexed: Boolean = false // Respond with an indexed mesh instead of a triangle soup, see AdHocMesh.toBytes
+    // Mesh the unmapped segments of the agglomerate separately, see AdHocMesh.unmappedSegmentParts.
+    // Only supported for volume tracings with an editable mapping, ignored otherwise.
+    splitByUnmappedSegment: Boolean = false
 ) derives JsonAutoFormat {
   def cuboid: Cuboid =
     Cuboid(VoxelPosition(position.x, position.y, position.z, mag), cubeSize.x, cubeSize.y, cubeSize.z)

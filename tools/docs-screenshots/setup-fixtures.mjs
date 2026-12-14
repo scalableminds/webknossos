@@ -108,14 +108,14 @@ if (!project) {
   console.log(`Created project ${projectName}`);
 }
 
-// Tasks of the documentation project that use another task type predate the documentation
-// task type; replace them so the task dashboard shows its description.
+// Tasks of the documentation project that use another task type or dataset predate the current
+// fixtures; replace them so the task screenshots show the documentation task on its dataset.
 let task;
 for (const candidate of await api("/tasks/list", "POST", { project: project.id })) {
-  if (candidate.type.id === taskType.id) task ??= candidate;
+  if (candidate.type.id === taskType.id && candidate.datasetId === datasetId) task ??= candidate;
   else {
     await api(`/tasks/${candidate.id}`, "DELETE");
-    console.log(`Deleted task ${candidate.id} of another task type`);
+    console.log(`Deleted task ${candidate.id} of another task type or dataset`);
   }
 }
 if (!task) {
@@ -167,6 +167,8 @@ for (const [name, details] of Object.entries(exampleDatasets.datasets)) {
     tags: [...new Set([...dataset.tags, ...details.tags, exampleDatasets.tag])],
     metadata,
   });
+  // The server caches thumbnails, including blank ones rendered while the data was unreadable.
+  await api(`/datasets/${id}/clearThumbnailCache`, "PUT");
   console.log(`Updated example dataset ${name}`);
 }
 

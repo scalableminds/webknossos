@@ -88,6 +88,8 @@ GET           /teams/:id/projectProgressReport                                  
 # Datasets
 POST          /datasets/:datasetId/createExplorational                                          controllers.AnnotationController.createExplorational(datasetId: ObjectId)
 GET           /datasets/:datasetId/sandbox/:typ                                                 controllers.AnnotationController.getSandbox(datasetId: ObjectId, typ: String, sharingToken: Option[String])
+POST          /datasets/:datasetId/layerRegistrations                                           controllers.AnnotationController.createLayerRegistration(datasetId: ObjectId)
+GET           /datasets/:datasetId/layerRegistrations                                           controllers.AnnotationController.listLayerRegistrations(datasetId: ObjectId)
 GET           /datasets                                                                         controllers.DatasetController.list(isActive: Option[Boolean], isUnreported: Option[Boolean], organizationId: Option[String], onlyMyOrganization: Option[Boolean], uploaderId: Option[ObjectId], folderId: Option[ObjectId], includeSubfolders: Option[Boolean], searchQuery: Option[String], tags: List[String], sortBy: Option[String], limit: Option[Int], includeAnnotationInfo: Option[Boolean])
 POST          /datasets/exploreRemote                                                           controllers.DatasetController.exploreRemoteDataset()
 POST          /datasets/exploreAndAddRemote                                                     controllers.DatasetController.exploreAndAddRemoteDataset()
@@ -201,8 +203,8 @@ POST          /annotations/:id/merge/:mergedTyp/:mergedId                       
 GET           /annotations/:id/download                                                         controllers.AnnotationIOController.downloadWithoutType(id: ObjectId, version: Option[Long], skipVolumeData: Option[Boolean], volumeDataZipFormat: Option[String])
 POST          /annotations/:id/acquireMutex                                                     controllers.AnnotationController.tryAcquiringAnnotationMutex(id: ObjectId, sessionId: String)
 POST          /annotations/:id/releaseMutex                                                     controllers.AnnotationController.releaseMutex(id: ObjectId, sessionId: String)
-GET           /annotations/:id/reservedIds                                                      controllers.AnnotationController.reservedIds(id: ObjectId, tracingId: String, domain: String)
-POST          /annotations/:id/reserveIds                                                       controllers.AnnotationController.reserveIds(id: ObjectId)
+POST          /annotations/:id/reserveIdBlock                                                   controllers.AnnotationController.reserveIdBlock(id: ObjectId)
+POST          /annotations/:id/releaseUnusedIds                                                 controllers.AnnotationController.releaseUnusedIds(id: ObjectId)
 
 GET           /annotations/:typ/:id/info                                                        controllers.AnnotationController.info(typ: String, id: ObjectId, timestamp: Option[Long])
 DELETE        /annotations/:typ/:id                                                             controllers.AnnotationController.cancel(typ: String, id: ObjectId)

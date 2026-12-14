@@ -529,6 +529,8 @@ export const addAdHocMeshAction = (
   seedAdditionalCoordinates: AdditionalCoordinate[] | undefined | null,
   mappingName: string | null | undefined,
   mappingType: MappingType | null | undefined,
+  magIndex: number,
+  isSplitByUnmappedSegment: boolean,
   opacity: number | undefined,
   isVisible: boolean | undefined,
 ) =>
@@ -540,6 +542,8 @@ export const addAdHocMeshAction = (
     seedAdditionalCoordinates,
     mappingName,
     mappingType,
+    magIndex,
+    isSplitByUnmappedSegment,
     opacity: opacity ?? Constants.DEFAULT_MESH_OPACITY,
     isVisible: isVisible ?? true,
   }) as const;

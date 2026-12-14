@@ -10,9 +10,11 @@ import type { Vector3 } from "viewer/constants";
 import { getMappingInfo } from "viewer/model/accessors/dataset_accessor";
 import { setCollaborationModeAction } from "viewer/model/actions/annotation_actions";
 import {
+  batchUpdateGroupsAndSegmentsAction,
   removeSegmentAction,
   updateSegmentAction,
 } from "viewer/model/actions/volumetracing_actions";
+import { MAXIMUM_ACTION_COUNT_PER_BATCH } from "viewer/model/sagas/saving/save_saga_constants";
 import { select } from "viewer/model/sagas/effect_generators";
 import { hasRootSagaCrashed } from "viewer/model/sagas/root_saga";
 import { Store } from "viewer/singletons";
@@ -694,4 +696,63 @@ describe("Collaborative editing of segment items", () => {
 
     await task.toPromise();
   }, 8000);
+  it("keeps transactions that are split into several save queue entries intact when rebasing", async (context: WebknossosTestContext) => {
+    const { api } = context;
+    const backendMock = mockInitialBucketAndAgglomerateData(context, [], Store.getState());
+    const { tracingId } = Store.getState().annotation.volumes[0];
+    // One more segment than fits into one save queue entry, so that changing all segments at once
+    // results in a transaction that is split into two entries. The second one changes lastId only.
+    const segmentIds = Array.from({ length: MAXIMUM_ACTION_COUNT_PER_BATCH + 1 }, (_, index) =>
+      BigInt(index + 1),
+    );
+    const lastId = segmentIds.at(-1)!;
+    const updateAllSegments = (props: { name: string }) =>
+      batchUpdateGroupsAndSegmentsAction(
+        segmentIds.map((id) => updateSegmentAction(id, props, tracingId)),
+      );
+
+    const task = startSaga(function* task() {
+      yield call(initializeMappingAndTool, context, tracingId);
+      yield put(setCollaborationModeAction("Concurrent"));
+      yield call(() => api.tracing.save());
+
+      yield put(updateAllSegments({ name: "Created" }));
+      yield call(() => api.tracing.save());
+      const versionAfterCreation = Store.getState().annotation.version;
+
+      // Another user deletes the last segment.
+      backendMock.injectVersion(
+        [{ name: "deleteSegment", value: { actionTracingId: tracingId, id: lastId } }],
+        versionAfterCreation + 1,
+      );
+
+      // Renaming all segments results in a split transaction, whose second entry only renames the
+      // segment that was deleted meanwhile. Rebasing removes that rename.
+      yield put(updateAllSegments({ name: "Renamed" }));
+      yield call(() => api.tracing.save());
+
+      expect(backendMock.uncommittedTransactionEntries).toEqual([]);
+      // The rename of the deleted segment was removed, but its (now empty) entry is still sent so
+      // that the transaction keeps its indices and count.
+      expect(context.receivedDataPerSaveRequest.at(-1)).toMatchObject([
+        { transactionGroupIndex: 0, transactionGroupCount: 2 },
+        { transactionGroupIndex: 1, transactionGroupCount: 2, actions: [] },
+      ]);
+      expect(Store.getState().annotation.version).toBe(versionAfterCreation + 2);
+      for (const state of [Store.getState(), backendMock.getState()]) {
+        const { segments } = state.annotation.volumes[0];
+        expect(segments.getNullable(1n)?.name).toBe("Renamed");
+        expect(segments.getNullable(lastId - 1n)?.name).toBe("Renamed");
+        expect(segments.getNullable(lastId)).toBeUndefined();
+      }
+      // A later change can still be saved.
+      yield put(updateSegmentAction(1n, { name: "Renamed again" }, tracingId));
+      yield call(() => api.tracing.save());
+      expect(backendMock.getState().annotation.volumes[0].segments.getNullable(1n)?.name).toBe(
+        "Renamed again",
+      );
+    });
+
+    await task.toPromise();
+  }, 20000);
 });

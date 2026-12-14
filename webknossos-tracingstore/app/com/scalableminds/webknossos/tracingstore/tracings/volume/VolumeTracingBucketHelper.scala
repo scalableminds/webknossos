@@ -180,6 +180,10 @@ object VolumeTracingBucketHelper extends ReversionHelper {
   def revertedAsEmpty(bucketBoxes: Seq[Box[Array[Byte]]]): Seq[Box[Array[Byte]]] =
     bucketBoxes.map(_.flatMap(bytes => if (isRevertedElement(bytes)) Empty else Full(bytes)))
 
+  // Buckets per fallback data request to the datastore (64 MiB for uint64 buckets of 256 KiB). Bounds the memory
+  // that a request's flat response and its split copy need, the datastore loads the buckets of one request in parallel.
+  val fallbackRequestChunkSize = 256
+
   // Replaces the Empty boxes, in order, by the fallback boxes. Expects one fallback box per Empty box.
   def fillEmptyWithFallback(
       bucketBoxes: Seq[Box[Array[Byte]]],
@@ -216,16 +220,45 @@ trait VolumeTracingBucketHelper
         } else {
           volumeDataStore.getMultipleKeysByList(bucketKeys, version)(wrapInBox).map(_.map(_.map(_.value)))
         }
-      // Reverted markers must become Empty before the fallback lookup, so that they are filled with fallback data
-      // like missing buckets are (compare loadBucket).
-      bucketBoxesWithoutReverted = VolumeTracingBucketHelper.revertedAsEmpty(bucketKeyValueBoxesFromFossil)
-      bucketBoxesWithFallback <- addFallbackBucketData(volumeLayer, bucketPositions, bucketBoxesWithoutReverted)
-      bucketBoxesUnpacked = bucketBoxesWithFallback.map { bucketBox =>
-        bucketBox.flatMap { (volumeBucket: Array[Byte]) =>
-          tryo(decompressIfNeeded(volumeBucket, volumeLayer.expectedUncompressedBucketSize, ""))
-        }
-      }
+      bucketBoxesUnpacked <- withFallbackDecompressed(volumeLayer, bucketPositions, bucketKeyValueBoxesFromFossil)
     } yield bucketBoxesUnpacked
+  }
+
+  /*
+   * Like loadBuckets at the given version, but also returns the version of each bucket's newest stored entry at or
+   * before it. None if there is none, in which case the data is fallback data or empty.
+   */
+  def loadBucketsWithVersions(
+      volumeLayer: VolumeTracingLayer,
+      bucketPositions: Seq[BucketPosition],
+      version: Long
+  )(using ec: ExecutionContext, tc: TokenContext): Fox[Seq[(Option[Long], Box[Array[Byte]])]] = {
+    val bucketKeys = bucketPositions.map(buildBucketKey(volumeLayer.name, _, volumeLayer.additionalAxes))
+    for {
+      _ <- Fox.fromBool(!volumeLayer.isTemporaryTracing) ?~> "Temporary tracings have no bucket versions"
+      versionedBoxes <- volumeDataStore.getMultipleKeysByList(bucketKeys, Some(version))(wrapInBox)
+      _ <- Fox.fromBool(versionedBoxes.length == bucketPositions.length) ?~> "Got wrong number of buckets"
+      _ <- Fox.assertNoFailure(versionedBoxes)
+      bucketBoxesUnpacked <- withFallbackDecompressed(volumeLayer, bucketPositions, versionedBoxes.map(_.map(_.value)))
+      _ <- Fox.fromBool(bucketBoxesUnpacked.length == bucketPositions.length) ?~> "Got wrong number of buckets"
+    } yield versionedBoxes.map(_.toOption.map(_.version)).zip(bucketBoxesUnpacked)
+  }
+
+  private def withFallbackDecompressed(
+      volumeLayer: VolumeTracingLayer,
+      bucketPositions: Seq[BucketPosition],
+      bucketBoxesFromFossil: Seq[Box[Array[Byte]]]
+  )(using ec: ExecutionContext, tc: TokenContext): Fox[Seq[Box[Array[Byte]]]] = {
+    // Reverted markers must become Empty before the fallback lookup, so that they are filled with fallback data
+    // like missing buckets are (compare loadBucket).
+    val bucketBoxesWithoutReverted = VolumeTracingBucketHelper.revertedAsEmpty(bucketBoxesFromFossil)
+    for {
+      bucketBoxesWithFallback <- addFallbackBucketData(volumeLayer, bucketPositions, bucketBoxesWithoutReverted)
+    } yield bucketBoxesWithFallback.map { bucketBox =>
+      bucketBox.flatMap { (volumeBucket: Array[Byte]) =>
+        tryo(decompressIfNeeded(volumeBucket, volumeLayer.expectedUncompressedBucketSize, ""))
+      }
+    }
   }
 
   private def addFallbackBucketData(
@@ -254,20 +287,34 @@ trait VolumeTracingBucketHelper
             additionalCoordinates = bucketPosition.additionalCoordinates
           )
         }
-        (fallbackDataFlat, fallbackEmptyBucketIndices, fallbackFailureBucketIndices) <- volumeLayer.volumeTracingService
-          .getFallbackBucketsFromDataStore(remoteFallbackLayer, dataRequests)
-        _ <- Fox.fromBool(fallbackFailureBucketIndices.isEmpty) ?~> Msg.Annotation.Volume.fallbackDataLoadingFailed
-        bucketBoxesFromDataStore <- splitIntoBuckets(
-          dataRequests.length,
-          fallbackDataFlat,
-          fallbackEmptyBucketIndices.toSet,
-          volumeLayer.expectedUncompressedBucketSize
-        ).toFox ?~> Msg.Annotation.Volume.fallbackDataSplitFailed
+        // Requested in chunks, so that only one chunk's flat response and its split copy are in memory at a time.
+        bucketBoxesFromDataStore <- Fox.serialCombined(
+          dataRequests.grouped(VolumeTracingBucketHelper.fallbackRequestChunkSize)
+        )(dataRequestsChunk => getFallbackBucketsChunk(volumeLayer, remoteFallbackLayer, dataRequestsChunk))
+        bucketBoxesFromDataStoreFlat = bucketBoxesFromDataStore.flatten
         _ <- Fox.fromBool(
-          bucketBoxesFromDataStore.length == indicesWhereEmpty.length
+          bucketBoxesFromDataStoreFlat.length == indicesWhereEmpty.length
         ) ?~> Msg.Annotation.Volume.fallbackDataLengthMismatch
-      } yield VolumeTracingBucketHelper.fillEmptyWithFallback(bucketBoxesFromFossil, bucketBoxesFromDataStore)
+      } yield VolumeTracingBucketHelper.fillEmptyWithFallback(bucketBoxesFromFossil, bucketBoxesFromDataStoreFlat)
     }
+
+  private def getFallbackBucketsChunk(
+      volumeLayer: VolumeTracingLayer,
+      remoteFallbackLayer: RemoteFallbackLayer,
+      dataRequests: Seq[WebknossosDataRequest]
+  )(using ec: ExecutionContext, tc: TokenContext): Fox[Seq[Box[Array[Byte]]]] =
+    for {
+      (fallbackDataFlat, fallbackEmptyBucketIndices, fallbackFailureBucketIndices) <- volumeLayer.volumeTracingService
+        .getFallbackBucketsFromDataStore(remoteFallbackLayer, dataRequests)
+      _ <- Fox.fromBool(fallbackFailureBucketIndices.isEmpty) ?~> Msg.Annotation.Volume.fallbackDataLoadingFailed
+      bucketBoxes <- splitIntoBuckets(
+        dataRequests.length,
+        fallbackDataFlat,
+        fallbackEmptyBucketIndices.toSet,
+        volumeLayer.expectedUncompressedBucketSize
+      ).toFox ?~> Msg.Annotation.Volume.fallbackDataSplitFailed
+      _ <- Fox.fromBool(bucketBoxes.length == dataRequests.length) ?~> Msg.Annotation.Volume.fallbackDataLengthMismatch
+    } yield bucketBoxes
 
   private def splitIntoBuckets(
       expectedBucketCount: Int,
@@ -409,34 +456,58 @@ trait VolumeTracingBucketHelper
     }
   }
 
-  def bucketStream(
-      volumeLayer: VolumeTracingLayer,
-      version: Option[Long]
-  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Array[Byte])] =
-    bucketStreamWithVersionIncludingReverted(volumeLayer, version).flatMap {
-      case (bucketPosition, Some(data), _) => Some((bucketPosition, data))
-      case _                               => None // skip reverted elements
-    }
+  // Bucket streams over the volume data of a tracing in FossilDB. Naming scheme:
+  // - compressed*: yields the bucket bytes as stored (LZ4-compressed, unless they were incompressible).
+  //   Use only if the voxel data is not inspected, e.g. when copying buckets as-is.
+  // - decompressed*: yields the uncompressed bucket bytes.
+  // - Reverted elements are skipped, unless the name says IncludingReverted (then they are yielded with data None).
 
-  // yields (bucketPosition, dataOpt (reverted elements become None), version)
-  def bucketStreamWithVersionIncludingReverted(
+  // yields (bucketPosition, stored bytes (reverted elements become None), version)
+  private def storedBucketStreamWithVersionIncludingReverted(
       volumeLayer: VolumeTracingLayer,
       version: Option[Long]
-  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Option[Array[Byte]], Long)] = {
-    val keyPrefix = buildKeyPrefix(volumeLayer.name)
-    new VersionedFossilDbIterator(keyPrefix, volumeDataStore, version).flatMap { keyValuePair =>
+  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Option[Array[Byte]], Long)] =
+    new VersionedFossilDbIterator(buildKeyPrefix(volumeLayer.name), volumeDataStore, version).flatMap { keyValuePair =>
       parseBucketKey(keyValuePair.key, volumeLayer.additionalAxes).map { case (_, bucketPosition) =>
-        val dataOpt =
-          if (isRevertedElement(keyValuePair)) None
-          else {
-            val debugInfo =
-              s"key: ${keyValuePair.key}, ${keyValuePair.value.length} bytes, version ${keyValuePair.version}"
-            Some(decompressIfNeeded(keyValuePair.value, volumeLayer.expectedUncompressedBucketSize, debugInfo))
-          }
+        val dataOpt = if (isRevertedElement(keyValuePair)) None else Some(keyValuePair.value)
         (bucketPosition, dataOpt, keyValuePair.version)
       }
     }
-  }
+
+  private def skipReverted[T](
+      stream: FoxIterator[(BucketPosition, Option[T], Long)]
+  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, T)] =
+    stream.flatMap {
+      case (bucketPosition, Some(data), _) => Some((bucketPosition, data))
+      case _                               => None
+    }
+
+  def compressedBucketStream(
+      volumeLayer: VolumeTracingLayer,
+      version: Option[Long]
+  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Array[Byte])] =
+    skipReverted(storedBucketStreamWithVersionIncludingReverted(volumeLayer, version))
+
+  // yields (bucketPosition, decompressed bytes (reverted elements become None), version)
+  def decompressedBucketStreamWithVersionIncludingReverted(
+      volumeLayer: VolumeTracingLayer,
+      version: Option[Long]
+  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Option[Array[Byte]], Long)] =
+    storedBucketStreamWithVersionIncludingReverted(volumeLayer, version).map {
+      case (bucketPosition, dataOpt, bucketVersion) =>
+        val decompressedOpt = dataOpt.map { data =>
+          val debugInfo =
+            s"tracing ${volumeLayer.name}, bucket $bucketPosition, ${data.length} bytes, version $bucketVersion"
+          decompressIfNeeded(data, volumeLayer.expectedUncompressedBucketSize, debugInfo)
+        }
+        (bucketPosition, decompressedOpt, bucketVersion)
+    }
+
+  def decompressedBucketStream(
+      volumeLayer: VolumeTracingLayer,
+      version: Option[Long]
+  )(using ec: ExecutionContext): FoxIterator[(BucketPosition, Array[Byte])] =
+    skipReverted(decompressedBucketStreamWithVersionIncludingReverted(volumeLayer, version))
 
   def bucketStreamFromTemporaryStore(
       volumeLayer: VolumeTracingLayer

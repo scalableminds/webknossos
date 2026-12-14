@@ -1,21 +1,19 @@
-# Choosing Magnification and Bounding Boxes for Custom AI Training in WEBKNOSSOS
+# Choosing Magnifications and Bounding Boxes for AI Training
 
-This guide explains how to choose the right magnification for [AI training](./ai_training.md) and how to define bounding boxes for ground truth annotation. 
-The checklist below summarizes the key requirements. 
+This guide explains how to choose the right magnification for [AI training](./ai_training.md) and how to define bounding boxes for ground truth annotation.
+The checklist below summarizes the key requirements. The following sections explain them in detail and present two example use cases.
 
-Part 1 covers magnification selection, Part 2 explains how to define bounding box dimensions, and Part 3 presents two example use cases.
-
-## Checklist: key requirements
+## Checklist
 
 - Use the coarsest magnification that still allows accurate annotation
 - Ensure box sizes are defined relative to magnification
 - Use ≥ 230,000 voxels per box
-- Respect the hard minimum dimensions: 85x85x32 for neuron training and 32x32x32 for instance segmentation (recommendation: 64x64x64). Use multiple of these values if larger boxes.
+- Respect the hard minimum dimensions: 85×85×32 for neuron training and 32×32×32 for instance segmentation (recommended: 64×64×64). Make larger boxes multiples of these values.
 - Ensure box position and size are divisible by magnification
 - Prefer many well-distributed boxes over a few large ones
 - Total volume recommended for training: 5–10 million voxels
 
-## Part 1: Choosing the Right Magnification
+## Choosing the Right Magnification
 
 **Choose the coarsest magnification at which you can still annotate with the required accuracy**. All features needed for the task must remain clearly recognizable. Using a finer magnification than necessary usually increases annotation effort and computational cost without improving results.
 
@@ -24,16 +22,17 @@ Training at a coarser magnification has two important effects:
 - The model sees **more spatial context**, which typically improves learning.
 - The model output is produced **only at the magnification used for training**.
 
-### Practical guidance
+### Practical Guidance
 
-- **Neuron segmentation:** Our experience has shown that computing a neuron segmentation for a dataset in a voxel size finer than **8 nm/vx** usually doesn’t offer any benefits. Consider switching to the next-coarse magnification instead to benefit from increased data context.
+- **Neuron segmentation:** In our experience, computing a neuron segmentation at a voxel size finer than **8 nm/vx** usually doesn’t offer any benefits. Consider switching to the next coarser magnification instead to benefit from more spatial context.
 - **Instance segmentation / object detection:** The optimal magnification depends on the objects of interest. Choose the coarsest magnification at which object boundaries and distinguishing features are still clearly visible.
 
-## Part 2: Defining Bounding Boxes for Ground Truth Generation
+## Defining Bounding Boxes for Ground Truth Generation
 
-There are several constraints on bounding box dimensions to ensure that enough data is annotated and used as efficiently as possible. In this section, we list these constraints and then describe two example use cases.
+There are several constraints on bounding box dimensions to ensure that enough data is annotated and used as efficiently as possible.
 
 ### Constraints for Bounding Box Dimensions
+
 Bounding box dimensions are always interpreted **relative to the chosen magnification**. Internally, the model effectively sees the box size divided by the magnification.
 For example, a box of size **64×64×64** at magnification **16–16–8** covers **1024×1024×512** voxels at full resolution (magnification 1). The Generate Bounding Boxes dialog (available in the [Bounding Boxes tab](../ui/object_info.md#bounding-boxes-tab) and the AI training dialog) accepts sizes at any magnification level and handles the conversion automatically. When creating boxes manually in WEBKNOSSOS, you enter the full-resolution (mag 1) coordinates, so you would enter **1024×1024×512** for the same box.
 
@@ -48,17 +47,17 @@ In addition, the position of the top-left corner of each bounding box must be di
 
 The recommended total annotated ground truth volume for training (both neuron and instance segmentation) is **5–10 million voxels** at the chosen magnification. A smaller volume may be sufficient for small or very homogeneous datasets.
 
-When distributing this total annotated volume of 5–10 million voxels, **many smaller, well-distributed boxes are preferable to a few large contiguous ones**. WEBKNOSSOS can auto-generate a set of non-overlapping, randomly distributed bounding boxes for you — use the grid icon button in the [Bounding Boxes tab](../ui/object_info.md#bounding-boxes-tab) or the **Generate** button in the Training Data section of the AI training dialog. The tool pre-fills the recommended box count and size for your chosen training type and ensures all generated boxes are aligned to the selected magnification. For example, ten spatially distributed boxes of size **85 × 85 × 32** voxels usually yield better results than a single larger volume of **170 × 425 × 32** voxels, as they capture more variability in the data.
+When distributing this total annotated volume of 5–10 million voxels, **many smaller, well-distributed boxes are preferable to a few large contiguous ones**. WEBKNOSSOS can auto-generate a set of non-overlapping, randomly distributed bounding boxes for you — use the grid icon button in the [Bounding Boxes tab](../ui/object_info.md#bounding-boxes-tab) or the `Generate` button in the Training Data section of the AI training dialog. The tool pre-fills the recommended box count and size for your chosen training type and ensures all generated boxes are aligned to the selected magnification. For example, ten spatially distributed boxes of size **85 × 85 × 32** voxels usually yield better results than a single larger volume of **170 × 425 × 32** voxels, as they capture more variability in the data.
 
-## Part 3: Example Use Cases
+## Example Use Cases
 
-**Neuron training: dense neuron segmentation**
+### Neuron Training: Dense Neuron Segmentation
 
 In this example, we create ground truth data to train an EM neuron segmentation model. For this dataset, we work at **magnification 1** to resolve neuronal structures clearly. We use bounding boxes of size **85 × 85 × 32** voxels, which corresponds to approximately **230,000 voxels per box**. Annotating **25 boxes** results in a total annotated volume of approximately **5.8 million voxels**.
 
 ![example_box_sampling_neuron_training.png](./images/example_box_sampling_neuron_training.jpeg)
 
-**Instance segmentation training: detecting nuclei**
+### Instance Segmentation Training: Detecting Nuclei
 
 In this example, we create ground truth data to train an instance segmentation model for nuclei detection. Nuclei are clearly visible and can be reliably annotated at **magnification 16–16–8**. We use bounding boxes of size **64 × 64 × 64** voxels at this magnification (the recommended size for instance segmentation), which corresponds to **1024 × 1024 × 512** voxels at full resolution. Each box therefore contains approximately **260,000 voxels** at magnification 16. When using the Generate Bounding Boxes dialog, enter **64 × 64 × 64** and select magnification 16–16–8; the conversion to full resolution is handled automatically.
 

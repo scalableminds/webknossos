@@ -73,7 +73,7 @@ class CompressorTestSuite extends AsyncWordSpec {
 
   "lz4 compressor" when {
     "compressing and decompressing" should {
-      val compressor = new Lz4Compressor
+      val compressor = new Lz4Compressor(20)
       "return original data" in
         testCompressor(compressor)
     }

@@ -1,9 +1,11 @@
+import { getUpdateActionLog } from "admin/rest_api";
 import { Button } from "antd";
 import Toast from "libs/toast";
 import { getUid } from "libs/uid_generator";
 import { addToNestedMap } from "libs/utils";
 import { actionChannel, call, put } from "typed-redux-saga";
 import type { APIUpdateActionBatch, APIViewport } from "types/api_types";
+import type { BucketAddress } from "viewer/constants";
 import { getSegmentationLayerByName } from "viewer/model/accessors/dataset_accessor";
 import {
   getAllLoadedMeshes,
@@ -35,11 +37,13 @@ import {
   setHasSegmentIndexAction,
   setMappingIsLockedAction,
 } from "viewer/model/actions/volumetracing_actions";
+import type { DataBucket } from "viewer/model/bucket_data_handling/bucket";
 import { globalPositionToBucketPositionWithMag } from "viewer/model/helpers/position_converter";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select, take } from "viewer/model/sagas/effect_generators";
-import { applyRun, decodeBucketDiffBase64 } from "viewer/model/volumetracing/core/bucket_diff";
-import type { SegmentBucketData } from "viewer/model/volumetracing/core/volume_annotation_types";
+import { markedVersionOf } from "viewer/model/sagas/volume/update_actions";
+import { decodeBucketDiffBase64 } from "viewer/model/volumetracing/core/bucket_diff";
+import { bucketKey as journalBucketKey } from "viewer/model/volumetracing/core/volume_journal";
 import { Model } from "viewer/singletons";
 import {
   splitAgglomeratesInMapping,
@@ -56,6 +60,7 @@ import type { ApplyingUpdatesResult, RebasingFailure } from "./rebasing_types";
 
 const ANNOTATION_REVERTED_TOAST_KEY = "annotation_reverted_warning";
 const ANNOTATION_STRUCTURE_CHANGED_TOAST_KEY = "annotation_structure_changed_warning";
+const SEGMENTATION_UNDONE_TOAST_KEY = "segmentation_undone_warning";
 
 function* lockAnnotationAndShowReloadToast(toastKey: string, message: string) {
   yield* put(setIsUpdatingAnnotationCurrentlyAllowedAction(false));
@@ -100,6 +105,38 @@ function failed(failure: RebasingFailure): ApplyingUpdatesResult {
 // users. The caller removes and reloads them after the actions were applied. Pass null if the
 // meshes do not need to be refreshed, e.g. for the user's own actions, because the proofreading
 // saga reloads those meshes itself.
+// The buckets (of all mags) that the updateBucketPartial actions of the given version touched in
+// the given layer. Taken from the given batches if they contain that version (the marked version
+// was saved after this session's version), otherwise read from the backend. Null if they can't be
+// read. Keeping recent versions' bucket addresses in memory would avoid the request in most cases
+// (see https://github.com/scalableminds/webknossos/issues/10457).
+function* getBucketAddressesOfVersion(
+  tracingId: string,
+  version: number,
+  knownBatches: APIUpdateActionBatch[],
+): Saga<BucketAddress[] | null> {
+  let batch = knownBatches.find((knownBatch) => knownBatch.version === version);
+  if (batch == null) {
+    const tracingStoreUrl = yield* select((state) => state.annotation.tracingStore.url);
+    const annotationId = yield* select((state) => state.annotation.annotationId);
+    // Not truncated: the truncated log keeps only one bucket action per version.
+    const result = yield* call(getUpdateActionLog, tracingStoreUrl, annotationId, version, version);
+    if (!result.ok || result.value.length === 0 || result.value[0].version !== version) return null;
+    batch = result.value[0];
+  }
+  return batch.value.flatMap((action) =>
+    action.name === "updateBucketPartial" && action.value.actionTracingId === tracingId
+      ? [
+          globalPositionToBucketPositionWithMag(
+            action.value.position,
+            action.value.mag,
+            action.value.additionalCoordinates,
+          ),
+        ]
+      : [],
+  );
+}
+
 export function* tryToIncorporateActions(
   newerActions: APIUpdateActionBatch[],
   areUnsavedChangesOfUser: boolean,
@@ -111,7 +148,28 @@ export function* tryToIncorporateActions(
   // in the store annotation. Also, it only needs to happen once (instead of
   // per action).
   const refreshLayerFunctionByTracing: Record<string, () => unknown> = {};
+  // Buckets that got others' partial updates, or whose edits were undone or redone. They are
+  // refolded from their journal logs once all missing versions are incorporated, so that the
+  // user's unsaved changes stay on top (see VolumeJournal).
+  const bucketsToRefold: Set<DataBucket> = new Set();
+  // Layers whose journals got entries or markers.
+  const tracingsWithJournalChanges: Set<string> = new Set();
+  // Buckets whose data may contain a version another user undid or redid, which their journal
+  // logs can't tell (see invalidateUpdateActionsFromVersion). They are fetched again once the
+  // annotation version includes the change.
+  const bucketsToRefetchByTracing: Map<string, BucketAddress[]> = new Map();
   function* finalize() {
+    for (const bucket of bucketsToRefold) bucket.refoldFromJournal();
+    const version = yield* select((state) => state.annotation.version);
+    for (const tracingId of tracingsWithJournalChanges) {
+      const cube = Model.getCubeByLayerName(tracingId);
+      cube.refetchBuckets(bucketsToRefetchByTracing.get(tracingId) ?? []);
+      cube.trimJournal(version);
+      const dataLayer = Model.getLayerByName(tracingId);
+      refreshLayerFunctionByTracing[tracingId] = () => {
+        dataLayer.layerRenderingManager.refresh();
+      };
+    }
     for (const fn of Object.values(refreshLayerFunctionByTracing)) {
       yield* call(fn);
     }
@@ -194,20 +252,23 @@ export function* tryToIncorporateActions(
 
           const bucket = cube.getBucket(bucketAddress);
           if (action.name === "updateBucketPartial") {
+            // The user's own unsaved partial updates, re-applied during rebasing, are in the
+            // journal since the edit ended (see VolumeJournal.commitOpenWrites), i.e. before
+            // they were saved. Refolding the buckets that got others' updates puts them on top
+            // (see finalize).
+            if (areUnsavedChangesOfUser) break;
             // A bucket that isn't in the cube gets others' changes with its data. The user's
             // own unsaved ones keep their bucket in the cube until they are saved.
             if (bucket.type !== "data") break;
-            const runs = decodeBucketDiffBase64(action.value.voxelRunsBase64);
-            // Applied to the data, or kept until it arrives (see
-            // DataBucket.applyPartialChange). As runs are absolute writes, applying others'
-            // runs first and then re-applying the user's unsaved ones (see rebasing_sagas.ts)
-            // yields the backend's state after the user's pending save. Where both wrote the
-            // same voxels, the user's values win. Partial updates never evict a bucket: that
-            // wouldn't stop a request in flight, whose response would land in the bucket
-            // created anew.
-            bucket.applyPartialChange((data) => {
-              for (const run of runs) applyRun(data as SegmentBucketData, run);
-            });
+            // Recorded in the journal: applied to the data in finalize, or folded onto it
+            // when it arrives. Partial updates never evict a bucket: that wouldn't stop a
+            // request in flight, whose response would land in the bucket created anew.
+            bucket.incorporatePartialUpdate(
+              actionBatch.version,
+              decodeBucketDiffBase64(action.value.voxelRunsBase64),
+            );
+            bucketsToRefold.add(bucket);
+            tracingsWithJournalChanges.add(value.actionTracingId);
             break;
           }
           // Otherwise, drop the local cache and force a re-fetch. A bucket that is
@@ -482,6 +543,79 @@ export function* tryToIncorporateActions(
             reason: "Annotation was reverted by another user",
             isExpected: true,
           });
+        }
+
+        case "invalidateUpdateActionsFromVersion":
+        case "revalidateUpdateActionsFromVersion": {
+          if (areUnsavedChangesOfUser) {
+            // The user's own pending undo or redo, re-applied during rebasing. The journal has
+            // it already (see VolumeJournal.addUnsavedMarker). Once it is saved, the undo saga
+            // fetches the buckets again that the journal can't refold (see
+            // refetchWhatTheJournalCantRefold).
+            break;
+          }
+          // Another user undid or redid one of their earlier versions (or the user did, in
+          // another tab). Buckets whose journal logs have entries of that version are
+          // refolded locally (see finalize).
+          const { actionTracingId } = action.value;
+          const markedVersion = markedVersionOf(action);
+          const cube = Model.getCubeByLayerName(actionTracingId);
+          const journal = cube.getJournal();
+          const edit = journal.editForVersion(markedVersion);
+          const refoldableAddresses = journal.addIncorporatedMarker(
+            markedVersion,
+            actionBatch.version,
+            action.name === "invalidateUpdateActionsFromVersion",
+          );
+          for (const address of refoldableAddresses) {
+            const bucket = cube.getBucket(address);
+            if (bucket.type === "data") bucketsToRefold.add(bucket);
+          }
+          tracingsWithJournalChanges.add(actionTracingId);
+          // Other loaded buckets may contain the version, too, if their data was fetched (or
+          // their log started) at or after it. Only the version's group tells whether it
+          // touched them. Their data has to be fetched again. The responses of requests in
+          // flight are checked once they arrive (see VolumeJournal.predatesSavedMarker).
+          const unknown = cube.buckets.filter((bucket) => {
+            if (!bucket.hasData() || !bucket.hasBackendData()) return false;
+            if (journal.hasEntryOf(bucket.zoomedAddress, edit)) return false;
+            const dataVersion =
+              journal.baseVersion(bucket.zoomedAddress) ??
+              bucket.fetchedVersion ??
+              Number.POSITIVE_INFINITY;
+            return dataVersion >= markedVersion;
+          });
+          if (unknown.length === 0) break;
+          const addresses = yield* call(
+            getBucketAddressesOfVersion,
+            actionTracingId,
+            markedVersion,
+            newerActions,
+          );
+          if (addresses == null) {
+            // Without the buckets, lock out further local edits, so that none are made on
+            // stale data, and ask this session to reload.
+            yield* call(
+              lockAnnotationAndShowReloadToast,
+              SEGMENTATION_UNDONE_TOAST_KEY,
+              "Another user just undid or redid a change to the segmentation of this annotation. Your local " +
+                "session is now out of sync and further changes can no longer be saved. Please reload the page.",
+            );
+            yield* call(finalize);
+            return failed({
+              reason: "Segmentation change was undone or redone by another user",
+              isExpected: true,
+              details: { markedVersion },
+            });
+          }
+          const touched = new Set(addresses.map((address) => journalBucketKey(address)));
+          bucketsToRefetchByTracing.set(actionTracingId, [
+            ...(bucketsToRefetchByTracing.get(actionTracingId) ?? []),
+            ...unknown
+              .map((bucket) => bucket.zoomedAddress)
+              .filter((address) => touched.has(journalBucketKey(address))),
+          ]);
+          break;
         }
 
         /*

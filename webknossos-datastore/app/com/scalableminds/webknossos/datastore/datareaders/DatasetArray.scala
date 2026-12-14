@@ -1,7 +1,7 @@
 package com.scalableminds.webknossos.datastore.datareaders
 
 import com.scalableminds.util.accesscontext.TokenContext
-import com.scalableminds.util.box.{Empty, Failure, Full}
+import com.scalableminds.util.box.{Box, Empty, Failure, Full}
 import com.scalableminds.util.cache.AlfuCache
 import com.scalableminds.util.geometry.Vec3Int
 import com.scalableminds.util.tools.Fox
@@ -269,9 +269,10 @@ class DatasetArray(
       if (partialCopyIsNotNeededForMultiArray(shape, totalOffset, chunkIndices)) {
         for {
           chunkIndex <- chunkIndices.headOption.toFox
-          sourceChunk: MultiArray <- getSourceChunkDataWithCache(chunkIndex, useSkipTypingShortcut = true)
+          // Callers expect typed values, so the skip-typing shortcut (flat bytes) cannot be used here
+          sourceChunk: MultiArray <- getSourceChunkDataWithCache(chunkIndex)
           result <-
-            if (hasExpectedByteCount(sourceChunk, shape)) Fox.successful(sourceChunk)
+            if (util.Arrays.equals(sourceChunk.getShape, shape)) Fox.successful(sourceChunk)
             else readAsMultiArrayWithPartialCopy(shape, totalOffset, chunkIndices)
         } yield result
       } else readAsMultiArrayWithPartialCopy(shape, totalOffset, chunkIndices)
@@ -342,6 +343,21 @@ class DatasetArray(
     builder.toString
   }
 
+  /* Reads whole chunks, typed and in the order of chunkIndices. Remote arrays are read with at most maxParallelReads
+   * reads at a time, local ones one chunk after another. Their values are in C order, so arrays of rank > 1 must be
+   * stored in C order. A chunk that cannot be read is a failure and does not fail the others.
+   */
+  def readChunks(chunkIndices: Seq[Array[Long]], maxParallelReads: Int)(using
+      ec: ExecutionContext,
+      tc: TokenContext
+  ): Fox[Seq[Box[MultiArray]]] =
+    for {
+      _ <- Fox.fromBool(rank == 1 || header.order == ArrayOrder.C) ?~> "Reading whole chunks requires C order"
+      chunks <- Fox.batchCombinedIf(vaultPath.toUPath.isRemote, chunkIndices, maxParallelReads)(
+        getSourceChunkDataWithCache(_).shiftBox
+      )
+    } yield chunks
+
   private def getSourceChunkDataWithCache(chunkIndex: Array[Long], useSkipTypingShortcut: Boolean = false)(using
       ec: ExecutionContext,
       tc: TokenContext
@@ -388,7 +404,6 @@ class DatasetArray(
     chunkIndices match {
       case chunkIndex :: Nil =>
         val offsetInChunk = computeOffsetInChunkIgnoringAxisOrder(chunkIndex, globalOffset)
-        shortcutPreservesByteOrder &&
         isZeroOffset(offsetInChunk) &&
         util.Arrays.equals(bufferShape, chunkShapeAtIndex(chunkIndex))
       case _ => false

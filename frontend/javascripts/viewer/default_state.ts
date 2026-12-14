@@ -236,6 +236,7 @@ const defaultState: WebknossosState = {
       isRebasingOrForwarding: false,
     },
     proofreadingPostProcessingInfo: null,
+    versionByTransactionId: {},
   },
   flycam: {
     zoomStep: 1.3,
@@ -341,12 +342,15 @@ const defaultState: WebknossosState = {
     agglomerateDiffOverlay: createEmptyAgglomerateDiffOverlay(),
   },
   localAnnotationState: {
-    idReservationsForBoundingBoxes: [],
-    idReservationsForBookmarks: [],
+    idBlocks: [],
   },
   operationContext: {
     activeOperations: [],
     childOperations: [],
+  },
+  layerRegistrationLandmarkIframe: {
+    viewState: null,
+    landmarkPairInfo: null,
   },
 };
 export default defaultState;

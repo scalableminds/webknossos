@@ -18,6 +18,8 @@ package com.scalableminds.util.box
  * limitations under the License.
  */
 
+import scala.util.control.NonFatal
+
 trait Tryo {
 
   /** Wraps a "try" block around the function f. If f throws
@@ -38,7 +40,7 @@ trait Tryo {
     try
       Full(f)
     catch {
-      case c: Throwable =>
+      case c @ (NonFatal(_) | _: LinkageError) =>
         onError.foreach(_(c))
         if (ignore == null || !ignore.exists(_.isAssignableFrom(c.getClass)))
           Failure(c.getMessage, Full(c), Empty)
@@ -63,8 +65,8 @@ trait Tryo {
     try
       Full(f)
     catch {
-      case t if handler.isDefinedAt(t) => Full(handler(t))
-      case e: Throwable                => Failure(e.getMessage, Full(e), Empty)
+      case t if handler.isDefinedAt(t)         => Full(handler(t))
+      case e @ (NonFatal(_) | _: LinkageError) => Failure(e.getMessage, Full(e), Empty)
     }
 
   /** Wraps a "try" block around the function f

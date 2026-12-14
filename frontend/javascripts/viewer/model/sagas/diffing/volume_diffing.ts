@@ -67,6 +67,17 @@ export function* diffVolumeTracing(
     AnnotationLayerEnum.Volume,
   );
 
+  // The segment groups are diffed before the segments. When the resulting update actions are
+  // applied by other clients (live collaboration) or replayed during rebasing, a segment that
+  // references a group that doesn't exist yet would be moved to the root group as soon as the
+  // next group action is applied (see removeMissingGroupsFromSegments). Segments of deleted groups
+  // are updated by the segment actions afterwards, so this order is also fine for deletions.
+  yield* diffSegmentGroups(
+    prevVolumeTracing.segmentGroups,
+    volumeTracing.segmentGroups,
+    volumeTracing.tracingId,
+  );
+
   if (
     prevVolumeTracing.segments !== volumeTracing.segments ||
     prevVolumeTracing.segmentJournal !== volumeTracing.segmentJournal
@@ -81,12 +92,6 @@ export function* diffVolumeTracing(
       yield action;
     }
   }
-
-  yield* diffSegmentGroups(
-    prevVolumeTracing.segmentGroups,
-    volumeTracing.segmentGroups,
-    volumeTracing.tracingId,
-  );
 
   if (prevVolumeTracing.fallbackLayer != null && volumeTracing.fallbackLayer == null) {
     yield removeFallbackLayer(volumeTracing.tracingId);

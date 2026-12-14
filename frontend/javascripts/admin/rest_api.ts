@@ -3,7 +3,7 @@ import type { ApiResult, RetryOptions } from "admin/api/api_result";
 import { requestResult } from "admin/api/api_result";
 import dayjs from "dayjs";
 import update from "immutability-helper";
-import { toBigInt } from "libs/bigint_helpers";
+import { toBigInt, unsignedBigIntReplacer } from "libs/bigint_helpers";
 import type { RequestOptions, RequestOptionsWithData } from "libs/request";
 import Request from "libs/request";
 import ResumableUpload from "libs/resumable_upload/resumable_upload";
@@ -43,6 +43,7 @@ import {
   type APIDatasetCompact,
   type APIFeatureToggles,
   type APIHistogramData,
+  type APILayerRegistration,
   type APIMagRestrictions,
   type APIMapping,
   type APIMaybeUnimportedDataset,
@@ -74,6 +75,7 @@ import {
   type ExperienceDomainList,
   type LayerLink,
   type MaintenanceInfo,
+  type MetadataEntryProto,
   type SegmentCovarianceMatrix,
   type SegmentStatisticsFileInfo,
   type ServerEditableMapping,
@@ -102,6 +104,7 @@ import type {
   Mapping,
   PartialDatasetConfiguration,
   SaveQueueEntry,
+  SegmentGroup,
   StoreAnnotation,
   UserConfiguration,
   VolumeTracing,
@@ -844,6 +847,37 @@ export function createExplorational(
   return Request.sendJSONReceiveJSON(url, { ...options, data: layers });
 }
 
+export async function createLayerRegistration(
+  datasetId: string,
+  layerRegistration: APILayerRegistration,
+  options: RequestOptions = {},
+  // Creating an annotation isn't idempotent, so a retry could create a second one.
+  retryOptions: RetryOptions = { retries: 0 },
+): Promise<ApiResult<APIAnnotation>> {
+  return requestResult(
+    (adaptedOptions) =>
+      Request.sendJSONReceiveJSON(`/api/datasets/${datasetId}/layerRegistrations`, {
+        ...adaptedOptions,
+        data: layerRegistration,
+      }),
+    options,
+    retryOptions,
+  );
+}
+
+export async function getLayerRegistrations(
+  datasetId: string,
+  options: RequestOptions = {},
+  retryOptions?: RetryOptions,
+): Promise<ApiResult<Array<APIAnnotationInfo>>> {
+  return requestResult(
+    (adaptedOptions) =>
+      Request.receiveJSON(`/api/datasets/${datasetId}/layerRegistrations`, adaptedOptions),
+    options,
+    retryOptions,
+  );
+}
+
 export async function getTracingsForAnnotation(
   annotation: APIAnnotation,
   version?: number | null | undefined,
@@ -906,7 +940,7 @@ export function releaseAnnotationMutexWithBeacon(annotationId: string, sessionId
 }
 
 export async function getTracingForAnnotationType(
-  annotation: APIAnnotation,
+  annotation: Pick<APIAnnotation, "id" | "tracingStore">,
   annotationLayerDescriptor: AnnotationLayerDescriptor,
   version?: number | null | undefined,
 ): Promise<ServerTracing> {
@@ -1121,13 +1155,16 @@ export function getSegmentVolumes(
   );
 }
 
-type SegmentStatisticsParametersMeshBased = {
+type SegmentStatisticsParameters = {
   mag: Vector3;
   segmentIds: bigint[];
   mappingName?: string | null;
   additionalCoordinates?: AdditionalCoordinate[] | null;
+  annotationVersion?: number;
+};
+
+type SegmentStatisticsParametersMeshBased = SegmentStatisticsParameters & {
   meshFileName?: string | null;
-  annotationVersion: number | undefined;
 };
 
 export function getSegmentSurfaceArea(
@@ -1199,8 +1236,9 @@ export async function getSegmentStatisticsFileInfo(
 }
 
 /**
- * The statistics-file-backed routes below exist only on the datastore, so they are always requested
- * from there – even for a layer that belongs to a volume annotation.
+ * The statistics-file-backed routes below exist only on the datastore, so they are requested from
+ * there by default – even for a layer that belongs to a volume annotation. Pass `useDataStore: false`
+ * for a route that the store holding the layer can compute.
  */
 function fetchSegmentStatistic<T>(
   layerSourceInfo: LayerSourceInfo,
@@ -1209,11 +1247,24 @@ function fetchSegmentStatistic<T>(
   segmentIds: Array<bigint>,
   additionalCoordinates: AdditionalCoordinate[] | undefined | null,
   mappingName: string | null | undefined,
+  {
+    annotationVersion,
+    useDataStore = true,
+  }: { annotationVersion?: number; useDataStore?: boolean } = {},
 ): Promise<T[]> {
-  const requestUrl = getDataOrTracingStoreUrl({ ...layerSourceInfo, useDataStore: true });
+  const requestUrl = getDataOrTracingStoreUrl(
+    useDataStore ? { ...layerSourceInfo, useDataStore: true } : layerSourceInfo,
+  );
+  const data: SegmentStatisticsParameters = {
+    additionalCoordinates,
+    mag,
+    segmentIds,
+    mappingName,
+    annotationVersion,
+  };
   return doWithToken((token) =>
     Request.sendJSONReceiveJSON(`${requestUrl}/segmentStatistics/${route}?token=${token}`, {
-      data: { additionalCoordinates, mag, segmentIds, mappingName },
+      data,
       method: "POST",
     }),
   );
@@ -1237,13 +1288,19 @@ export function getSegmentMaxDistances(
   );
 }
 
-/** Dimensionless and scale-invariant, in [0, 1]. */
+/**
+ * Dimensionless and scale-invariant: 1 for a ball, smaller for any other shape (tiny segments can
+ * exceed 1 slightly). Read from the statistics file if `fromStatisticsFile` is set (always on the
+ * datastore), otherwise computed from the segment's ad-hoc mesh by the store that holds the layer.
+ */
 export function getSegmentSphericities(
   layerSourceInfo: LayerSourceInfo,
   mag: Vector3,
   segmentIds: Array<bigint>,
   additionalCoordinates: AdditionalCoordinate[] | undefined | null,
   mappingName: string | null | undefined,
+  annotationVersion: number | undefined,
+  fromStatisticsFile: boolean,
 ): Promise<number[]> {
   return fetchSegmentStatistic<number>(
     layerSourceInfo,
@@ -1252,6 +1309,7 @@ export function getSegmentSphericities(
     segmentIds,
     additionalCoordinates,
     mappingName,
+    { annotationVersion, useDataStore: fromStatisticsFile },
   );
 }
 
@@ -1291,24 +1349,49 @@ export function getSegmentCovarianceMatrices(
   );
 }
 
+// The segment list and segment groups that are imported along with volume data. The segment ids
+// refer to the ids in the imported volume data. The server remaps them together with the volume
+// data (if remapSegmentIds is set) and merges the segment items into the existing ones.
+export type ImportedSegmentItems = {
+  segments: Array<{
+    id: bigint;
+    name: string | null | undefined;
+    anchorPosition: Vector3 | null | undefined;
+    additionalCoordinates: AdditionalCoordinate[] | null | undefined;
+    color: Vector3 | null | undefined;
+    groupId: number | null | undefined;
+    creationTime: number | null | undefined;
+    metadata: MetadataEntryProto[];
+    isVisible: boolean;
+  }>;
+  segmentGroups: Array<SegmentGroup>;
+};
+
 export async function importVolumeTracing(
   annotation: StoreAnnotation,
   volumeTracing: VolumeTracing,
   dataFile: File,
   version: number,
-): Promise<bigint> {
-  const largestSegmentId: bigint = await doWithToken((token) =>
+  remapSegmentIds: boolean,
+  segmentItems: ImportedSegmentItems | null,
+): Promise<void> {
+  // The response contains the new largest segment id, but callers fetch the whole updated
+  // tracing instead (see adoptServerStateOfImportedVolumes).
+  await doWithToken((token) =>
     Request.sendMultipartFormReceiveJSON(
       `${annotation.tracingStore.url}/tracings/volume/${volumeTracing.tracingId}/importVolumeData?token=${token}`,
       {
         data: {
           dataFile,
           currentVersion: version,
+          remapSegmentIds,
+          ...(segmentItems != null
+            ? { segmentItems: JSON.stringify(segmentItems, unsignedBigIntReplacer) }
+            : {}),
         },
       },
     ),
   );
-  return largestSegmentId;
 }
 
 export async function downloadWithFilename(downloadUrl: string) {
@@ -1357,62 +1440,53 @@ export async function downloadAnnotation(
   await downloadWithFilename(downloadUrl);
 }
 
-export async function getIdReservationsForAnnotation(
+export async function reserveIdBlock(
   annotationId: string,
   tracingId: string,
   domain: AnnotationIdDomain,
-) {
-  const params = new URLSearchParams({ tracingId, domain });
-
-  const ids: number[] = await Request.receiveJSON(
-    `/api/annotations/${annotationId}/reservedIds?${params}`,
-  );
-  return ids;
-}
-
-export async function reserveIdsForAnnotation(
-  annotationId: string,
-  tracingId: string,
-  domain: AnnotationIdDomain,
-  numberOfIdsToReserve: number,
-  idsToRelease: number[] = [],
+  count: number,
   options: RequestOptions = {},
   retryOptions?: RetryOptions,
-): Promise<ApiResult<number[]>> {
+): Promise<ApiResult<{ firstId: number; lastId: number; reservationId: string }>> {
   /*
-   * Will reserve new ids for the specified domain.
+   * Reserves a block of `count` new ids for the specified domain. Nobody else will
+   * get these ids. Only works in live collaboration mode.
    * Invalid arguments are programming errors and are thrown instead of
    * being returned as an ApiResult.
    */
-  if (numberOfIdsToReserve <= 0) {
-    // Otherwise, the backend cannot reliably use the largest id
-    // in a domain as a starting point to generate new ids.
-    // For example:
-    // User 1 has reservations for ids 1 and 2.
-    // User 2 has reservations for ids 3 and 4 and releases
-    // these (without reserving new ones).
-    // Then, the known maximum is 2 (instead of 4).
-    throw new Error("Must reserve at least 1 id");
-  }
-  if (numberOfIdsToReserve > Constants.IDEAL_ID_BUFFER_SIZE) {
+  if (count <= 0 || count > Constants.MAX_ID_BLOCK_SIZE) {
     throw new Error(
-      `Tried to request too many ids. numberOfIdsToReserve (${numberOfIdsToReserve} > ${Constants.IDEAL_ID_BUFFER_SIZE})`,
+      `Tried to reserve an invalid number of ids: ${count} (must be between 1 and ${Constants.MAX_ID_BLOCK_SIZE}).`,
     );
   }
   return requestResult(
-    (adaptedOptions): Promise<number[]> =>
-      Request.sendJSONReceiveJSON(`/api/annotations/${annotationId}/reserveIds`, {
+    (adaptedOptions): Promise<{ firstId: number; lastId: number; reservationId: string }> =>
+      Request.sendJSONReceiveJSON(`/api/annotations/${annotationId}/reserveIdBlock`, {
         ...adaptedOptions,
-        data: {
-          domain,
-          tracingId,
-          numberOfIdsToReserve,
-          idsToRelease,
-        },
+        data: { domain, tracingId, count },
         method: "POST",
       }),
     options,
     retryOptions,
+  );
+}
+
+export type UnusedIdRange = {
+  domain: AnnotationIdDomain;
+  tracingId: string;
+  firstUnusedId: number;
+  // The last id of the block.
+  lastUnusedId: number;
+  reservationId: string;
+};
+
+// Gives back ids of reserved blocks that were never used, so they can be handed out again.
+// The backend only takes them back if nobody reserved ids after them and the reservationId of the
+// block matches. Sent via sendBeacon, because it is called when the page is being left.
+export function releaseUnusedIdsWithBeacon(annotationId: string, ranges: UnusedIdRange[]): boolean {
+  return navigator.sendBeacon(
+    `/api/annotations/${annotationId}/releaseUnusedIds`,
+    new Blob([JSON.stringify({ ranges })], { type: "application/json" }),
   );
 }
 
@@ -2387,6 +2461,9 @@ type MeshRequest = {
   mappingType: MappingType | null | undefined;
   findNeighbors: boolean;
   annotationVersion: number;
+  // Mesh the unmapped segments of the agglomerate segmentId separately, so that the result has
+  // unmappedSegmentParts. Only supported for volume tracings with an editable mapping.
+  splitByUnmappedSegment: boolean;
 };
 
 export function computeAdHocMesh(
@@ -2433,13 +2510,17 @@ export function computeAdHocMesh(
               mapping: mappingName,
               voxelSizeFactorInUnit: scaleFactor,
               mag,
-              indexed: true,
               ...rest,
             },
           },
         );
         const neighbors = (parseMaybe(headers.neighbors) as number[] | null) || [];
-        return { ...parseAdHocMeshResponse(buffer, headers["vertex-count"]), neighbors };
+        const geometry = parseAdHocMeshResponse(
+          buffer,
+          headers["vertex-count"],
+          headers["unmapped-segment-count"],
+        );
+        return { ...geometry, neighbors };
       }),
     options,
     retryOptions,

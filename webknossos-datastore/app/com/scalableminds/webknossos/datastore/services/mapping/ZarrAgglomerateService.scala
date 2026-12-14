@@ -16,14 +16,14 @@ import com.scalableminds.webknossos.datastore.SkeletonTracing.{
   TreeTypeProto
 }
 import com.scalableminds.webknossos.datastore.datareaders.zarr3.Zarr3Array
-import com.scalableminds.webknossos.datastore.datareaders.{DatasetArray, MultiArrayUtils}
+import com.scalableminds.webknossos.datastore.datareaders.{ArrayDataType, DatasetArray, MultiArrayUtils}
 import com.scalableminds.webknossos.datastore.geometry.Vec3IntProto
 import com.scalableminds.webknossos.datastore.helpers.{NativeBucketScanner, NodeDefaults, SkeletonTracingDefaults}
 import com.scalableminds.webknossos.datastore.models.datasource.ElementClass
 import com.scalableminds.webknossos.datastore.services.DSChunkCacheService
 import com.scalableminds.webknossos.datastore.storage.{AgglomerateFileKey, DataVaultService}
 import com.typesafe.scalalogging.LazyLogging
-import ucar.ma2.Array as MultiArray
+import ucar.ma2.{Array as MultiArray, DataType as MADataType}
 
 import javax.inject.Inject
 import scala.collection.compat.immutable.ArraySeq
@@ -128,23 +128,26 @@ class ZarrAgglomerateService @Inject() (
       nodeIdStartAtOneOffset = 1
 
       nodes <- tryo {
-        (0 until nodeCount.toInt).map { nodeIdx =>
-          NodeDefaults.createInstance.copy(
+        val flatPositions = asIntArray(positions)
+        val defaultNode = NodeDefaults.createInstance
+        tabulateUnboxed(nodeCount.toInt) { nodeIdx =>
+          defaultNode.copy(
             id = nodeIdx + nodeIdStartAtOneOffset,
             position = Vec3IntProto(
-              positions.getInt(positions.getIndex.set(Array(nodeIdx, 0))),
-              positions.getInt(positions.getIndex.set(Array(nodeIdx, 1))),
-              positions.getInt(positions.getIndex.set(Array(nodeIdx, 2)))
+              flatPositions(3 * nodeIdx),
+              flatPositions(3 * nodeIdx + 1),
+              flatPositions(3 * nodeIdx + 2)
             )
           )
         }
       }.toFox
 
       treeEdges <- tryo {
-        (0 until edges.getShape()(0)).map { edgeIdx =>
+        val flatEdges = asIntArray(edges)
+        tabulateUnboxed(edgeCount.toInt) { edgeIdx =>
           Edge(
-            source = edges.getInt(edges.getIndex.set(Array(edgeIdx, 0))) + nodeIdStartAtOneOffset,
-            target = edges.getInt(edges.getIndex.set(Array(edgeIdx, 1))) + nodeIdStartAtOneOffset
+            source = flatEdges(2 * edgeIdx) + nodeIdStartAtOneOffset,
+            target = flatEdges(2 * edgeIdx + 1) + nodeIdStartAtOneOffset
           )
         }
       }.toFox
@@ -154,8 +157,8 @@ class ZarrAgglomerateService @Inject() (
           treeId = math.abs(agglomerateId.toInt), // used only to deterministically select tree color
           createdTimestamp = System.currentTimeMillis(),
           // unsafeWrapArray is fine, because the underlying arrays are never mutated
-          nodes = nodes,
-          edges = treeEdges,
+          nodes = ArraySeq.unsafeWrapArray(nodes),
+          edges = ArraySeq.unsafeWrapArray(treeEdges),
           name = s"agglomerate $agglomerateId (${agglomerateFileKey.attachment.name})",
           `type` = Some(TreeTypeProto.AGGLOMERATE),
           agglomerateInfo =
@@ -215,50 +218,38 @@ class ZarrAgglomerateService @Inject() (
       )
       affinitiesFox = agglomerateToAffinitiesFox match {
         case Some(arrayFox) =>
-          arrayFox
-            .flatMap(_.readAsMultiArray(offset = edgesOffset, shape = edgeCount.toInt))
-            .map(affinities => ArraySeq.unsafeWrapArray(affinities.getStorage.asInstanceOf[Array[Float]]))
-        case None => Fox.successful(ArraySeq.empty[Float])
+          arrayFox.flatMap(_.readAsMultiArray(offset = edgesOffset, shape = edgeCount.toInt))
+        case None => Fox.successful(MultiArrayUtils.createEmpty(ArrayDataType.f4, rank = 1))
       }
       positions: MultiArray <- positionsFox
       segmentIdsMA: MultiArray <- segmentIdsFox
       segmentIds: Array[Long] <- MultiArrayUtils.toLongArray(segmentIdsMA).toFox
       edges: MultiArray <- edgesFox
-      affinities: ArraySeq[Float] <- affinitiesFox
-      computedEdges <- tryo {
-        (0 until edges.getShape()(0)).map { (edgeIdx: Int) =>
-          AgglomerateEdge(
-            source = segmentIds(
-              // Note that getInt is fine (even for uint64) because “edges” stores
-              // per-agglomerate local indices, which should never exceed int range.
-              edges.getInt(edges.getIndex.set(Array(edgeIdx, 0)))
-            ),
-            target = segmentIds(
-              edges.getInt(edges.getIndex.set(Array(edgeIdx, 1)))
-            )
-          )
-        }
-      }.toFox
-      computedPositions <- tryo {
-        (0 until nodeCount.toInt).map { (nodeIdx: Int) =>
-          Vec3IntProto(
-            positions.getInt(positions.getIndex.set(Array(nodeIdx, 0))),
-            positions.getInt(positions.getIndex.set(Array(nodeIdx, 1))),
-            positions.getInt(positions.getIndex.set(Array(nodeIdx, 2)))
-          )
-        }
-      }.toFox
+      affinities: MultiArray <- affinitiesFox
       agglomerateGraph <- tryo {
+        // “edges” stores per-agglomerate local indices, which fit into int even for uint64 arrays
+        val flatEdges = asIntArray(edges)
+        val computedEdges = tabulateUnboxed(edgeCount.toInt) { edgeIdx =>
+          AgglomerateEdge(source = segmentIds(flatEdges(2 * edgeIdx)), target = segmentIds(flatEdges(2 * edgeIdx + 1)))
+        }
+        val flatPositions = asIntArray(positions)
+        val computedPositions = tabulateUnboxed(nodeCount.toInt) { nodeIdx =>
+          Vec3IntProto(flatPositions(3 * nodeIdx), flatPositions(3 * nodeIdx + 1), flatPositions(3 * nodeIdx + 2))
+        }
         AgglomerateGraph(
           // unsafeWrapArray is fine, because the underlying arrays are never mutated
           segments = ArraySeq.unsafeWrapArray(segmentIds),
-          edges = computedEdges,
-          positions = computedPositions,
-          affinities = affinities
+          edges = ArraySeq.unsafeWrapArray(computedEdges),
+          positions = ArraySeq.unsafeWrapArray(computedPositions),
+          affinities = ArraySeq.unsafeWrapArray(affinities.get1DJavaArray(MADataType.FLOAT).asInstanceOf[Array[Float]])
         )
       }.toFox
     } yield agglomerateGraph
   }
+
+  // Row-major copy of the values, converted like MultiArray.getInt. Not copied if the array already stores ints.
+  private def asIntArray(multiArray: MultiArray): Array[Int] =
+    multiArray.get1DJavaArray(MADataType.INT).asInstanceOf[Array[Int]]
 
   def segmentIdsForAgglomerateId(agglomerateFileKey: AgglomerateFileKey, agglomerateId: Long)(using
       ec: ExecutionContext,

@@ -55,6 +55,7 @@ import {
 import UrlManager from "viewer/controller/url_manager";
 import type { WebKnossosModel } from "viewer/model";
 import {
+  getStoredAnnotationVersion,
   getVolumeDescriptors,
   mayEditAnnotation,
 } from "viewer/model/accessors/annotation_accessor";
@@ -102,11 +103,7 @@ import {
   hasVolumeTracings,
   needsLocalHdf5Mapping,
 } from "viewer/model/accessors/volumetracing_accessor";
-import {
-  dispatchGetNewIdAsync,
-  restartSagaAction,
-  wkInitializedAction,
-} from "viewer/model/actions/actions";
+import { restartSagaAction, wkInitializedAction } from "viewer/model/actions/actions";
 import {
   dispatchMaybeFetchMeshFilesAsync,
   refreshMeshesAction,
@@ -117,11 +114,8 @@ import {
 } from "viewer/model/actions/annotation_actions";
 import { setLayerTransformsAction } from "viewer/model/actions/dataset_actions";
 import { setPositionAction, setRotationAction } from "viewer/model/actions/flycam_actions";
-import {
-  disableSavingAction,
-  discardSaveQueueAction,
-  pushSaveQueueTransaction,
-} from "viewer/model/actions/save_actions";
+import { dispatchGetNewIdAsync } from "viewer/model/actions/id_reservation_actions";
+import { disableSavingAction, discardSaveQueueAction } from "viewer/model/actions/save_actions";
 import {
   loadAdHocMeshAction,
   loadPrecomputedMeshAction,
@@ -191,7 +185,7 @@ import {
 import type { OperationContext } from "viewer/model/sagas/operation_context_saga";
 import { getHalfViewportExtentsInVxFromState } from "viewer/model/sagas/saga_selectors";
 import {
-  createPartialBucketUpdates,
+  createPartialBucketUpdatesTransaction,
   getVolumeSaveModeForState,
 } from "viewer/model/sagas/volume/helpers";
 import type { MutableNode, Node, Tree, TreeGroupTypeFlat } from "viewer/model/types/tree_types";
@@ -2039,9 +2033,12 @@ class DataApi {
       return 0;
     }
     const layerInfo = getLayerByName(Store.getState().dataset, layerName);
-    const [result] = await requestWithFallback(layerInfo, [bucketAddress], {
-      applyServerMapping: false,
-    });
+    const [result] = await requestWithFallback(
+      layerInfo,
+      [bucketAddress],
+      getStoredAnnotationVersion(Store.getState()),
+      { applyServerMapping: false },
+    );
     if (result.type === "failure") {
       throw new Error(`Could not load the data of layer ${layerName} at position ${position}.`);
     }
@@ -2534,8 +2531,13 @@ class DataApi {
     );
     if (saveMode === "partialUpdates") {
       // The voxels follow no viewport, so the runs keep the x order.
-      const updates = createPartialBucketUpdates(bucketDiffs, cube, volumeTracing.tracingId, 0);
-      if (updates.length > 0) Store.dispatch(pushSaveQueueTransaction(updates));
+      const transaction = createPartialBucketUpdatesTransaction(
+        bucketDiffs,
+        cube,
+        volumeTracing.tracingId,
+        0,
+      );
+      if (transaction != null) Store.dispatch(transaction);
     }
 
     Store.dispatch(

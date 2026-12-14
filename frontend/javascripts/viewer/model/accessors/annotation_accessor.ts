@@ -109,6 +109,18 @@ export function maySendSaveRequest(state: WebknossosState) {
   );
 }
 
+// The newest version whose update actions the tracingstore stored, i.e., the version that data
+// read from it reflects. Usually, that's the annotation's version. But a transaction split into
+// several save queue entries is stored only once its last entry arrives, while the version is
+// already incremented once its first entry is saved. Until then, the remaining entries are at the
+// front of the save queue (see addVersionNumbers).
+export function getStoredAnnotationVersion(state: WebknossosState): number {
+  const firstUnsavedEntry = state.save.queue[0];
+  const isTransactionStaged =
+    firstUnsavedEntry != null && firstUnsavedEntry.transactionGroupIndex > 0;
+  return isTransactionStaged ? state.annotation.version - 1 : state.annotation.version;
+}
+
 export function isConcurrentCollaborationMode(state: WebknossosState) {
   // "Live collaboration" / "simultaneous editing": multiple users edit the same
   // annotation at the same time. In this mode, normal skeleton editing is forbidden
@@ -188,10 +200,10 @@ export const isEditingAnnotationLayerSetDisabled = reuseInstanceOnEquality(
 );
 
 export function mayEditAnnotationViewConfig(state: WebknossosState) {
-  // All users that are allowed to update the annotation have their own view
-  // config and can thus update it. This is independent of the collaboration
+  // All users that are allowed to update and save the annotation have their own
+  // view config and can thus update it. This is independent of the collaboration
   // mode and annotation mutexes.
-  return state.annotation.restrictions.allowUpdate;
+  return !!(state.annotation.restrictions.allowUpdate && state.annotation.restrictions.allowSave);
 }
 
 export function isAnnotationOwner(state: WebknossosState) {

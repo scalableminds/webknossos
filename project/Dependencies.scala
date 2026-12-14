@@ -14,10 +14,10 @@ object Dependencies {
   private val silhouetteVersion = "10.0.4"
   private val brotliVersion = "1.24.0"
   private val slickVersion = "3.6.1"
-  private val awsVersion = "2.57.5"
-  private val postgresVersion = "42.7.14"
-  private val jacksonVersion = "2.22.4"
-  private val webauthn4jVersion = "0.31.11.RELEASE"
+  private val awsVersion = "2.59.8"
+  private val postgresVersion = "42.7.15"
+  private val jacksonVersion = "2.23.0"
+  private val webauthn4jVersion = "0.32.0.RELEASE"
   private val scalapbVersion = scalapb.compiler.Version.scalapbVersion
   private val grpcVersion = scalapb.compiler.Version.grpcJavaVersion
 
@@ -31,7 +31,7 @@ object Dependencies {
     // File utils. import org.apache.commons.io
     "commons-io" % "commons-io" % "2.22.0",
     // HashCodeBuilder. import org.apache.commons.lang3
-    "org.apache.commons" % "commons-lang3" % "3.21.0",
+    "org.apache.commons" % "commons-lang3" % "3.22.0",
     // Protocol buffers. import scalapb
     "com.thesamet.scalapb" %% "scalapb-runtime" % scalapbVersion,
     // LazyLogging. import com.typesafe.scalalogging
@@ -65,7 +65,7 @@ object Dependencies {
     // Protocol buffer GRPC health check for FossilDB. import io.grpc
     "io.grpc" % "grpc-services" % grpcVersion,
     // Streaming JSON parsing. import com.google.gson
-    "com.google.code.gson" % "gson" % "2.14.0",
+    "com.google.code.gson" % "gson" % "2.15.0",
     // Play WS Http client, used for RPC calls. import play.api.libs.ws
     ws,
     // Dependency Injection. import javax.inject.Inject
@@ -81,13 +81,13 @@ object Dependencies {
     // AWS Transfer Manager for multipart uploads. import software.amazon.awssdk.transfer.s3
     "software.amazon.awssdk" % "s3-transfer-manager" % awsVersion,
     // Google cloud storage client. import com.google.cloud.storage, import com.google.auth.oauth2
-    "com.google.cloud" % "google-cloud-storage" % "2.76.0",
+    "com.google.cloud" % "google-cloud-storage" % "2.79.0",
     // Blosc compression. import dev.zarr.bloscjava
     "com.scalableminds" % "blosc-java" % "0.3-1.21.6",
     // Zstd compression. import org.apache.commons.compress
     "org.apache.commons" % "commons-compress" % "1.28.0",
     // Zstd compression native bindings. not imported
-    "com.github.luben" % "zstd-jni" % "1.5.7-25",
+    "com.github.luben" % "zstd-jni" % "1.5.7-29",
     // Brotli compression. import com.aayushatharva.brotli4j
     "com.aayushatharva.brotli4j" % "brotli4j" % brotliVersion,
     // Brotli compression native bindings. not imported
@@ -95,7 +95,7 @@ object Dependencies {
     "com.aayushatharva.brotli4j" % "native-osx-x86_64" % brotliVersion,
     "com.aayushatharva.brotli4j" % "native-osx-aarch64" % brotliVersion,
     // lz4 compression. import net.jpountz.lz4
-    "at.yawk.lz4" % "lz4-java" % "1.12.1"
+    "at.yawk.lz4" % "lz4-java" % "1.14.1"
   )
 
   val webknossosTracingstoreDependencies: Seq[ModuleID] = Seq(
@@ -131,7 +131,10 @@ object Dependencies {
     /// WebAuthn for passkey authentication. import com.webauthn4j
     "com.webauthn4j" % "webauthn4j-core" % webauthn4jVersion exclude ("com.fasterxml.jackson.core", "jackson-databind"),
     // Emulated passkey authenticator for backend tests. import com.webauthn4j.test
-    "com.webauthn4j" % "webauthn4j-test" % webauthn4jVersion % Test exclude ("com.fasterxml.jackson.core", "jackson-databind")
+    "com.webauthn4j" % "webauthn4j-test" % webauthn4jVersion % Test exclude (
+      "com.fasterxml.jackson.core",
+      "jackson-databind"
+    )
   )
 
   val dependencyOverrides: Seq[ModuleID] = Seq(

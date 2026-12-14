@@ -1,8 +1,8 @@
 import type { meshApi } from "admin/rest_api";
 import { V3 } from "libs/mjs";
 import sortBy from "lodash-es/sortBy";
-import sortedIndex from "lodash-es/sortedIndex";
 import sortedIndexOf from "lodash-es/sortedIndexOf";
+import sortedLastIndex from "lodash-es/sortedLastIndex";
 import type { BufferGeometry } from "three";
 import type { Vector3 } from "viewer/constants";
 
@@ -34,38 +34,56 @@ export class VertexSegmentMapping {
    */
   cumulativeStartPosition: number[];
   unmappedSegmentIds: bigint[];
-  constructor(sortedBufferGeometries: UnmergedBufferGeometryWithInfo[]) {
+  // The vertices of the segments follow each other in the order of unmappedSegmentIds, which
+  // must be ascending. Consecutive entries with the same id are merged.
+  constructor(unmappedSegmentIds: bigint[], vertexCounts: number[]) {
     let cumsum = 0;
     this.cumulativeStartPosition = [];
     this.unmappedSegmentIds = [];
 
-    for (const bufferGeometry of sortedBufferGeometries) {
+    for (const [index, unmappedSegmentId] of unmappedSegmentIds.entries()) {
       const isNewSegmentId =
         this.unmappedSegmentIds.length === 0 ||
-        bufferGeometry.unmappedSegmentId !== this.unmappedSegmentIds.at(-1);
+        unmappedSegmentId !== this.unmappedSegmentIds.at(-1);
 
       if (isNewSegmentId) {
-        this.unmappedSegmentIds.push(bufferGeometry.unmappedSegmentId);
+        this.unmappedSegmentIds.push(unmappedSegmentId);
         this.cumulativeStartPosition.push(cumsum);
       }
-      cumsum += bufferGeometry.attributes.position.count;
+      cumsum += vertexCounts[index];
     }
     // Add sentinel value at the end - this implements an offset table pattern
     // where the last entry indicates the total size of all vertices
     this.cumulativeStartPosition.push(cumsum);
   }
 
+  // The geometries must be sorted by unmappedSegmentId and merged in this order.
+  static fromSortedGeometries(
+    sortedBufferGeometries: UnmergedBufferGeometryWithInfo[],
+  ): VertexSegmentMapping {
+    return new VertexSegmentMapping(
+      sortedBufferGeometries.map((geometry) => geometry.unmappedSegmentId),
+      sortedBufferGeometries.map((geometry) => geometry.attributes.position.count),
+    );
+  }
+
+  // The index of the segment whose vertices contain the position. sortedLastIndex is needed,
+  // because the first vertex of a segment equals its start position.
+  private getIndexForPosition(position: number): number {
+    return sortedLastIndex(this.cumulativeStartPosition, position) - 1;
+  }
+
   getUnmappedSegmentIdForPosition(position: number) {
-    const index = sortedIndex(this.cumulativeStartPosition, position) - 1;
-    if (index >= this.unmappedSegmentIds.length) {
+    const index = this.getIndexForPosition(position);
+    if (index < 0 || index >= this.unmappedSegmentIds.length) {
       throw new Error(`Could not look up id for position=${position} in VertexSegmentMapping.`);
     }
     return this.unmappedSegmentIds[index];
   }
 
   getRangeForPosition(position: number): [number, number] {
-    const index = sortedIndex(this.cumulativeStartPosition, position) - 1;
-    if (index + 1 >= this.cumulativeStartPosition.length) {
+    const index = this.getIndexForPosition(position);
+    if (index < 0 || index + 1 >= this.cumulativeStartPosition.length) {
       throw new Error(`Could not look up range for position=${position} in VertexSegmentMapping.`);
     }
     return [this.cumulativeStartPosition[index], this.cumulativeStartPosition[index + 1]];

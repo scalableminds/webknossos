@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use super::*;
 use crate::jni_util::NativeError;
+use crate::test_util::{Random, in_ball};
 
 const ORIGIN: [f32; 3] = [0.0, 0.0, 0.0];
 const UNIT: [f32; 3] = [1.0, 1.0, 1.0];
@@ -159,22 +160,6 @@ fn reference_mesh(
         }
     }
     (vertices, neighbors)
-}
-
-/// A small deterministic pseudo random generator (xorshift64*), so the tests need no dependency.
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn chance(&mut self, probability: f64) -> bool {
-        (self.next() >> 11) as f64 / (1u64 << 53) as f64 <= probability
-    }
 }
 
 fn triangles(vertices: &[f32]) -> Vec<[[u32; 3]; 3]> {
@@ -399,6 +384,152 @@ fn matches_the_reference_on_random_volumes() {
     }
 }
 
+/// Meshes several segments of the cuboid, like the native function.
+fn segment_meshes(
+    cuboid: &Cuboid,
+    segment_ids: &[i64],
+    offset: [f32; 3],
+    scale: [f32; 3],
+) -> SegmentMeshes {
+    mesh_segments(
+        &SegmentLabels::new(cuboid, segment_ids).unwrap(),
+        offset,
+        scale,
+    )
+}
+
+/// The mesh of the segment at `index` of `meshes`, cut out with the counts, with indices into its own vertices.
+fn part(meshes: &SegmentMeshes, index: usize) -> Mesh {
+    let vertex_start = meshes.vertex_counts[..index].iter().sum::<u32>() as usize;
+    let vertex_end = vertex_start + meshes.vertex_counts[index] as usize;
+    let index_start = meshes.index_counts[..index].iter().sum::<u32>() as usize;
+    let index_end = index_start + meshes.index_counts[index] as usize;
+    let indices = meshes.indices[index_start..index_end].iter().map(|&i| {
+        assert!(
+            (vertex_start..vertex_end).contains(&(i as usize)),
+            "index outside of the part"
+        );
+        i - vertex_start as u32
+    });
+    Mesh {
+        vertices: meshes.vertices[3 * vertex_start..3 * vertex_end].to_vec(),
+        indices: indices.collect(),
+        neighbors: 0,
+    }
+}
+
+#[test]
+fn each_segment_is_meshed_as_if_it_were_alone() {
+    let mut random = Random(0xc0ffee);
+    for dimensions in [
+        [3, 3, 3],
+        [33, 33, 33],
+        [35, 34, 36],
+        [65, 17, 40],
+        [97, 2, 66],
+    ] {
+        for density in [0.05, 0.4, 0.9] {
+            for bytes_per_element in [1, 2, 4, 8] {
+                // Random high bits, but distinct low bytes, so that the ids differ for every element size.
+                let segment_ids: Vec<i64> = (1..=4)
+                    .map(|low| (random.next() << 8) as i64 | low)
+                    .collect();
+                let voxel_count: usize = dimensions.iter().product();
+                let mut data = vec![0u8; voxel_count * bytes_per_element];
+                for element in data.chunks_exact_mut(bytes_per_element) {
+                    // The last segment id never occurs. Other values have low bytes that no segment id has.
+                    let value = if random.chance(density) {
+                        segment_ids[random.next() as usize % 3]
+                    } else {
+                        0x10 + (random.next() % 3) as i64
+                    };
+                    element.copy_from_slice(&value.to_le_bytes()[..bytes_per_element]);
+                }
+                let cuboid = Cuboid::new(
+                    &data,
+                    bytes_per_element as i32,
+                    &dimensions.map(|d| d as i32),
+                )
+                .unwrap();
+                let offset = [random.next() as u16 as f32 * 0.25, -3.5, 1.0e5];
+                let scale = [11.24, 0.3, 28.0];
+                let meshes = segment_meshes(&cuboid, &segment_ids, offset, scale);
+                let context = format!("{dimensions:?} {density} {bytes_per_element}");
+
+                let alone: Vec<(i64, Mesh)> = segment_ids
+                    .iter()
+                    .map(|&id| (id, ad_hoc_mesh(&cuboid, id, offset, scale)))
+                    .collect();
+                let mut expected_ids: Vec<i64> = alone
+                    .iter()
+                    .filter(|(_, mesh)| !mesh.indices.is_empty())
+                    .map(|&(id, _)| id)
+                    .collect();
+                expected_ids.sort_unstable_by_key(|&id| id as u64);
+                assert_eq!(meshes.segment_ids, expected_ids, "{context}");
+                let expected_neighbors =
+                    alone.iter().fold(0, |all, (_, mesh)| all | mesh.neighbors);
+                assert_eq!(meshes.neighbors, expected_neighbors, "{context}");
+                assert_eq!(
+                    meshes.vertex_counts.iter().sum::<u32>() as usize,
+                    meshes.vertices.len() / 3
+                );
+                assert_eq!(
+                    meshes.index_counts.iter().sum::<u32>() as usize,
+                    meshes.indices.len()
+                );
+                for (index, id) in meshes.segment_ids.iter().enumerate() {
+                    let part = part(&meshes, index);
+                    assert_vertices_unique_and_used(&part);
+                    let (_, mesh_alone) = alone.iter().find(|(other, _)| other == id).unwrap();
+                    assert!(
+                        sorted_triangles(&triangle_soup(&part))
+                            == sorted_triangles(&triangle_soup(mesh_alone)),
+                        "{context} segment {id}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_surface_between_two_segments_belongs_to_both() {
+    let dimensions = [4, 3, 3];
+    let mut data = volume::<u32>(dimensions, 9, 0, |x, y, z| (x, y, z) == (2, 1, 1));
+    // Voxel (1, 1, 1) belongs to segment 7, its neighbor (2, 1, 1) to segment 9.
+    u32::write(&mut data[(1 + 4 * (1 + 3)) * 4..][..4], 7);
+    let cuboid = Cuboid::new(&data, 4, &[4, 3, 3]).unwrap();
+    let meshes = segment_meshes(&cuboid, &[9, 7], ORIGIN, UNIT);
+    assert_eq!(meshes.segment_ids, vec![7, 9]);
+    assert_eq!(meshes.vertex_counts, vec![6, 6]);
+    assert_eq!(meshes.index_counts, vec![24, 24]);
+    assert_eq!(meshes.neighbors, 0);
+    for index in 0..2 {
+        assert_watertight(&triangle_soup(&part(&meshes, index)));
+    }
+    // The vertex between both voxels is part of both meshes.
+    let shared = [1.5f32, 1.0, 1.0].map(f32::to_bits);
+    for index in 0..2 {
+        let part = part(&meshes, index);
+        let vertices = part.vertices.as_chunks::<3>().0;
+        assert!(vertices.iter().any(|v| v.map(f32::to_bits) == shared));
+    }
+}
+
+#[test]
+fn segments_are_ordered_as_unsigned_and_absent_ones_left_out() {
+    let dimensions = [5, 3, 3];
+    let mut data = volume::<u64>(dimensions, -2, 0, |x, y, z| (x, y, z) == (1, 1, 1));
+    u64::write(&mut data[(3 + 5 * (1 + 3)) * 8..][..8], 5);
+    let cuboid = Cuboid::new(&data, 8, &[5, 3, 3]).unwrap();
+    let meshes = segment_meshes(&cuboid, &[-2, 5, 6], ORIGIN, UNIT);
+    assert_eq!(meshes.segment_ids, vec![5, -2]);
+    let none = segment_meshes(&cuboid, &[], ORIGIN, UNIT);
+    assert!(none.segment_ids.is_empty() && none.vertices.is_empty() && none.indices.is_empty());
+    assert_eq!(none.neighbors, 0);
+}
+
 fn invalid_argument_message<T: std::fmt::Debug>(result: NativeResult<T>) -> String {
     match result {
         Err(NativeError::InvalidArgument(message)) => message,
@@ -431,4 +562,110 @@ fn rejects_invalid_arguments() {
         let message = invalid_argument_message(Cuboid::new(&data, 1, &dimensions));
         assert!(message.contains("at most"), "{message}");
     }
+    // Several segments can have twice the vertices, so their cuboid must be smaller.
+    let message = invalid_argument_message(SegmentLabels::empty([800, 800, 800], 1, &[1]));
+    assert!(message.contains("at most"), "{message}");
+    // Segment ids must match different voxels.
+    for segment_ids in [[5, 5], [0x105, 0x205]] {
+        let message = invalid_argument_message(SegmentLabels::empty([2, 3, 1], 1, &segment_ids));
+        assert!(message.contains("differ"), "{message}");
+    }
+    assert!(SegmentLabels::empty([2, 3, 1], 2, &[0x105, 0x205]).is_ok());
+}
+
+/// The triangles of a triangle soup as their vertices' bits, sorted, to compare meshes regardless of triangle order.
+fn sorted_triangles(soup: &[f32]) -> Vec<[[u32; 3]; 3]> {
+    let mut triangles = triangles(soup);
+    triangles.sort_unstable();
+    triangles
+}
+
+/// Meshes the given buckets of a u8 volume one by one, as the datastore meshes a segment from its segment index: each
+/// bucket's cuboid spans the bucket plus one voxel at its high end, so it meshes the cubes whose origin lies in it.
+fn mesh_buckets(
+    data: &[u8],
+    dimensions: [usize; 3],
+    bucket_length: usize,
+    buckets: &std::collections::BTreeSet<[usize; 3]>,
+    segment_id: i64,
+) -> Vec<f32> {
+    let [width, height, _] = dimensions;
+    let mut soup = Vec::new();
+    for bucket in buckets {
+        let start = bucket.map(|b| b * bucket_length);
+        let end = [0, 1, 2].map(|axis| (start[axis] + bucket_length + 1).min(dimensions[axis]));
+        let mut cuboid = Vec::new();
+        for z in start[2]..end[2] {
+            for y in start[1]..end[1] {
+                let row = start[0] + width * (y + height * z);
+                cuboid.extend_from_slice(&data[row..row + end[0] - start[0]]);
+            }
+        }
+        let size = [0, 1, 2].map(|axis| (end[axis] - start[axis]) as i32);
+        let cuboid = Cuboid::new(&cuboid, 1, &size).unwrap();
+        let offset = start.map(|s| s as f32);
+        soup.extend(triangle_soup(&ad_hoc_mesh(
+            &cuboid, segment_id, offset, UNIT,
+        )));
+    }
+    soup
+}
+
+#[test]
+fn meshing_the_segment_buckets_and_their_lower_neighbors_gives_the_whole_mesh() {
+    // A cube's triangles come from the bucket of its origin corner, which can lie one bucket below the buckets that
+    // contain the segment (in x, y, z or diagonally) without containing a voxel of the segment itself.
+    let bucket_length = 8;
+    let dimensions = [43, 37, 30];
+    let mut random = Random(23);
+    let balls: Vec<([f64; 3], f64)> = (0..7)
+        .map(|_| {
+            let center = dimensions.map(|d| 4.0 + random.below(d - 8) as f64);
+            (center, 1.5 + random.below(5) as f64)
+        })
+        .collect();
+    let data = volume::<u8>(dimensions, 1, 0, |x, y, z| {
+        let [width, height, depth] = dimensions;
+        // The border stays background, so that the whole volume's mesh is closed.
+        if x == 0 || y == 0 || z == 0 || x == width - 1 || y == height - 1 || z == depth - 1 {
+            return false;
+        }
+        // A cube filling exactly bucket (2, 2, 2): none of the buckets below it contains the segment.
+        let in_bucket = [x, y, z].iter().all(|c| (16..24).contains(c));
+        in_bucket
+            || balls
+                .iter()
+                .any(|&(center, radius)| in_ball([x, y, z], center, radius))
+    });
+    let whole = triangle_soup(&mesh_of(&data, 1, dimensions, 1));
+    assert_watertight(&whole);
+
+    let [width, height, depth] = dimensions;
+    let mut segment_buckets = std::collections::BTreeSet::new();
+    for z in 0..depth {
+        for y in 0..height {
+            for x in 0..width {
+                if data[x + width * (y + height * z)] == 1 {
+                    segment_buckets.insert([x, y, z].map(|c| c / bucket_length));
+                }
+            }
+        }
+    }
+    let mut with_lower_neighbors = std::collections::BTreeSet::new();
+    for bucket in &segment_buckets {
+        for d in 0..8 {
+            let offset = [d & 1, d >> 1 & 1, d >> 2 & 1];
+            if (0..3).all(|axis| bucket[axis] >= offset[axis]) {
+                with_lower_neighbors.insert([0, 1, 2].map(|axis| bucket[axis] - offset[axis]));
+            }
+        }
+    }
+    assert!(with_lower_neighbors.len() > segment_buckets.len());
+
+    let chunked = mesh_buckets(&data, dimensions, bucket_length, &with_lower_neighbors, 1);
+    assert_eq!(sorted_triangles(&chunked), sorted_triangles(&whole));
+
+    // Meshing only the segment's own buckets misses triangles: the mesh has holes.
+    let own_buckets_only = mesh_buckets(&data, dimensions, bucket_length, &segment_buckets, 1);
+    assert!(triangles(&own_buckets_only).len() < triangles(&whole).len());
 }

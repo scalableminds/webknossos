@@ -1,4 +1,5 @@
 # Teams
+
 Teams can be used to organize an organization's users into groups. Teams are useful for managing dataset access permissions, task/project management, or simply for organizing users into logical groups.
 
 When creating your organization, a default team is created for you.
@@ -12,14 +13,15 @@ All users, annotations, and datasets belong to an organization. All users are as
 ///
 
 ## Creating New Teams
+
 To create a new team for your organization:
 
-1. Navigate to `Admin > Teams` in the navigation bar
-2. Click the `Add Team` button in the upper right corner
+1. Navigate to `Admin > Teams` in the navigation bar.
+2. Click the `Add Team` button in the upper right corner.
 3. In the dialog that appears:
-   - Enter a unique team name
-   - Select users to add to this team (optional)
-4. Close the team assignment dialog
+    - enter a unique team name,
+    - select users to add to this team (optional).
+4. Close the team assignment dialog.
 
 After creating a team, you can manage its members and permissions through the [Users page](./new_users.md#adding-users-to-teams).
 
@@ -29,6 +31,7 @@ Overview page of all teams
 ///
 
 ## Managing Teams
+
 From the `Admin > Teams` page, you can manage your teams:
 
 - **Manage Users:** Click a team row (or its `Manage users` action) to expand it and see its members. Use the `Add user` button below the member list to search for and add a user, or click the remove icon next to a member to remove them from the team. (Admins cannot be removed, as they always have access to all teams.) You can also manage team membership and roles from the [Users page](./new_users.md#adding-users-to-teams).

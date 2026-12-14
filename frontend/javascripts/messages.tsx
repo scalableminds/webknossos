@@ -132,8 +132,14 @@ A reload is necessary to return to a valid state.`,
   "undo.no_redo": "There is no action that could be redone.",
   "undo.no_undo_during_proofread":
     "Undo/redo is not supported during proofreading yet. Please use the 'Version History' entry in the menu next to the 'Save' button.",
-  "undo.no_undo_in_live_collab":
-    "Undo/redo is not supported when live collaboration ('simultaneous editing') is enabled. Please use the 'Version History' entry in the menu next to the 'Save' button. Note that this discards pending changes from collaborators of this annotation and forces them to reload the page.",
+  "undo.volume_edit_too_old_in_live_collab":
+    "This volume edit is too old to be undone or redone, as too many changes were made to this annotation since. If you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
+  "undo.volume_edit_rejected_in_live_collab":
+    "The server refused to undo or redo this volume edit, so it is kept as it is. If you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
+  "undo.volume_edit_sync_failed_in_live_collab":
+    "This volume edit cannot be undone or redone, because the annotation could not be synchronized with the server. Please reload the page. As this clears the undo history, use the 'Version History' entry in the menu next to the 'Save' button afterwards if you want to restore an earlier version of this annotation.",
+  "undo.volume_edit_not_undoable_in_live_collab":
+    "This volume edit cannot be undone or redone anymore. If you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
   "undo.collaboration_mode_changed":
     "Changes made before live collaboration ('simultaneous editing') was turned on or off cannot be undone. However, if you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
   "undo.import_volume_tracing":
@@ -482,6 +488,9 @@ instead. Only enable this option if you understand its effect. All layers will n
   "nml.duplicate_tree_id": "NML contains <thing ...> with duplicate tree id: Tree with id",
   "nml.duplicate_node_id": "NML contains <node ...> with duplicate node id: Node with id",
   "nml.duplicate_group_id": "NML contains <group ...> with duplicate group id: Group with id",
+  "nml.duplicate_segment_group_id":
+    "NML contains a segment <group ...> with duplicate group id: Group with id",
+  "nml.invalid_segment_id": "NML contains a <segment ...> with an invalid id:",
   "nml.duplicate_edge": "NML contains a duplicate <edge ...>: Edge",
   "nml.edge_with_same_source_target":
     "NML contains <edge ...> with same source and target id: Edge",

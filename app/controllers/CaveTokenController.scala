@@ -3,7 +3,6 @@ package controllers
 import com.scalableminds.util.Msg
 import com.scalableminds.util.objectid.ObjectId
 import com.scalableminds.util.tools.{Fox, JsonAutoFormat}
-import com.scalableminds.util.tools.Fox.toFox
 import com.scalableminds.webknossos.datastore.storage.{DataVaultCredential, XAuthTokenCredential}
 import com.scalableminds.util.accesscontext.AuthorizedAccessContext
 import models.dataset.{DataStoreService, DatasetDAO}

@@ -9,7 +9,12 @@ import com.scalableminds.webknossos.datastore.MetadataEntry.MetadataEntryProto
 import com.scalableminds.webknossos.datastore.VolumeTracing.{Segment, SegmentGroup, VolumeTracing, VolumeUserStateProto}
 import com.scalableminds.webknossos.datastore.helpers.{ProtoGeometryConversions, UnsignedLong}
 import com.scalableminds.webknossos.datastore.models.{AdditionalCoordinate, BucketPosition}
-import com.scalableminds.webknossos.tracingstore.annotation.{LayerUpdateAction, UpdateAction, UserStateUpdateAction}
+import com.scalableminds.webknossos.tracingstore.annotation.{
+  ApplyImmediatelyUpdateAction,
+  LayerUpdateAction,
+  UpdateAction,
+  UserStateUpdateAction
+}
 import com.scalableminds.webknossos.tracingstore.tracings.{GroupUtils, MetadataEntry, NamedBoundingBox}
 import play.api.libs.json.*
 
@@ -93,13 +98,9 @@ case class EagerUpdateBucketVolumeAction(
   def withoutBase64Data: EagerUpdateBucketVolumeAction =
     this.copy(base64Data = None)
 
-  def bucketPosition: BucketPosition = BucketPosition(
-    position.x,
-    position.y,
-    position.z,
-    mag,
-    additionalCoordinates
-  )
+  // also normalizes additionalCoordinates format to enable comparisons
+  lazy val bucketPosition: BucketPosition =
+    BucketPosition(position.x, position.y, position.z, mag, additionalCoordinates.filter(_.nonEmpty))
 
   // Upon the first Bucket-mutating action the volumeBucketDataHasChanged flag of the
   // volume tracing proto should be set to true. This is done by the  action
@@ -355,10 +356,14 @@ case class RemoveFallbackLayerVolumeAction(
 case class ImportVolumeDataVolumeAction(
     actionTracingId: String,
     largestSegmentId: Option[UnsignedLong],
+    // Segment items imported together with the volume data. Their segment ids are already remapped to the ids
+    // of the imported volume data, their group ids are remapped (and merged) when this action is applied.
+    importedSegmentItems: Option[ImportedSegmentItems] = None,
     actionTimestamp: Option[Long] = None,
     actionAuthorId: Option[ObjectId] = None,
     info: Option[String] = None
-) extends ApplyableVolumeUpdateAction derives JsonAutoFormat {
+) extends ApplyableVolumeUpdateAction
+    with VolumeUpdateActionHelper derives JsonAutoFormat {
   override def withTimestamp(timestamp: Long): VolumeUpdateAction = this.copy(actionTimestamp = Some(timestamp))
   override def withAuthorId(authorId: Option[ObjectId]): VolumeUpdateAction =
     this.copy(actionAuthorId = authorId)
@@ -366,8 +371,27 @@ case class ImportVolumeDataVolumeAction(
   override def withActionTracingId(newTracingId: String): LayerUpdateAction =
     this.copy(actionTracingId = newTracingId)
 
-  override def applyOn(tracing: VolumeTracing): VolumeTracing =
-    tracing.copy(largestSegmentId = largestSegmentId.map(_.toLong))
+  override def applyOn(tracing: VolumeTracing): VolumeTracing = {
+    // The import writes buckets to the tracing (see VolumeTracingService.importVolumeData), so the bucket data counts
+    // as changed. Unlike other bucket-mutating actions, the frontend doesn't send a separate
+    // UpdateVolumeBucketDataHasChangedVolumeAction for imports.
+    val withLargestSegmentId =
+      tracing.copy(largestSegmentId = largestSegmentId.map(_.toLong), volumeBucketDataHasChanged = Some(true))
+    importedSegmentItems match {
+      case None        => withLargestSegmentId
+      case Some(items) =>
+        val importedGroups = items.segmentGroups.map(convertSegmentGroup)
+        val groupMapping = GroupUtils.calculateSegmentGroupMapping(tracing.segmentGroups, importedGroups)
+        val importedSegments = items.segments.map { importedSegment =>
+          val segment = importedSegment.toProto
+          segment.copy(groupId = segment.groupId.map(groupMapping))
+        }
+        withLargestSegmentId.copy(
+          segmentGroups = GroupUtils.mergeSegmentGroups(tracing.segmentGroups, importedGroups, groupMapping),
+          segments = SegmentListMerger.mergeSegmentLists(tracing.segments, importedSegments)
+        )
+    }
+  }
 }
 
 // The current code no longer creates these actions, but they are in the history of some volume annotations.
@@ -964,10 +988,60 @@ case class UpdateBucketPartialVolumeAction(
     this.copy(actionTracingId = newTracingId)
   override def truncated: UpdateAction = this.copy(voxelRunsBase64 = "", info = None)
 
-  lazy val bucketPosition =
-    BucketPosition(position.x, position.y, position.z, mag, additionalCoordinates)
+  // also normalizes additionalCoordinates format to enable comparisons
+  lazy val bucketPosition: BucketPosition =
+    BucketPosition(position.x, position.y, position.z, mag, additionalCoordinates.filter(_.nonEmpty))
 
   def voxelRunsBinary: Array[Byte] = Base64.getDecoder.decode(voxelRunsBase64)
+}
+
+/*
+ * Markers that change whether the updateBucketPartial actions of exactly one earlier version (markedVersion, for this
+ * tracing) apply, from the version the marker is stored at (T) on. For a version, the last marker wins.
+ * Read the names as "the update actions from version v", not "from v onwards".
+ * Only bucket data is affected, for all mags. Other actions of that version (e.g. segment list updates) are not.
+ * Applied by re-folding the affected buckets from an older base, see InvalidationRefoldPlanner.
+ */
+sealed trait UpdateActionsValidityVolumeAction
+    extends LazyBucketMutatingVolumeUpdateAction
+    with ApplyImmediatelyUpdateAction {
+  def actionTracingId: String
+  def markedVersion: Long
+}
+
+// Invalidation marker (undo): from T on, the updateBucketPartial actions of invalidatedVersion are skipped.
+case class InvalidateUpdateActionsFromVersionVolumeAction(
+    actionTracingId: String,
+    invalidatedVersion: Long,
+    actionTimestamp: Option[Long] = None,
+    actionAuthorId: Option[ObjectId] = None,
+    info: Option[String] = None
+) extends UpdateActionsValidityVolumeAction derives JsonAutoFormat {
+  override def markedVersion: Long = invalidatedVersion
+  override def withTimestamp(timestamp: Long): VolumeUpdateAction = this.copy(actionTimestamp = Some(timestamp))
+  override def withAuthorId(authorId: Option[ObjectId]): VolumeUpdateAction =
+    this.copy(actionAuthorId = authorId)
+  override def withInfo(info: Option[String]): UpdateAction = this.copy(info = info)
+  override def withActionTracingId(newTracingId: String): LayerUpdateAction =
+    this.copy(actionTracingId = newTracingId)
+}
+
+// Revalidation marker (redo): from T on, the updateBucketPartial actions of revalidatedVersion, which were invalidated,
+// apply again.
+case class RevalidateUpdateActionsFromVersionVolumeAction(
+    actionTracingId: String,
+    revalidatedVersion: Long,
+    actionTimestamp: Option[Long] = None,
+    actionAuthorId: Option[ObjectId] = None,
+    info: Option[String] = None
+) extends UpdateActionsValidityVolumeAction derives JsonAutoFormat {
+  override def markedVersion: Long = revalidatedVersion
+  override def withTimestamp(timestamp: Long): VolumeUpdateAction = this.copy(actionTimestamp = Some(timestamp))
+  override def withAuthorId(authorId: Option[ObjectId]): VolumeUpdateAction =
+    this.copy(actionAuthorId = authorId)
+  override def withInfo(info: Option[String]): UpdateAction = this.copy(info = info)
+  override def withActionTracingId(newTracingId: String): LayerUpdateAction =
+    this.copy(actionTracingId = newTracingId)
 }
 
 // Only used to represent legacy update actions from the db where not all fields are set

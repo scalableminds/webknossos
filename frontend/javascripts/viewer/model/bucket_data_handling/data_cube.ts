@@ -11,6 +11,7 @@ import type { AdditionalAxis, AdditionalCoordinate, ElementClass } from "types/a
 import type { BucketAddress, Vector3, Vector4 } from "viewer/constants";
 import Constants from "viewer/constants";
 import constants, { getEffectiveBucketDepth, usesTRecycling } from "viewer/constants";
+import { getStoredAnnotationVersion } from "viewer/model/accessors/annotation_accessor";
 import { getMappingInfo } from "viewer/model/accessors/dataset_accessor";
 import { getGlobalVoxelSizeFromState } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import { getSomeTracing } from "viewer/model/accessors/tracing_accessor";
@@ -31,6 +32,7 @@ import type { Mapping, NumberLike } from "viewer/store";
 import Store from "viewer/store";
 import type { MagInfo } from "../helpers/mag_info";
 import { getConstructorForElementClass } from "../helpers/typed_buffer";
+import { VolumeJournal } from "../volumetracing/core/volume_journal";
 
 const warnAboutTooManyAllocations = once(() => {
   const msg =
@@ -90,6 +92,12 @@ class DataCube {
   // @ts-expect-error ts-migrate(2564) FIXME: Property 'temporalBucketManager' has no initialize... Remove this comment to see the full error message
   temporalBucketManager: TemporalBucketManager;
   isSegmentation: boolean;
+  // The per-bucket logs of collaborative volume annotation (see VolumeJournal). Created on
+  // first use (see getJournal), which only happens for volume tracing layers.
+  private journal: VolumeJournal | null = null;
+  private addressesToRefetch: BucketAddress[] = [];
+  private stopWaitingToRefetch: (() => void) | null = null;
+  private refetchTimeout: ReturnType<typeof setTimeout> | null = null;
   elementClass: ElementClass;
   channelCount: number;
   magInfo: MagInfo;
@@ -464,6 +472,95 @@ class DataCube {
     this.removeBucketsIf(() => true);
   }
 
+  /**
+   * Discards the data of the given buckets, because an earlier version's partial updates were
+   * undone or redone (see DataBucket.discardDataForRefetch). This doesn't request them again:
+   * they are fetched the next time they are needed, e.g. after the caller refreshes the layer's
+   * rendering. Buckets that aren't in the cube get the new data anyway. Requests in flight are
+   * aborted, as they may predate the change.
+   * The version a request reads is looked up when it is sent, so the annotation version must
+   * already include the change once the buckets are requested again.
+   */
+  discardBucketsForRefetch(addresses: Iterable<BucketAddress>): void {
+    this.pullQueue.abortRequests();
+    for (const address of addresses) {
+      const bucket = this.getBucket(address);
+      if (bucket.type === "data") bucket.discardDataForRefetch();
+    }
+  }
+
+  // Creates the journal if there is none yet. Use for changes the journal has to record.
+  getJournal(): VolumeJournal {
+    if (this.journal == null) this.journal = new VolumeJournal();
+    return this.journal;
+  }
+
+  // Forgets the journal's edits beyond the undo horizon (see VolumeJournal.trim).
+  trimJournal(currentVersion: number): void {
+    this.journal?.trim(currentVersion, (address) => {
+      const bucket = this.getBucket(address);
+      return bucket.type === "data" && bucket.isRequested();
+    });
+  }
+
+  // The journal, if a change created it (see getJournal). Use where nothing has to be recorded.
+  getJournalIfExists(): VolumeJournal | null {
+    return this.journal;
+  }
+
+  /**
+   * Fetches a bucket again soon, because its data disagrees with the local state (see
+   * VolumeJournal.foldOntoFetched). Batched, and done outside of the current call, which
+   * typically handles a response.
+   */
+  scheduleRefetch(address: BucketAddress): void {
+    this.addressesToRefetch.push(address);
+    if (this.addressesToRefetch.length > 1) return;
+    this.refetchTimeout = setTimeout(() => {
+      this.refetchTimeout = null;
+      this.refetchScheduledBuckets();
+    }, 0);
+  }
+
+  // Requests read the stored annotation version (see getStoredAnnotationVersion). While that
+  // predates the newest saved marker (e.g., while another user's marker is incorporated during
+  // rebasing), the response would predate the marker, too, and be fetched again right away (see
+  // VolumeJournal.predatesSavedMarker). So the refetch waits until the version includes the marker.
+  private refetchScheduledBuckets(): void {
+    const markerVersion = this.journal?.newestSavedMarkerVersion ?? Number.NEGATIVE_INFINITY;
+    if (getStoredAnnotationVersion(Store.getState()) < markerVersion) {
+      this.stopWaitingToRefetch = listenToStoreProperty(
+        (state) => getStoredAnnotationVersion(state) >= markerVersion,
+        (includesMarker) => {
+          if (!includesMarker) return;
+          this.stopWaitingToRefetch?.();
+          this.stopWaitingToRefetch = null;
+          this.refetchScheduledBuckets();
+        },
+      );
+      return;
+    }
+    const addresses = this.addressesToRefetch;
+    this.addressesToRefetch = [];
+    this.refetchBuckets(addresses);
+  }
+
+  /**
+   * Discards the data of the given buckets (see discardBucketsForRefetch) and requests those
+   * with data again right away, with the current annotation version.
+   */
+  refetchBuckets(addresses: BucketAddress[]): void {
+    if (addresses.length === 0) return;
+    this.discardBucketsForRefetch(addresses);
+    for (const address of addresses) {
+      const bucket = this.getBucket(address);
+      if (bucket.type === "data" && bucket.hasData() && bucket.needsRequest()) {
+        bucket.addToPullQueueWithHighestPriority();
+      }
+    }
+    this.pullQueue.pull();
+  }
+
   removeBucketsIf(predicateFn: (bucket: DataBucket) => boolean): void {
     // This method is always called in the context of reloading data.
     // All callers should ensure a saved state. This is encapsulated in the
@@ -730,6 +827,11 @@ class DataCube {
   }
 
   destroy() {
+    if (this.refetchTimeout != null) clearTimeout(this.refetchTimeout);
+    this.refetchTimeout = null;
+    this.stopWaitingToRefetch?.();
+    this.stopWaitingToRefetch = null;
+    this.addressesToRefetch = [];
     this.cubes = {};
     this.buckets = [];
     this.storePropertyUnsubscribers.forEach((fn) => {

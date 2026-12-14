@@ -526,7 +526,11 @@ class AiModelController @Inject() (
       for {
         referencesCount <- aiInferenceDAO.countForModel(aiModelId)
         _ <- Fox.fromBool(referencesCount == 0) ?~> Msg.AiModel.Delete.referencedByInferences
-        _ <- aiModelDAO.findOne(aiModelId) ?~> Msg.AiModel.notFound ~> NOT_FOUND
+        aiModel <- aiModelDAO.findOne(aiModelId) ?~> Msg.AiModel.notFound ~> NOT_FOUND
+        _ <- Fox.fromBool(!aiModel.isPretrained) ?~> Msg.AiModel.Delete.pretrained ~> FORBIDDEN
+        isModelOwner = aiModel._user.contains(request.identity._id)
+        isOrgaAdmin = aiModel._organization.exists(request.identity.isAdminOf)
+        _ <- Fox.fromBool(isModelOwner || isOrgaAdmin) ?~> Msg.AiModel.Delete.notAllowed ~> FORBIDDEN
         _ <- aiModelDAO.deleteOne(aiModelId)
       } yield Ok
     }

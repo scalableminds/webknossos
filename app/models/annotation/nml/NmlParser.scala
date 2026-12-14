@@ -48,7 +48,8 @@ import javax.inject.Inject
 import scala.collection.{immutable, mutable}
 import scala.concurrent.ExecutionContext
 import scala.util.Try
-import scala.xml.{Attribute, NodeSeq, XML, Node as XMLNode}
+import org.xml.sax.Attributes
+import scala.xml.{Attribute, NodeSeq, Text, Utility, Node as XMLNode}
 
 class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
     extends LazyLogging
@@ -65,6 +66,7 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
 
   private val stringListValueRegex = "^stringListValue-(\\d+)".r
   private val additionalCoordinateRegex = "^additionalCoordinate-(\\w)".r
+  private val additionalCoordinatePrefix = "additionalCoordinate-"
 
   def parse(
       name: String,
@@ -117,7 +119,7 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
             additionalAxes = nmlParams.additionalAxisProtos,
             hasEditableMapping = if (v.editedMappingEdgesLocation.isDefined) Some(true) else None
           ),
-          basePath.getOrElse("") + v.dataZipPath,
+          if (v.dataZipPath.isEmpty) "" else basePath.getOrElse("") + v.dataZipPath,
           v.name,
           v.editedMappingEdgesLocation.map(location => basePath.getOrElse("") + location),
           v.editedMappingBaseMappingName
@@ -160,13 +162,18 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
       sharedParsingParameters: SharedParsingParameters
   ): Box[NmlParsedParameters] =
     try {
-      val nmlData = XML.load(nmlInputStream)
+      val (nmlData, streamedTrees) = NmlXmlLoader.load(nmlInputStream, parseNode, parseEdge)
       for {
         parameters <- Box.fromOption((nmlData \ "parameters").headOption) ?~> Msg.Nml.parametersNotFound
         timestamp = parseTime(parameters \ "time")
         comments <- parseComments(nmlData \ "comments")
         branchPoints <- parseBranchPoints(nmlData \ "branchpoints", timestamp)
-        trees <- parseTrees(nmlData \ "thing", buildBranchPointMap(branchPoints), buildCommentMap(comments))
+        trees <- parseTrees(
+          nmlData \ "thing",
+          streamedTrees,
+          buildBranchPointMap(branchPoints),
+          buildCommentMap(comments)
+        )
         treeGroups <- extractTreeGroups(nmlData \ "groups")
         volumes = extractVolumes(nmlData \ "volume")
         _ <- Box.fromBool(volumes.length == volumes.map(_.name).distinct.length) ?~> Msg.Nml.duplicateVolumeLayerNames
@@ -341,10 +348,17 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
 
   private def parseTrees(
       treeNodes: NodeSeq,
+      streamedTrees: Seq[StreamedTreeElements],
       branchPoints: Map[Int, List[BranchPoint]],
       comments: Map[Int, List[Comment]]
-  ) =
-    Box.combined(treeNodes)(parseTree(_, branchPoints, comments)) ?~> Msg.Nml.invalidElements("tree")
+  ) = {
+    // NmlXmlLoader streams the nodes and edges of exactly the <thing> children of the document element, in order.
+    if (treeNodes.length != streamedTrees.length)
+      throw new IllegalStateException(s"Streamed ${streamedTrees.length} trees, but found ${treeNodes.length}")
+    Box.combined(treeNodes.zip(streamedTrees)) { case (treeNode, streamedTree) =>
+      parseTree(treeNode, streamedTree, branchPoints, comments)
+    } ?~> Msg.Nml.invalidElements("tree")
+  }
 
   @SuppressWarnings(Array("TraversableHead")) // We check that size == 1 before accessing head
   private def parseBoundingBoxes(boundingBoxNodes: NodeSeq): Seq[NamedBoundingBoxProto] =
@@ -638,16 +652,18 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
       } ?~> Msg.Nml.invalidNodeId(" branchpoint", getSingleAttribute(branchPoint, "id"))
     } ?~> Msg.Nml.invalidElements("branchpoint")
 
-  private def parseVec3Int(node: XMLNode) = {
-    val xText = getSingleAttribute(node, "x")
-    val yText = getSingleAttribute(node, "y")
-    val zText = getSingleAttribute(node, "z")
+  private def parseVec3Int(node: XMLNode): Option[Vec3Int] =
+    parseVec3Int(getSingleAttribute(node, "x"), getSingleAttribute(node, "y"), getSingleAttribute(node, "z"))
+
+  private def parseVec3Int(node: Attributes): Option[Vec3Int] =
+    parseVec3Int(getSingleAttribute(node, "x"), getSingleAttribute(node, "y"), getSingleAttribute(node, "z"))
+
+  private def parseVec3Int(xText: String, yText: String, zText: String): Option[Vec3Int] =
     for {
       x <- xText.toIntOpt.orElse(xText.toFloatOpt.map(math.round))
       y <- yText.toIntOpt.orElse(yText.toFloatOpt.map(math.round))
       z <- zText.toIntOpt.orElse(zText.toFloatOpt.map(math.round))
     } yield Vec3Int(x, y, z)
-  }
 
   private def parseRotationForParams(node: XMLNode) =
     for {
@@ -656,7 +672,7 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
       rotZ <- getSingleAttribute(node, "zRot").toDoubleOpt
     } yield Vec3Double(rotX, rotY, rotZ)
 
-  private def parseRotationForNode(node: XMLNode) =
+  private def parseRotationForNode(node: Attributes) =
     for {
       rotX <- getSingleAttribute(node, "rotX").toDoubleOpt
       rotY <- getSingleAttribute(node, "rotY").toDoubleOpt
@@ -692,6 +708,7 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
 
   private def parseTree(
       tree: XMLNode,
+      streamedTree: StreamedTreeElements,
       branchPoints: Map[Int, List[BranchPoint]],
       comments: Map[Int, List[Comment]]
   ): Box[Tree] = {
@@ -703,8 +720,8 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
       treeType = parseType(tree)
       groupId = parseGroupId(tree)
       isVisible = parseVisibility(tree, color)
-      nodes <- Box.combined(tree \ "nodes" \ "node")(parseNode) ?~> Msg.Nml.invalidTreeElements("nodes", id)
-      edges <- Box.combined(tree \ "edges" \ "edge")(parseEdge) ?~> Msg.Nml.invalidTreeElements("edges", id)
+      nodes <- streamedTree.nodes.combined ?~> Msg.Nml.invalidTreeElements("nodes", id)
+      edges <- streamedTree.edges.combined ?~> Msg.Nml.invalidTreeElements("edges", id)
       nodeIds = nodes.map(_.id)
       treeBranchPoints = nodeIds.flatMap(nodeId => branchPoints.getOrElse(nodeId, List()))
       treeComments = nodeIds.flatMap(nodeId => comments.getOrElse(nodeId, List()))
@@ -768,7 +785,11 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
   private def getSingleAttributeOpt(xmlNode: XMLNode, attribute: String): Option[String] =
     xmlNode.attribute(attribute).flatMap(_.headOption.map(_.text))
 
-  private def parseEdge(edge: XMLNode): Box[Edge] = {
+  // Nodes and edges are parsed from the SAX attributes while the NML is streamed, see NmlXmlLoader.
+  private def getSingleAttribute(attributes: Attributes, attribute: String): String =
+    Option(attributes.getValue(attribute)).getOrElse("")
+
+  private def parseEdge(edge: Attributes): Box[Edge] = {
     val sourceStr = getSingleAttribute(edge, "source")
     val targetStr = getSingleAttribute(edge, "target")
     for {
@@ -777,22 +798,22 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
     } yield Edge(source, target)
   }
 
-  private def parseViewport(node: XMLNode) =
+  private def parseViewport(node: Attributes) =
     getSingleAttribute(node, "inVp").toIntOpt.getOrElse(DEFAULT_VIEWPORT)
 
-  private def parseMag(node: XMLNode) =
+  private def parseMag(node: Attributes) =
     getSingleAttribute(node, "inMag").toIntOpt.getOrElse(DEFAULT_MAG)
 
-  private def parseBitDepth(node: XMLNode) =
+  private def parseBitDepth(node: Attributes) =
     getSingleAttribute(node, "bitDepth").toIntOpt.getOrElse(DEFAULT_BITDEPTH)
 
-  private def parseInterpolation(node: XMLNode) =
+  private def parseInterpolation(node: Attributes) =
     getSingleAttribute(node, "interpolation").toBooleanOpt.getOrElse(DEFAULT_INTERPOLATION)
 
-  private def parseTimestamp(node: XMLNode) =
+  private def parseTimestamp(node: Attributes) =
     getSingleAttribute(node, "time").toLongOpt.getOrElse(DEFAULT_TIMESTAMP)
 
-  private def parseNode(node: XMLNode): Box[Node] = {
+  private def parseNode(node: Attributes): Box[Node] = {
     val nodeIdText = getSingleAttribute(node, "id")
     for {
       id <- Box.fromOption(nodeIdText.toIntOpt) ?~> Msg.Nml.invalidNodeId("", nodeIdText)
@@ -831,5 +852,24 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
         }
       case _ => None
     }.toSeq
+
+  // Matches the XMLNode version above on the attributes scala-xml would build for the element: namespace declarations
+  // are no attributes, the key of a prefixed attribute is its local part, and the value is a scala.xml.Text.
+  // This runs for every node, so it skips the regex for the other attributes.
+  private def parseAdditionalCoordinateValues(node: Attributes): Seq[AdditionalCoordinateProto] = {
+    val additionalCoordinates = mutable.ListBuffer[AdditionalCoordinateProto]()
+    for (i <- 0 until node.getLength) {
+      val qname = node.getQName(i)
+      if (qname.contains(additionalCoordinatePrefix)) {
+        val (prefix, key) = Utility.splitName(qname)
+        key match {
+          case additionalCoordinateRegex(axisName) if !prefix.contains("xmlns") =>
+            additionalCoordinates += new AdditionalCoordinateProto(axisName, Text(node.getValue(i)).toString().toInt)
+          case _ => ()
+        }
+      }
+    }
+    additionalCoordinates.toList
+  }
 
 }

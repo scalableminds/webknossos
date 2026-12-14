@@ -2,6 +2,7 @@
 
 import subprocess
 import os
+import re
 import sys
 
 TEMPLATE = """### Added
@@ -28,15 +29,20 @@ TEMPLATE = """### Added
 
 
 def get_pr_number_from_gh():
+    """The PR of the current branch: mono-<number> for a monorepo PR, <number> for a webknossos PR."""
     try:
         result = subprocess.run(
-            ["gh", "pr", "view", "--json", "number", "--jq", ".number"],
+            ["gh", "pr", "view", "--json", "url", "--jq", ".url"],
             check=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
         )
-        return result.stdout.strip()
+        match = re.search(r"github\.com/scalableminds/(mono|webknossos)/pull/(\d+)", result.stdout)
+        if match is None:
+            print(f"⚠️  {result.stdout.strip()} is neither a monorepo nor a webknossos pull request.")
+            return None
+        return f"mono-{match[2]}" if match[1] == "mono" else match[2]
     except FileNotFoundError:
         print(
             "⚠️  GitHub CLI (`gh`) not found. You can install it from https://cli.github.com/"
@@ -52,10 +58,12 @@ def get_pr_number_from_gh():
 def main():
     pr_number = get_pr_number_from_gh()
     if not pr_number:
-        pr_number = input("Enter the pull request number: ").strip()
+        pr_number = input(
+            "Enter the pull request number (mono-<number> for a monorepo PR, <number> for a webknossos PR): "
+        ).strip()
 
-    if not pr_number.isdigit():
-        print("❌ Invalid PR number. Please use digits only.")
+    if not re.fullmatch(r"(mono-)?[1-9]\d*", pr_number):
+        print("❌ Invalid PR number. Please use mono-<number> or <number>.")
         sys.exit(1)
 
     output_dir = "unreleased_changes"

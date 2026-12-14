@@ -110,6 +110,19 @@ export type UpdateUserBoundingBoxVisibilityInVolumeTracingAction = ReturnType<
 >;
 export type UpdateBucketUpdateAction = ReturnType<typeof updateBucket>;
 export type UpdateBucketPartialUpdateAction = ReturnType<typeof updateBucketPartial>;
+export type InvalidateUpdateActionsFromVersionUpdateAction = ReturnType<
+  typeof invalidateUpdateActionsFromVersion
+>;
+export type RevalidateUpdateActionsFromVersionUpdateAction = ReturnType<
+  typeof revalidateUpdateActionsFromVersion
+>;
+// The update actions of undo and redo. They mark the update actions of an earlier version as
+// invalid or valid again, so they are called (invalidation and revalidation) markers for short. A
+// transaction with markers contains nothing else (see pushValidityMarkerTransaction), so that a
+// rejection by the server can be attributed to it.
+export type UpdateActionsValidityAction =
+  | InvalidateUpdateActionsFromVersionUpdateAction
+  | RevalidateUpdateActionsFromVersionUpdateAction;
 export type LEGACY_UpdateSegmentGroupsUpdateAction = ReturnType<typeof LEGACY_updateSegmentGroups>;
 export type UpdateSegmentGroupsExpandedStateUpdateAction = ReturnType<
   typeof updateSegmentGroupsExpandedState
@@ -138,11 +151,13 @@ export type UpdateBookmarkThumbnailUpdateAction = ReturnType<typeof updateBookma
 export type SplitAgglomerateUpdateAction = ReturnType<typeof splitAgglomerate>;
 export type MergeAgglomerateUpdateAction = ReturnType<typeof mergeAgglomerate>;
 
-// There are two types of UpdateActions. The ones that *need* to be in a separate transaction
-// group. And the ones that don't have this requirement.
+// There are three types of UpdateActions. The ones that *need* to be in a separate transaction
+// group, the undo/redo markers, which need a transaction with only markers, and the ones that
+// don't have such a requirement.
 export type UpdateAction =
   | UpdateActionWithoutIsolationRequirement
-  | UpdateActionWithIsolationRequirement;
+  | UpdateActionWithIsolationRequirement
+  | UpdateActionsValidityAction;
 
 type _ApplicableSkeletonUpdateAction =
   | UpdateTreeUpdateAction
@@ -232,6 +247,31 @@ export type ApplicableVolumeUpdateAction =
   | UpdateSegmentGroupVisibilityVolumeAction
   | UpdateUserBoundingBoxInVolumeTracingAction
   | UpdateSegmentGroupsExpandedStateUpdateAction;
+
+// See ApplicableSkeletonUpdateActionNamesHelper for why this helper dict exists.
+const ApplicableVolumeUpdateActionNamesHelper: Record<ApplicableVolumeUpdateAction["name"], true> =
+  {
+    updateLargestSegmentId: true,
+    updateVolumeBucketDataHasChanged: true,
+    updateSegmentPartial: true,
+    updateMetadataOfSegment: true,
+    upsertSegmentGroup: true,
+    deleteSegmentGroup: true,
+    createSegment: true,
+    mergeSegmentItems: true,
+    deleteSegment: true,
+    addUserBoundingBoxInVolumeTracing: true,
+    updateUserBoundingBoxInVolumeTracing: true,
+    deleteUserBoundingBoxInVolumeTracing: true,
+    updateSegmentGroupsExpandedState: true,
+    updateUserBoundingBoxVisibilityInVolumeTracing: true,
+    updateActiveSegmentId: true,
+    updateSegmentVisibility: true,
+    updateSegmentGroupVisibility: true,
+  };
+export const ApplicableVolumeUpdateActionNamesHelperNamesList = Object.keys(
+  ApplicableVolumeUpdateActionNamesHelper,
+);
 
 export type UpdateActionWithIsolationRequirement =
   | RevertToVersionUpdateAction
@@ -1036,6 +1076,74 @@ export function updateBucketPartial(
       voxelRunsBase64: runsBase64,
     },
   } as const;
+}
+
+// Undoes the segmentation changes (the updateBucketPartial actions) of exactly one earlier version
+// of this layer, keeping all later changes. Read the name as "the update actions from version v",
+// not "from v onwards". See design/volume_annotation_architecture.md §7.7.
+// While the version isn't known yet, the marker can refer to the edit's save queue transaction
+// instead (markedTransactionId, frontend only). The save queue resolves it when sending (see
+// resolveMarkedTransactions).
+export function invalidateUpdateActionsFromVersion(
+  invalidatedVersion: number | null,
+  actionTracingId: string,
+  markedTransactionId?: string,
+) {
+  return {
+    name: "invalidateUpdateActionsFromVersion",
+    value: {
+      actionTracingId,
+      invalidatedVersion: invalidatedVersion ?? UNRESOLVED_VERSION,
+      ...(markedTransactionId != null ? { markedTransactionId } : {}),
+    },
+  } as { name: "invalidateUpdateActionsFromVersion"; value: MarkerValue<"invalidatedVersion"> };
+}
+
+// Whether the action is an invalidateUpdateActionsFromVersion or revalidateUpdateActionsFromVersion
+// marker (see UpdateActionsValidityAction). They are sent in a request of their own (see sliceAppropriateBatchCount).
+export function isValidityMarker(action: { name: string }): action is UpdateActionsValidityAction {
+  return (
+    action.name === "invalidateUpdateActionsFromVersion" ||
+    action.name === "revalidateUpdateActionsFromVersion"
+  );
+}
+
+// Redoes the segmentation changes of exactly one earlier version of this layer, which were undone
+// by invalidateUpdateActionsFromVersion. For a version, the last of the two actions wins.
+export function revalidateUpdateActionsFromVersion(
+  revalidatedVersion: number | null,
+  actionTracingId: string,
+  markedTransactionId?: string,
+) {
+  return {
+    name: "revalidateUpdateActionsFromVersion",
+    value: {
+      actionTracingId,
+      revalidatedVersion: revalidatedVersion ?? UNRESOLVED_VERSION,
+      ...(markedTransactionId != null ? { markedTransactionId } : {}),
+    },
+  } as { name: "revalidateUpdateActionsFromVersion"; value: MarkerValue<"revalidatedVersion"> };
+}
+
+// The version of a marker that refers to a transaction (see markedTransactionId).
+export const UNRESOLVED_VERSION = -1;
+type MarkerValue<VersionKey extends string> = { actionTracingId: string } & {
+  [K in VersionKey]: number;
+} & {
+  // Frontend only: the save queue transaction of the marked edit, while its version is
+  // UNRESOLVED_VERSION. Never sent.
+  markedTransactionId?: string;
+};
+
+// The version a marker marks, or UNRESOLVED_VERSION.
+export function markedVersionOf(
+  action:
+    | InvalidateUpdateActionsFromVersionUpdateAction
+    | RevalidateUpdateActionsFromVersionUpdateAction,
+): number {
+  return action.name === "invalidateUpdateActionsFromVersion"
+    ? action.value.invalidatedVersion
+    : action.value.revalidatedVersion;
 }
 
 export function LEGACY_updateSegmentGroups(

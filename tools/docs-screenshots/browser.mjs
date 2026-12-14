@@ -61,15 +61,21 @@ export function withLightTheme(value) {
 
 export async function clickText(page, text, { exact = true } = {}) {
   // Resolve visible controls, not hidden tabs, nested labels, or text in menus
-  // that have already closed. Locator actions auto-wait for actionability.
+  // that have already closed. Locator actions auto-wait for actionability. Inactive sidebar
+  // tabs show only an icon, which carries the tab name; flexlayout also keeps off-screen
+  // copies of all tabs (tab_button_stamp) for measuring, which must not be clicked.
   const controls = page
     .getByRole("button", { name: text, exact })
     .or(page.getByRole("menuitem", { name: text, exact }))
     .or(page.getByRole("tab", { name: text, exact }))
     .or(page.getByRole("link", { name: text, exact }))
+    .or(page.locator(".flexlayout__tab_button").getByRole("img", { name: text, exact }))
     .filter({ visible: true });
+  const texts = page.getByText(text, { exact }).filter({ visible: true });
+  // Controls may render after the text matches (e.g. the sidebar tab bar), so wait for either.
+  await controls.or(texts).first().waitFor();
   if (await controls.count()) return controls.first().click();
-  return page.getByText(text, { exact }).filter({ visible: true }).first().click();
+  return texts.first().click();
 }
 
 export async function waitForViewer(page) {

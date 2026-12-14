@@ -163,6 +163,7 @@ export default function BoundingBoxTab() {
     toggleSelection,
   } = useBoundingBoxSelection(userBoundingBoxes);
 
+  const hasUserBoundingBoxes = userBoundingBoxes.length > 0;
   const isLayerSectionCollapsed =
     isLayerSectionCollapsedOverride ??
     userBoundingBoxes.length >= COLLAPSE_LAYER_SECTION_BBOX_THRESHOLD;
@@ -507,7 +508,13 @@ export default function BoundingBoxTab() {
       style={{
         minWidth: 300,
         height: "100%",
-        overflow: "hidden",
+        // The virtualized table sizes itself to the remaining space and scrolls internally. Clip
+        // (not hidden) so the tab isn't a scroll container: switching from the scrollable empty state
+        // drops any scroll offset, and focusing a clipped input can't scroll the toolbar out of view.
+        // Both axes must be clip, otherwise browsers compute clip as hidden.
+        // Without the table, the content has natural height, so let the tab scroll in short panes.
+        overflowX: hasUserBoundingBoxes ? "clip" : "hidden",
+        overflowY: hasUserBoundingBoxes ? "clip" : "auto",
         display: "flex",
         flexDirection: "column",
       }}
@@ -611,42 +618,43 @@ export default function BoundingBoxTab() {
         menu={menu}
         className={CONTEXT_MENU_CLASS}
       />
-      {/* Editable user bounding boxes. Hidden in view mode when there are none (nothing to add). */}
-      {userBoundingBoxes.length > 0 || !isViewMode ? (
+      {/* Editable user bounding boxes. The empty state never shrinks below its content, so it can't be
+      overlapped by the layer section in short panes; only the virtualized table needs AutoSizer.
+      Nothing is shown in view mode when there are none (nothing to add there). */}
+      {hasUserBoundingBoxes ? (
         <div style={{ flex: 1, minHeight: 0 }}>
           <AutoSizer defaultHeight={500}>
             {({ height, width }) => (
               <div style={{ height, width }}>
-                {userBoundingBoxes.length === 0 ? (
-                  <Flex justify="center">
-                    <Empty
-                      image={Empty.PRESENTED_IMAGE_SIMPLE}
-                      description="There are no bounding boxes yet. Add one with the + button, draw one with the bounding box tool, or generate several at once."
-                    />
-                  </Flex>
-                ) : (
-                  <Table
-                    ref={bboxTableRef}
-                    columns={userBoundingBoxColumns}
-                    dataSource={userBoundingBoxes}
-                    pagination={false}
-                    rowKey="id"
-                    showHeader={false}
-                    className="bounding-box-table"
-                    rowSelection={{
-                      selectedRowKeys,
-                      getCheckboxProps: () => ({ disabled: true }),
-                    }}
-                    virtual
-                    scroll={{ y: height - BBOX_TABLE_HEIGHT_SLACK }}
-                    onRow={getPropsForUserRow}
-                  />
-                )}
+                <Table
+                  ref={bboxTableRef}
+                  columns={userBoundingBoxColumns}
+                  dataSource={userBoundingBoxes}
+                  pagination={false}
+                  rowKey="id"
+                  showHeader={false}
+                  className="bounding-box-table"
+                  rowSelection={{
+                    selectedRowKeys,
+                    getCheckboxProps: () => ({ disabled: true }),
+                  }}
+                  virtual
+                  scroll={{ y: height - BBOX_TABLE_HEIGHT_SLACK }}
+                  onRow={getPropsForUserRow}
+                />
               </div>
             )}
           </AutoSizer>
         </div>
-      ) : null}
+      ) : isViewMode ? null : (
+        // Grow to keep the layer section at the bottom of tall panes, like the table does.
+        <Flex justify="center" style={{ flex: "1 0 auto" }}>
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="There are no bounding boxes yet. Add one with the + button, draw one with the bounding box tool, or generate several at once."
+          />
+        </Flex>
+      )}
       {/* Read-only bounding boxes of the dataset's layers. */}
       {layerBoundingBoxes.length > 0 ? (
         <Flex

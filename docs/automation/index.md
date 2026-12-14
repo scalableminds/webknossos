@@ -1,6 +1,6 @@
 # AI Automations and Jobs
 
-WEBKNOSSOS integrates several automated workflows that run in the background, ranging from automated segmentation and model training to 3D animations or data handling jobs. 
+WEBKNOSSOS integrates several automated workflows that run in the background, ranging from automated segmentation and model training to 3D animations and data conversion jobs.
 
 Continue reading on the following pages:
 

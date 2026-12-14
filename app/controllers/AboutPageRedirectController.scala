@@ -80,9 +80,10 @@ class AboutPageRedirectController @Inject() (
 
   private def renderThemeCss(multiUserOpt: Option[MultiUser]): String =
     multiUserOpt.map(_.selectedTheme) match {
-      case Some(Theme.dark)  => "<style>html { background: black }</style>"
-      case Some(Theme.light) => ""
-      case _                 =>
+      case Some(Theme.dark)      => "<style>html { background: black }</style>"
+      case Some(Theme.christmas) => "<style>html { background: #0b1d16 }</style>"
+      case Some(Theme.light)     => ""
+      case _                     =>
         "<style>@media (prefers-color-scheme: dark) { html { background: black } }</style>"
     }
 

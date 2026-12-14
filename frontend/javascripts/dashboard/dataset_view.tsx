@@ -8,7 +8,7 @@ import {
   SearchOutlined,
 } from "@ant-design/icons";
 import { useQuery } from "@tanstack/react-query";
-import { TOOLTIP_MESSAGES_AND_ICONS } from "admin/job/job_list_view";
+import { TOOLTIP_MESSAGES_AND_ICONS } from "admin/job/job_status_tooltips";
 import { PricingPlanEnum } from "admin/organization/pricing_plan_utils";
 import { getJobs } from "admin/rest_api";
 import {

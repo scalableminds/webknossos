@@ -119,7 +119,9 @@ class DashboardView extends PureComponent<PropsWithRouter, State> {
 
     this.state = {
       activeTabKey,
-      user: null,
+      // For the user's own dashboard, activeUser is already in Redux; render tabs immediately
+      // instead of blocking the entire dashboard behind pricingPlanStatus.
+      user: this.props.userId == null ? this.props.activeUser : null,
       organization: null,
       pricingPlanStatus: null,
     };
@@ -135,23 +137,32 @@ class DashboardView extends PureComponent<PropsWithRouter, State> {
         activeTabKey: this.props.initialTabKey,
       });
     }
+    if (this.props.userId == null && prevProps.activeUser !== this.props.activeUser) {
+      this.setState({
+        user: this.props.activeUser,
+      });
+    }
   }
 
   async fetchData(): Promise<void> {
-    const user =
-      this.props.userId != null
-        ? unwrapOrThrow(await getUser(this.props.userId))
-        : this.props.activeUser;
+    // For the own dashboard, state.user is kept in sync with activeUser by the constructor and
+    // componentDidUpdate. Don't overwrite it here with a possibly outdated snapshot.
+    const userPromise =
+      this.props.userId != null ? getUser(this.props.userId).then(unwrapOrThrow) : null;
 
     // Use a cached version of this route to avoid that a tab switch in the dashboard
     // causes a whole-page spinner. Since the different tabs are controlled by the
     // router, the DashboardView re-mounts.
-    const pricingPlanStatus = await cachedGetPricingPlanStatus();
+    const [user, pricingPlanStatus] = await Promise.all([
+      userPromise,
+      cachedGetPricingPlanStatus(),
+    ]);
 
-    this.setState({
-      user,
-      pricingPlanStatus,
-    });
+    if (user != null) {
+      this.setState({ user, pricingPlanStatus });
+    } else {
+      this.setState({ pricingPlanStatus });
+    }
   }
 
   uploadNmls = async (

@@ -1,7 +1,8 @@
 import update from "immutability-helper";
 import type { Point2, Rect, Viewport } from "viewer/constants";
 import { FlightViewport } from "viewer/constants";
-import { getTDViewportSize } from "viewer/model/accessors/view_mode_accessor";
+import { getValidZoomRangeForUser } from "viewer/model/accessors/flycam_accessor";
+import { getTDViewportSize, getTDViewZoom } from "viewer/model/accessors/view_mode_accessor";
 import type { Action } from "viewer/model/actions/actions";
 import { zoomReducer } from "viewer/model/reducers/flycam_reducer";
 import type { PartialCameraData, WebknossosState } from "viewer/store";
@@ -142,7 +143,24 @@ function zoomTDView(
   curHeight: number,
 ): WebknossosState {
   const camera = state.viewModeData.plane.tdCamera;
-  const factor = Math.pow(0.9, value);
+  // Don't zoom in further than the 2D viewports allow. Without this limit, the frustum
+  // shrinks indefinitely. With the perspective camera, this dollies the camera onto the
+  // orbit target, after which the rendered image no longer changes while the scalebar
+  // keeps shrinking.
+  const currentZoom = getTDViewZoom(state);
+  let factor = Math.pow(0.9, value);
+  if (!(currentZoom > 0 && Number.isFinite(currentZoom)) || Number.isNaN(factor)) {
+    // The camera or the 3D viewport has no size (e.g., not initialized yet or hidden),
+    // so the zoom limit can't be enforced.
+    return state;
+  }
+  const [minZoom] = getValidZoomRangeForUser(state);
+  // If the camera is already zoomed in beyond the limit (e.g., restored from a URL),
+  // only allow zooming out.
+  factor = Math.max(factor, Math.min(1, minZoom / currentZoom));
+  if (factor === 1 || !Number.isFinite(factor)) {
+    return state;
+  }
   const middleX = (camera.left + camera.right) / 2;
   const middleY = (camera.bottom + camera.top) / 2;
   const [width, height] = getTDViewportSize(state);

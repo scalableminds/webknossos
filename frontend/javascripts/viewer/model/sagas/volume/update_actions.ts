@@ -1081,14 +1081,22 @@ export function updateBucketPartial(
 // Undoes the segmentation changes (the updateBucketPartial actions) of exactly one earlier version
 // of this layer, keeping all later changes. Read the name as "the update actions from version v",
 // not "from v onwards". See design/volume_annotation_architecture.md §7.7.
+// While the version isn't known yet, the marker can refer to the edit's save queue transaction
+// instead (markedTransactionId, frontend only). The save queue resolves it when sending (see
+// resolveMarkedTransactions).
 export function invalidateUpdateActionsFromVersion(
-  invalidatedVersion: number,
+  invalidatedVersion: number | null,
   actionTracingId: string,
+  markedTransactionId?: string,
 ) {
   return {
     name: "invalidateUpdateActionsFromVersion",
-    value: { actionTracingId, invalidatedVersion },
-  } as const;
+    value: {
+      actionTracingId,
+      invalidatedVersion: invalidatedVersion ?? UNRESOLVED_VERSION,
+      ...(markedTransactionId != null ? { markedTransactionId } : {}),
+    },
+  } as { name: "invalidateUpdateActionsFromVersion"; value: MarkerValue<"invalidatedVersion"> };
 }
 
 // Whether the action is an invalidateUpdateActionsFromVersion or revalidateUpdateActionsFromVersion
@@ -1103,13 +1111,39 @@ export function isValidityMarker(action: { name: string }): action is UpdateActi
 // Redoes the segmentation changes of exactly one earlier version of this layer, which were undone
 // by invalidateUpdateActionsFromVersion. For a version, the last of the two actions wins.
 export function revalidateUpdateActionsFromVersion(
-  revalidatedVersion: number,
+  revalidatedVersion: number | null,
   actionTracingId: string,
+  markedTransactionId?: string,
 ) {
   return {
     name: "revalidateUpdateActionsFromVersion",
-    value: { actionTracingId, revalidatedVersion },
-  } as const;
+    value: {
+      actionTracingId,
+      revalidatedVersion: revalidatedVersion ?? UNRESOLVED_VERSION,
+      ...(markedTransactionId != null ? { markedTransactionId } : {}),
+    },
+  } as { name: "revalidateUpdateActionsFromVersion"; value: MarkerValue<"revalidatedVersion"> };
+}
+
+// The version of a marker that refers to a transaction (see markedTransactionId).
+export const UNRESOLVED_VERSION = -1;
+type MarkerValue<VersionKey extends string> = { actionTracingId: string } & {
+  [K in VersionKey]: number;
+} & {
+  // Frontend only: the save queue transaction of the marked edit, while its version is
+  // UNRESOLVED_VERSION. Never sent.
+  markedTransactionId?: string;
+};
+
+// The version a marker marks, or UNRESOLVED_VERSION.
+export function markedVersionOf(
+  action:
+    | InvalidateUpdateActionsFromVersionUpdateAction
+    | RevalidateUpdateActionsFromVersionUpdateAction,
+): number {
+  return action.name === "invalidateUpdateActionsFromVersion"
+    ? action.value.invalidatedVersion
+    : action.value.revalidatedVersion;
 }
 
 export function LEGACY_updateSegmentGroups(

@@ -33,6 +33,7 @@ import { editAnnotationLayerAction } from "viewer/model/actions/annotation_actio
 import {
   discardSaveQueueAction,
   finishForwardingUpdateActionsAction,
+  setVersionNumberAction,
   startForwardingUpdateActionsAction,
 } from "viewer/model/actions/save_actions";
 import { hasRootSagaCrashed } from "viewer/model/sagas/root_saga";
@@ -636,7 +637,8 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
               },
             },
           ],
-          1,
+          // A version the client doesn't have yet.
+          Store.getState().annotation.version + 1,
           areUnsavedChangesOfUser,
         );
       });
@@ -659,12 +661,14 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
       expect(unchangedVoxel).toBe(oldCellId);
     });
 
-    it<WebknossosTestContext>("applies the runs of the user's own unsaved updateBucketPartial to a loaded bucket", async (context) => {
-      const { changedVoxel, unchangedVoxel, oldCellId, newCellId } = await incorporatePartialUpdate(
+    it<WebknossosTestContext>("leaves the user's own unsaved updateBucketPartial to the journal, which has it since the edit", async (context) => {
+      const { changedVoxel, unchangedVoxel, oldCellId } = await incorporatePartialUpdate(
         context,
         true,
       );
-      expect(changedVoxel).toBe(newCellId);
+      // Re-applying it during rebasing changes nothing: the journal puts the user's unsaved
+      // edits on top when it refolds a bucket that got others' updates.
+      expect(changedVoxel).toBe(oldCellId);
       expect(unchangedVoxel).toBe(oldCellId);
     });
 
@@ -696,6 +700,9 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
         vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
           createBucketResponseFunction(layerNameToElementClass, oldCellId, 5),
         );
+        // The buckets are fetched at version 4, so their data may contain version 3, which the
+        // journal can't tell.
+        Store.dispatch(setVersionNumberAction(4));
         await api.data.reloadAllBuckets();
         expect(await api.data.getDataValue(layerName, affected)).toBe(oldCellId);
         expect(await api.data.getDataValue(layerName, unaffected)).toBe(oldCellId);
@@ -749,7 +756,7 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
       });
     }
 
-    it<WebknossosTestContext>("takes the buckets of the marked version from the incorporated batches if they contain it", async ({
+    it<WebknossosTestContext>("refolds a marked version among the incorporated batches locally, without requesting its update actions", async ({
       api,
       mocks,
     }) => {
@@ -809,10 +816,12 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
         );
       }).toPromise();
 
+      // The journal has v4's changes, so it reverts them without fetching the bucket again (the
+      // backend would answer with newCellId).
       expect(result?.success).toBe(true);
       expect(mocks.getUpdateActionLog).not.toHaveBeenCalled();
-      expect(await api.data.getDataValue(layerName, affected)).toBe(newCellId);
-      expect(await api.data.getDataValue(layerName, [5, 0, 0])).toBe(newCellId);
+      expect(await api.data.getDataValue(layerName, affected)).toBe(oldCellId);
+      expect(await api.data.getDataValue(layerName, [5, 0, 0])).toBe(oldCellId);
       expect(await api.data.getDataValue(layerName, unaffected)).toBe(oldCellId);
     });
 
@@ -844,11 +853,36 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
       expect(await api.data.getDataValue(layerName, [0, 0, 0])).toBe(oldCellId);
     });
 
+    it<WebknossosTestContext>("doesn't read the group of a version that loaded data can't contain", async ({
+      api,
+      mocks,
+    }) => {
+      const layerName = api.data.getVolumeTracingLayerIds()[0];
+      Store.dispatch(setVersionNumberAction(4));
+      await api.data.reloadAllBuckets();
+      // Loads the bucket.
+      await api.data.getDataValue(layerName, [0, 0, 0]);
+      mocks.getUpdateActionLog.mockClear();
+
+      // Version 5 is newer than all loaded data, and the journal has no entry of it.
+      const result = await incorporateActions(
+        [markerOf("invalidateUpdateActionsFromVersion", layerName, 5)],
+        6,
+      );
+
+      expect(result?.success).toBe(true);
+      expect(mocks.getUpdateActionLog).not.toHaveBeenCalled();
+    });
+
     it<WebknossosTestContext>("locks the session if the buckets of another user's undone version can't be read", async ({
       api,
       mocks,
     }) => {
       const layerName = api.data.getVolumeTracingLayerIds()[0];
+      Store.dispatch(setVersionNumberAction(4));
+      await api.data.reloadAllBuckets();
+      // Loads the bucket.
+      await api.data.getDataValue(layerName, [0, 0, 0]);
       vi.mocked(Toast.error).mockClear();
       // The log doesn't contain the version.
       mocks.getUpdateActionLog.mockImplementation(async () => ({ ok: true as const, value: [] }));

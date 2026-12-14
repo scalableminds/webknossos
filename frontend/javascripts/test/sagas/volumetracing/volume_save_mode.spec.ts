@@ -6,6 +6,7 @@ import {
   setupWebknossosForTestingWithRestrictions,
   type WebknossosTestContext,
 } from "test/helpers/apiHelpers";
+import { installFakeTracingstore } from "test/helpers/fake_tracingstore";
 import type { AnnotationCollaborationMode } from "types/api_types";
 import { WkDevFlags } from "viewer/api/wk_dev";
 import {
@@ -35,6 +36,13 @@ import { hasRootSagaCrashed } from "viewer/model/sagas/root_saga";
 import { decodeBucketDiff, voxelOffsetOf } from "viewer/model/volumetracing/core";
 import { Model, Store } from "viewer/singletons";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The volume journal tells edits apart by their save queue transaction, so these need distinct
+// ids (the global mock returns a constant one).
+vi.mock("libs/uid_generator", () => {
+  let nextUid = 0;
+  return { getUid: () => `uid-${nextUid++}` };
+});
 
 // Volume edits are saved as partial bucket updates in live collaboration, and as whole
 // buckets otherwise (see getVolumeSaveMode). In live collaboration, undo invalidates the
@@ -66,9 +74,14 @@ async function setup(
   } else {
     await setupWebknossosForTestingWithRestrictions(context, mode, true, false, "hybrid");
   }
-  vi.mocked(context.mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
-    createBucketResponseFunction({ [VOLUME_TRACING_ID]: "uint16", color: "uint8" }, 0, 0),
-  );
+  if (mode === "Concurrent") {
+    // Folds the saved partial updates, so that buckets fetched after a save contain them.
+    installFakeTracingstore(context);
+  } else {
+    vi.mocked(context.mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ [VOLUME_TRACING_ID]: "uint16", color: "uint8" }, 0, 0),
+    );
+  }
   await context.api.data.reloadAllBuckets();
   Store.dispatch(updateUserSettingAction("brushSize", 10));
   Store.dispatch(setPositionAction(position));
@@ -208,6 +221,8 @@ describe("Volume save mode", () => {
     expect(new Set(strokeVersions).size).toBe(1);
     const requestsBeforeUndo = context.receivedDataPerSaveRequest.length;
     await dispatchUndoAsync(Store.dispatch);
+    // The marker is saved with the next save.
+    await context.api.tracing.save();
     const sentAfterUndo = context.receivedDataPerSaveRequest
       .slice(requestsBeforeUndo)
       .flatMap((entries) => entries.flatMap((entry) => entry.actions));

@@ -15,6 +15,11 @@ export const SAVE_RETRY_WAITING_TIME = 2000;
 export const MAX_SAVE_RETRY_WAITING_TIME = 300000; // 5m
 
 export const UNDO_HISTORY_SIZE = 20;
+// How many saved transactions' versions are remembered (see SaveState.versionByTransactionId).
+// Edits more than 1000 versions old can't be undone anymore (the backend's limit, see
+// InvalidationRefoldPlanner.maxMarkerDistance), and each transaction takes at least one version,
+// so older ones aren't needed.
+export const MAX_REMEMBERED_TRANSACTION_VERSIONS = 1000;
 // Saving settings (and annotation properties) uses a more simplistic
 // configuration with a constant delay.
 export const SETTINGS_RETRY_OPTIONS: RetryOptions = {

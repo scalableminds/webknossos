@@ -37,11 +37,13 @@ import {
   setHasSegmentIndexAction,
   setMappingIsLockedAction,
 } from "viewer/model/actions/volumetracing_actions";
+import type { DataBucket } from "viewer/model/bucket_data_handling/bucket";
 import { globalPositionToBucketPositionWithMag } from "viewer/model/helpers/position_converter";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select, take } from "viewer/model/sagas/effect_generators";
-import { applyRun, decodeBucketDiffBase64 } from "viewer/model/volumetracing/core/bucket_diff";
-import type { SegmentBucketData } from "viewer/model/volumetracing/core/volume_annotation_types";
+import { markedVersionOf } from "viewer/model/sagas/volume/update_actions";
+import { decodeBucketDiffBase64 } from "viewer/model/volumetracing/core/bucket_diff";
+import { bucketKey as journalBucketKey } from "viewer/model/volumetracing/core/volume_journal";
 import { Model } from "viewer/singletons";
 import {
   splitAgglomeratesInMapping,
@@ -146,13 +148,23 @@ export function* tryToIncorporateActions(
   // in the store annotation. Also, it only needs to happen once (instead of
   // per action).
   const refreshLayerFunctionByTracing: Record<string, () => unknown> = {};
-  // Buckets whose backend content changed because another user undid or redid one of their
-  // earlier versions (see invalidateUpdateActionsFromVersion). They are fetched again once
-  // the annotation version includes the change.
+  // Buckets that got others' partial updates, or whose edits were undone or redone. They are
+  // refolded from their journal logs once all missing versions are incorporated, so that the
+  // user's unsaved changes stay on top (see VolumeJournal).
+  const bucketsToRefold: Set<DataBucket> = new Set();
+  // Layers whose journals got entries or markers.
+  const tracingsWithJournalChanges: Set<string> = new Set();
+  // Buckets whose data may contain a version another user undid or redid, which their journal
+  // logs can't tell (see invalidateUpdateActionsFromVersion). They are fetched again once the
+  // annotation version includes the change.
   const bucketsToRefetchByTracing: Map<string, BucketAddress[]> = new Map();
   function* finalize() {
-    for (const [tracingId, addresses] of bucketsToRefetchByTracing) {
-      Model.getCubeByLayerName(tracingId).discardBucketsForRefetch(addresses);
+    for (const bucket of bucketsToRefold) bucket.refoldFromJournal();
+    const version = yield* select((state) => state.annotation.version);
+    for (const tracingId of tracingsWithJournalChanges) {
+      const cube = Model.getCubeByLayerName(tracingId);
+      cube.refetchBuckets(bucketsToRefetchByTracing.get(tracingId) ?? []);
+      cube.trimJournal(version);
       const dataLayer = Model.getLayerByName(tracingId);
       refreshLayerFunctionByTracing[tracingId] = () => {
         dataLayer.layerRenderingManager.refresh();
@@ -240,20 +252,23 @@ export function* tryToIncorporateActions(
 
           const bucket = cube.getBucket(bucketAddress);
           if (action.name === "updateBucketPartial") {
+            // The user's own unsaved partial updates, re-applied during rebasing, are in the
+            // journal since the edit ended (see VolumeJournal.commitOpenWrites), i.e. before
+            // they were saved. Refolding the buckets that got others' updates puts them on top
+            // (see finalize).
+            if (areUnsavedChangesOfUser) break;
             // A bucket that isn't in the cube gets others' changes with its data. The user's
             // own unsaved ones keep their bucket in the cube until they are saved.
             if (bucket.type !== "data") break;
-            const runs = decodeBucketDiffBase64(action.value.voxelRunsBase64);
-            // Applied to the data, or kept until it arrives (see
-            // DataBucket.applyPartialChange). As runs are absolute writes, applying others'
-            // runs first and then re-applying the user's unsaved ones (see rebasing_sagas.ts)
-            // yields the backend's state after the user's pending save. Where both wrote the
-            // same voxels, the user's values win. Partial updates never evict a bucket: that
-            // wouldn't stop a request in flight, whose response would land in the bucket
-            // created anew.
-            bucket.applyPartialChange((data) => {
-              for (const run of runs) applyRun(data as SegmentBucketData, run);
-            });
+            // Recorded in the journal: applied to the data in finalize, or folded onto it
+            // when it arrives. Partial updates never evict a bucket: that wouldn't stop a
+            // request in flight, whose response would land in the bucket created anew.
+            bucket.incorporatePartialUpdate(
+              actionBatch.version,
+              decodeBucketDiffBase64(action.value.voxelRunsBase64),
+            );
+            bucketsToRefold.add(bucket);
+            tracingsWithJournalChanges.add(value.actionTracingId);
             break;
           }
           // Otherwise, drop the local cache and force a re-fetch. A bucket that is
@@ -533,20 +548,44 @@ export function* tryToIncorporateActions(
         case "invalidateUpdateActionsFromVersion":
         case "revalidateUpdateActionsFromVersion": {
           if (areUnsavedChangesOfUser) {
-            // The user's own pending undo or redo, re-applied during rebasing. The backend
-            // re-folds the affected buckets when it is saved, and the undo saga fetches them
-            // again afterwards.
+            // The user's own pending undo or redo, re-applied during rebasing. The journal has
+            // it already (see VolumeJournal.addUnsavedMarker). Once it is saved, the undo saga
+            // fetches the buckets again that the journal can't refold (see
+            // refetchWhatTheJournalCantRefold).
             break;
           }
           // Another user undid or redid one of their earlier versions (or the user did, in
-          // another tab). The backend re-folded the buckets that version touched, which
-          // can't be done locally without the content before that version. So they are
-          // fetched again.
+          // another tab). Buckets whose journal logs have entries of that version are
+          // refolded locally (see finalize).
           const { actionTracingId } = action.value;
-          const markedVersion =
-            action.name === "invalidateUpdateActionsFromVersion"
-              ? action.value.invalidatedVersion
-              : action.value.revalidatedVersion;
+          const markedVersion = markedVersionOf(action);
+          const cube = Model.getCubeByLayerName(actionTracingId);
+          const journal = cube.getJournal();
+          const edit = journal.editForVersion(markedVersion);
+          const refoldableAddresses = journal.addIncorporatedMarker(
+            markedVersion,
+            actionBatch.version,
+            action.name === "invalidateUpdateActionsFromVersion",
+          );
+          for (const address of refoldableAddresses) {
+            const bucket = cube.getBucket(address);
+            if (bucket.type === "data") bucketsToRefold.add(bucket);
+          }
+          tracingsWithJournalChanges.add(actionTracingId);
+          // Other loaded buckets may contain the version, too, if their data was fetched (or
+          // their log started) at or after it. Only the version's group tells whether it
+          // touched them. Their data has to be fetched again. The responses of requests in
+          // flight are checked once they arrive (see VolumeJournal.predatesSavedMarker).
+          const unknown = cube.buckets.filter((bucket) => {
+            if (!bucket.hasData() || !bucket.hasBackendData()) return false;
+            if (journal.hasEntryOf(bucket.zoomedAddress, edit)) return false;
+            const dataVersion =
+              journal.baseVersion(bucket.zoomedAddress) ??
+              bucket.fetchedVersion ??
+              Number.POSITIVE_INFINITY;
+            return dataVersion >= markedVersion;
+          });
+          if (unknown.length === 0) break;
           const addresses = yield* call(
             getBucketAddressesOfVersion,
             actionTracingId,
@@ -569,9 +608,12 @@ export function* tryToIncorporateActions(
               details: { markedVersion },
             });
           }
+          const touched = new Set(addresses.map((address) => journalBucketKey(address)));
           bucketsToRefetchByTracing.set(actionTracingId, [
             ...(bucketsToRefetchByTracing.get(actionTracingId) ?? []),
-            ...addresses,
+            ...unknown
+              .map((bucket) => bucket.zoomedAddress)
+              .filter((address) => touched.has(journalBucketKey(address))),
           ]);
           break;
         }

@@ -257,14 +257,18 @@ export const dispatchEnsureTracingsWereDiffedToSaveQueueAction = async (
   }
 };
 
+// `onFailure` is called if syncing fails (see watchForNewerAnnotationVersion). Without it, the
+// request isn't settled then, as the user is asked to reload anyway.
 export const ensureHasNewestVersionAction = (
   callback: () => void,
   operationContext?: OperationContext,
+  onFailure?: () => void,
 ) =>
   ({
     type: "ENSURE_HAS_NEWEST_VERSION",
     callback,
     operationContext,
+    onFailure,
   }) as const;
 
 export const dispatchEnsureHasNewestVersionAsync = async (
@@ -275,6 +279,23 @@ export const dispatchEnsureHasNewestVersionAsync = async (
   const action = ensureHasNewestVersionAction(() => readyDeferred.resolve(null), operationContext);
   dispatch(action);
   await readyDeferred.promise();
+};
+
+// Like dispatchEnsureHasNewestVersionAsync, but resolves to false if syncing fails, instead of
+// never resolving.
+export const tryToEnsureHasNewestVersionAsync = async (
+  dispatch: Dispatch<any>,
+  operationContext?: OperationContext,
+): Promise<boolean> => {
+  const readyDeferred = new Deferred<boolean, unknown>();
+  dispatch(
+    ensureHasNewestVersionAction(
+      () => readyDeferred.resolve(true),
+      operationContext,
+      () => readyDeferred.resolve(false),
+    ),
+  );
+  return await readyDeferred.promise();
 };
 
 export const setIsMutexAcquiredAction = (isMutexAcquired: boolean) =>

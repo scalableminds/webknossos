@@ -30,7 +30,7 @@ vi.mock("viewer/model/bucket_data_handling/wkstore_adapter", function () {
   };
 });
 
-vi.mock("viewer/store", function () {
+vi.mock("viewer/store", () => {
   return {
     default: {
       getState: () => ({
@@ -51,6 +51,12 @@ vi.mock("viewer/store", function () {
         },
         datasetConfiguration: {
           renderMissingDataBlack: true,
+        },
+        annotation: {
+          version: 0,
+        },
+        save: {
+          queue: [],
         },
       }),
       dispatch: vi.fn(),
@@ -100,6 +106,7 @@ function createMockedCubeAndQueue(
     },
     shouldEagerlyMaintainUsedValueSet: () => false,
     getEffectiveBucketVoxelCount: () => options.effectiveBucketVoxelCount ?? 32 ** 3,
+    getJournalIfExists: () => null,
     usesTRecycling: options.usesTRecycling ?? false,
     additionalAxes: options.additionalAxes ?? ({} as AdditionalAxesMock),
     // Will be set later:

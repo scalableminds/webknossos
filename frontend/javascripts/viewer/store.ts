@@ -581,6 +581,9 @@ export type SaveState = {
   readonly mutexState: AnnotationMutexInformation;
   readonly rebaseRelevantServerAnnotationState: RebaseRelevantAnnotationState;
   readonly proofreadingPostProcessingInfo: ProofreadingPostProcessingInfo | undefined | null;
+  // The versions recently saved transactions got (see notifyAboutSavedTransactionsAction),
+  // at most MAX_REMEMBERED_TRANSACTION_VERSIONS. Undo/redo markers refer to edits by version.
+  readonly versionByTransactionId: Readonly<Record<string, number>>;
 };
 export type Flycam = {
   readonly zoomStep: number;

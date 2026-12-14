@@ -180,6 +180,10 @@ object VolumeTracingBucketHelper extends ReversionHelper {
   def revertedAsEmpty(bucketBoxes: Seq[Box[Array[Byte]]]): Seq[Box[Array[Byte]]] =
     bucketBoxes.map(_.flatMap(bytes => if (isRevertedElement(bytes)) Empty else Full(bytes)))
 
+  // Buckets per fallback data request to the datastore (64 MiB for uint64 buckets of 256 KiB). Bounds the memory
+  // that a request's flat response and its split copy need, the datastore loads the buckets of one request in parallel.
+  val fallbackRequestChunkSize = 256
+
   // Replaces the Empty boxes, in order, by the fallback boxes. Expects one fallback box per Empty box.
   def fillEmptyWithFallback(
       bucketBoxes: Seq[Box[Array[Byte]]],
@@ -283,20 +287,34 @@ trait VolumeTracingBucketHelper
             additionalCoordinates = bucketPosition.additionalCoordinates
           )
         }
-        (fallbackDataFlat, fallbackEmptyBucketIndices, fallbackFailureBucketIndices) <- volumeLayer.volumeTracingService
-          .getFallbackBucketsFromDataStore(remoteFallbackLayer, dataRequests)
-        _ <- Fox.fromBool(fallbackFailureBucketIndices.isEmpty) ?~> Msg.Annotation.Volume.fallbackDataLoadingFailed
-        bucketBoxesFromDataStore <- splitIntoBuckets(
-          dataRequests.length,
-          fallbackDataFlat,
-          fallbackEmptyBucketIndices.toSet,
-          volumeLayer.expectedUncompressedBucketSize
-        ).toFox ?~> Msg.Annotation.Volume.fallbackDataSplitFailed
+        // Requested in chunks, so that only one chunk's flat response and its split copy are in memory at a time.
+        bucketBoxesFromDataStore <- Fox.serialCombined(
+          dataRequests.grouped(VolumeTracingBucketHelper.fallbackRequestChunkSize)
+        )(dataRequestsChunk => getFallbackBucketsChunk(volumeLayer, remoteFallbackLayer, dataRequestsChunk))
+        bucketBoxesFromDataStoreFlat = bucketBoxesFromDataStore.flatten
         _ <- Fox.fromBool(
-          bucketBoxesFromDataStore.length == indicesWhereEmpty.length
+          bucketBoxesFromDataStoreFlat.length == indicesWhereEmpty.length
         ) ?~> Msg.Annotation.Volume.fallbackDataLengthMismatch
-      } yield VolumeTracingBucketHelper.fillEmptyWithFallback(bucketBoxesFromFossil, bucketBoxesFromDataStore)
+      } yield VolumeTracingBucketHelper.fillEmptyWithFallback(bucketBoxesFromFossil, bucketBoxesFromDataStoreFlat)
     }
+
+  private def getFallbackBucketsChunk(
+      volumeLayer: VolumeTracingLayer,
+      remoteFallbackLayer: RemoteFallbackLayer,
+      dataRequests: Seq[WebknossosDataRequest]
+  )(using ec: ExecutionContext, tc: TokenContext): Fox[Seq[Box[Array[Byte]]]] =
+    for {
+      (fallbackDataFlat, fallbackEmptyBucketIndices, fallbackFailureBucketIndices) <- volumeLayer.volumeTracingService
+        .getFallbackBucketsFromDataStore(remoteFallbackLayer, dataRequests)
+      _ <- Fox.fromBool(fallbackFailureBucketIndices.isEmpty) ?~> Msg.Annotation.Volume.fallbackDataLoadingFailed
+      bucketBoxes <- splitIntoBuckets(
+        dataRequests.length,
+        fallbackDataFlat,
+        fallbackEmptyBucketIndices.toSet,
+        volumeLayer.expectedUncompressedBucketSize
+      ).toFox ?~> Msg.Annotation.Volume.fallbackDataSplitFailed
+      _ <- Fox.fromBool(bucketBoxes.length == dataRequests.length) ?~> Msg.Annotation.Volume.fallbackDataLengthMismatch
+    } yield bucketBoxes
 
   private def splitIntoBuckets(
       expectedBucketCount: Int,

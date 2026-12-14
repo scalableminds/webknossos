@@ -236,6 +236,7 @@ const defaultState: WebknossosState = {
       isRebasingOrForwarding: false,
     },
     proofreadingPostProcessingInfo: null,
+    versionByTransactionId: {},
   },
   flycam: {
     zoomStep: 1.3,

@@ -33,6 +33,8 @@ import {
   type PushSaveQueueTransaction,
   pushValidityMarkerTransaction,
   type RedoAction,
+  saveNowAction,
+  tryToEnsureHasNewestVersionAsync,
   type UndoAction,
 } from "viewer/model/actions/save_actions";
 import type { SkeletonTracingAction } from "viewer/model/actions/skeletontracing_actions";
@@ -61,11 +63,12 @@ import {
   type OperationContext,
 } from "viewer/model/sagas/operation_context_saga";
 import { UNDO_HISTORY_SIZE } from "viewer/model/sagas/saving/save_saga_constants";
+import { getTimeOfLastVersionCheck } from "viewer/model/sagas/saving/version_poll_saga";
 import {
   invalidateUpdateActionsFromVersion,
   revalidateUpdateActionsFromVersion,
 } from "viewer/model/sagas/volume/update_actions";
-import { Model } from "viewer/singletons";
+import { Model, Store } from "viewer/singletons";
 import type {
   SegmentGroup,
   SegmentMap,
@@ -100,18 +103,17 @@ type VolumeUndoState = {
   };
 };
 // A volume edit in live collaboration, where edits are saved as partial bucket updates (see
-// getVolumeSaveMode). It is undone and redone on the backend, by invalidating or revalidating the
-// versions that hold its partial updates (see invalidateUpdateActionsFromVersion). Edits that
-// others (or the user) made afterwards are kept. The same entry serves undo and redo.
+// getVolumeSaveMode). It is undone and redone locally, by refolding its buckets from the journal
+// (see VolumeJournal), and on the backend, by invalidating or revalidating the versions that hold
+// its partial updates (see invalidateUpdateActionsFromVersion). Edits that others (or the user)
+// made afterwards are kept. The same entry serves undo and redo.
 type VolumePartialUndoState = {
   type: "volume_partial";
   data: {
     tracingId: string;
     // The save queue transactions with the edit's partial bucket updates. Each is saved as one
     // version.
-    transactionIds: string[];
-    // The buckets (of all mags) that the partial updates address.
-    bucketAddresses: BucketAddress[];
+    transactions: PartialUpdatesTransaction[];
   };
 };
 type BoundingBoxUndoState = {
@@ -133,32 +135,35 @@ type UndoState =
   | BoundingBoxUndoState
   | BookmarkUndoState
   | WarnUndoState;
-// A pending volume edit's save queue transaction with partial bucket updates.
-// What the save queue reported about saved and rejected transactions (see undo saga).
-type SavedTransactions = {
-  // null until saved.
-  versionByTransactionId: Map<string, number | null>;
-  // Undo/redo markers the server rejected (see notifyAboutRejectedTransactionsAction).
-  rejectedTransactionIds: Set<string>;
-};
+// A volume edit's save queue transaction with partial bucket updates, and the buckets (of all
+// mags) they address.
 type PartialUpdatesTransaction = {
   transactionId: string;
   bucketAddresses: BucketAddress[];
 };
+// An undo or redo whose marker isn't saved yet (see applyVolumePartialUndoState).
+type PendingMarker = {
+  undoState: VolumePartialUndoState;
+  // The stack the entry was moved to. It is removed from there if the marker is rejected.
+  stack: Array<UndoState>;
+};
 
 // How far back (in versions) an edit may be undone or redone in live collaboration. The backend
-// rejects more than 1000 (InvalidationRefoldPlanner.maxMarkerDistance). Less, because
-// others' versions may be added while the undo is saved.
+// rejects more than 1000 (InvalidationRefoldPlanner.maxMarkerDistance). Less, because the
+// known annotation version may be behind (see MAX_AGE_OF_VERSION_CHECK_FOR_UNDO_IN_MS), and
+// others' versions may be added until the marker is saved.
 const MAX_UNDO_DISTANCE_IN_VERSIONS = 900;
-// How many saved versions of partial update transactions are remembered. Edits more than 1000
-// versions old can't be undone anymore (see above), and each transaction takes at least one
-// version, so older ones aren't needed.
-const MAX_REMEMBERED_TRANSACTION_VERSIONS = 1000;
+// How long ago newer annotation versions may have been checked for, so that the distance check
+// above can rely on the known version. Otherwise, the annotation is synced first. Polling usually
+// happens every 10 seconds in live collaboration (see VERSION_POLL_INTERVAL_COLLAB), but not in
+// a throttled background tab or while the computer sleeps.
+const MAX_AGE_OF_VERSION_CHECK_FOR_UNDO_IN_MS = 2 * 60 * 1000;
 
 function isPartialBucketUpdatesTransaction(action: Action): action is PushSaveQueueTransaction {
   return (
     action.type === "PUSH_SAVE_QUEUE_TRANSACTION" &&
-    action.items.some((item) => item.name === "updateBucketPartial")
+    action.items.length > 0 &&
+    action.items.every((item) => item.name === "updateBucketPartial")
   );
 }
 type RelevantActionsForUndoRedo = {
@@ -337,22 +342,18 @@ function* manageUndoStates(): Saga<never> {
     return true;
   }
 
-  // The versions that partial update transactions were saved at (see VolumePartialUndoState),
-  // and the undo/redo markers the server rejected. Maintained outside of the channel below,
-  // because undo and redo wait for saving.
-  const savedTransactions: SavedTransactions = {
-    versionByTransactionId: new Map(),
-    rejectedTransactionIds: new Set(),
-  };
-  const { versionByTransactionId, rejectedTransactionIds } = savedTransactions;
+  // Undos and redos whose markers aren't saved yet, by the markers' save queue transaction.
+  // Settled outside of the channel below, which may be busy with other actions meanwhile.
+  const pendingMarkers: Map<string, PendingMarker> = new Map();
   yield* fork(function* () {
     yield* takeEvery(
       "NOTIFY_ABOUT_SAVED_TRANSACTIONS",
       ({ versionByTransactionId: savedVersions }: NotifyAboutSavedTransactionsAction) => {
-        for (const [transactionId, version] of savedVersions) {
-          if (versionByTransactionId.has(transactionId)) {
-            versionByTransactionId.set(transactionId, version);
-          }
+        for (const transactionId of savedVersions.keys()) {
+          const pendingMarker = pendingMarkers.get(transactionId);
+          if (pendingMarker == null) continue;
+          pendingMarkers.delete(transactionId);
+          refetchWhatTheJournalCantRefold(pendingMarker.undoState);
         }
       },
     );
@@ -362,19 +363,18 @@ function* manageUndoStates(): Saga<never> {
       "NOTIFY_ABOUT_REJECTED_TRANSACTIONS",
       ({ transactionIds }: NotifyAboutRejectedTransactionsAction) => {
         for (const transactionId of transactionIds) {
-          rejectedTransactionIds.add(transactionId);
+          const pendingMarker = pendingMarkers.get(transactionId);
+          if (pendingMarker == null) continue;
+          pendingMarkers.delete(transactionId);
+          // The save queue reverted the marker in the journal (see dropRejectedMarkers). A
+          // rejection won't go away by retrying, so the entry is dropped.
+          const index = pendingMarker.stack.lastIndexOf(pendingMarker.undoState);
+          if (index !== -1) pendingMarker.stack.splice(index, 1);
+          Toast.warning(messages["undo.volume_edit_rejected_in_live_collab"]);
         }
       },
     );
   });
-  function rememberTransaction(transactionId: string) {
-    versionByTransactionId.set(transactionId, null);
-    if (versionByTransactionId.size > MAX_REMEMBERED_TRANSACTION_VERSIONS) {
-      // Maps iterate in insertion order, so this is the oldest one.
-      const oldest = versionByTransactionId.keys().next().value;
-      if (oldest != null) versionByTransactionId.delete(oldest);
-    }
-  }
 
   const channel: Channel<Action> = yield* actionChannel([
     isPartialBucketUpdatesTransaction,
@@ -480,8 +480,8 @@ function* manageUndoStates(): Saga<never> {
               prevUserBoundingBoxes,
               prevBookmarks,
               "undo",
+              pendingMarkers,
               ctx,
-              savedTransactions,
             );
 
             // Since the current segments map changed, we need to update our reference to it.
@@ -517,8 +517,8 @@ function* manageUndoStates(): Saga<never> {
             prevUserBoundingBoxes,
             prevBookmarks,
             "redo",
+            pendingMarkers,
             ctx,
-            savedTransactions,
           );
 
           // See undo branch for an explanation.
@@ -547,7 +547,6 @@ function* manageUndoStates(): Saga<never> {
             : null;
         if (volumeInfo != null) {
           shouldClearRedoState = true;
-          rememberTransaction(partialBucketUpdatesAction.transactionId);
           volumeInfo.currentPartialUpdatesTransactions.push({
             transactionId: partialBucketUpdatesAction.transactionId,
             bucketAddresses: partialBucketUpdatesAction.items.flatMap((item) =>
@@ -605,11 +604,7 @@ function* manageUndoStates(): Saga<never> {
           if (transactions.length > 0) {
             undoStack.push({
               type: "volume_partial",
-              data: {
-                tracingId: activeVolumeTracing.tracingId,
-                transactionIds: transactions.map(({ transactionId }) => transactionId),
-                bucketAddresses: transactions.flatMap(({ bucketAddresses }) => bucketAddresses),
-              },
+              data: { tracingId: activeVolumeTracing.tracingId, transactions },
             });
           }
         } else {
@@ -845,8 +840,8 @@ function* applyStateOfStack(
   prevUserBoundingBoxes: Array<UserBoundingBox> | null | undefined,
   prevBookmarks: Array<APIAnnotationBookmark>,
   direction: "undo" | "redo",
+  pendingMarkers: Map<string, PendingMarker>,
   operationContext: OperationContext,
-  savedTransactions: SavedTransactions,
 ): Saga<void> {
   if (sourceStack.length <= 0) {
     const warningMessage =
@@ -876,24 +871,17 @@ function* applyStateOfStack(
       sourceStack.push(stateToRestore);
       return;
     }
-    const progressCallback = createProgressCallback({
-      pauseDelay: 100,
-      successMessageDelay: 2000,
-    });
-    const { hideFn } = yield* call(progressCallback, false, `Performing ${direction}...`);
-    const result = yield* call(
-      applyVolumePartialUndoState,
-      stateToRestore,
-      direction,
-      operationContext,
-      savedTransactions,
-    );
-    if (result === "applied") {
+    if (!(yield* call(ensureRecentAnnotationVersion, operationContext))) {
+      // Syncing failed. That isn't recovered from, so the user is asked to reload. The entry is
+      // kept anyway.
+      Toast.warning(messages["undo.volume_edit_sync_failed_in_live_collab"]);
+      sourceStack.push(stateToRestore);
+      return;
+    }
+    const markerTransactionId = yield* call(applyVolumePartialUndoState, stateToRestore, direction);
+    if (markerTransactionId != null) {
       stackToPushTo.push(stateToRestore);
-      yield* call(progressCallback, true, `Finished ${direction}...`);
-    } else {
-      // A warning explains why.
-      hideFn();
+      pendingMarkers.set(markerTransactionId, { undoState: stateToRestore, stack: stackToPushTo });
     }
   } else if (stateToRestore.type === "skeleton") {
     if (prevSkeletonUndoData != null) {
@@ -949,65 +937,141 @@ function* applyStateOfStack(
   }
 }
 
+// Syncs the annotation if newer versions weren't checked for recently (see
+// MAX_AGE_OF_VERSION_CHECK_FOR_UNDO_IN_MS). False if syncing failed.
+function* ensureRecentAnnotationVersion(operationContext: OperationContext): Saga<boolean> {
+  if (Date.now() - getTimeOfLastVersionCheck() <= MAX_AGE_OF_VERSION_CHECK_FOR_UNDO_IN_MS) {
+    return true;
+  }
+  return yield* call(tryToEnsureHasNewestVersionAsync, Store.dispatch, operationContext);
+}
+
 /*
- * Undoes or redoes a volume edit made in live collaboration: saves the edit (so that the versions
- * of its partial updates are known), then saves the invalidation or revalidation of these
- * versions, and fetches the affected buckets again, which the backend re-folded. "dropped": the
- * edit can't be undone or redone anymore, e.g. because the server rejected the marker.
+ * Undoes or redoes a volume edit made in live collaboration, without waiting for the backend:
+ * refolds the buckets whose journal logs have the edit's entries (see VolumeJournal), and
+ * enqueues the invalidation or revalidation of the edit's versions. A marker for an edit that
+ * isn't saved yet refers to its transaction, which the save queue resolves to the version when
+ * sending. Returns the marker's transaction id, or null if the edit can't be undone or redone
+ * anymore (with a warning).
  */
 function* applyVolumePartialUndoState(
   undoState: VolumePartialUndoState,
   direction: "undo" | "redo",
-  operationContext: OperationContext,
-  { versionByTransactionId, rejectedTransactionIds }: SavedTransactions,
-): Saga<"applied" | "dropped"> {
-  const { tracingId, transactionIds, bucketAddresses } = undoState.data;
+): Saga<string | null> {
+  const { tracingId, transactions } = undoState.data;
   const volumeTracing = yield* select((state) =>
     getVolumeTracings(state.annotation).find((tracing) => tracing.tracingId === tracingId),
   );
   if (volumeTracing == null || volumeTracing.hasEditableMapping) {
     // The backend can't re-fold a layer with an editable mapping.
     Toast.warning(messages["undo.volume_edit_not_undoable_in_live_collab"]);
-    return "dropped";
+    return null;
   }
 
-  yield* call([Model, Model.ensureSavedState], operationContext);
-  const versions = transactionIds.map((transactionId) => versionByTransactionId.get(transactionId));
-  if (versions.some((version) => version == null)) {
+  const savedVersions = yield* select((state) => state.save.versionByTransactionId);
+  const saveQueue = yield* select((state) => state.save.queue);
+  const transactionInfos = transactions.map(({ transactionId }) => ({
+    transactionId,
+    version: savedVersions[transactionId] ?? null,
+    isUnsaved: saveQueue.some((entry) => entry.transactionId === transactionId),
+  }));
+  if (transactionInfos.some(({ version, isUnsaved }) => version == null && !isUnsaved)) {
+    // Neither saved recently nor still unsaved, which shouldn't happen.
     Toast.warning(messages["undo.volume_edit_not_undoable_in_live_collab"]);
-    return "dropped";
+    return null;
   }
-  // Each transaction is saved as a version of its own, but a version must not be marked twice.
-  const savedVersions = [...new Set(versions as number[])];
-  if (savedVersions.length === 0) {
-    return "applied";
-  }
-  const currentVersion = yield* select((state) => state.annotation.version);
-  if (currentVersion + 1 - Math.min(...savedVersions) > MAX_UNDO_DISTANCE_IN_VERSIONS) {
-    Toast.warning(messages["undo.volume_edit_too_old_in_live_collab"]);
-    return "dropped";
-  }
-
-  const markerTransaction = pushValidityMarkerTransaction(
-    savedVersions.map((version) =>
-      direction === "undo"
-        ? invalidateUpdateActionsFromVersion(version, tracingId)
-        : revalidateUpdateActionsFromVersion(version, tracingId),
-    ),
+  const knownVersions = transactionInfos.flatMap(({ version }) =>
+    version != null ? [version] : [],
   );
-  yield* put(markerTransaction);
-  yield* call([Model, Model.ensureSavedState], operationContext);
-  if (rejectedTransactionIds.delete(markerTransaction.transactionId)) {
-    // Nothing changed, neither on the server nor locally. A rejection won't go away by retrying.
-    Toast.warning(messages["undo.volume_edit_rejected_in_live_collab"]);
-    return "dropped";
+  const currentVersion = yield* select((state) => state.annotation.version);
+  if (
+    knownVersions.length > 0 &&
+    currentVersion + 1 - Math.min(...knownVersions) > MAX_UNDO_DISTANCE_IN_VERSIONS
+  ) {
+    Toast.warning(messages["undo.volume_edit_too_old_in_live_collab"]);
+    return null;
   }
 
-  // The annotation version now includes the change, so the buckets are fetched with it.
-  const segmentationLayer = Model.getSegmentationTracingLayer(tracingId);
-  segmentationLayer.cube.discardBucketsForRefetch(bucketAddresses);
-  segmentationLayer.layerRenderingManager.refresh();
-  return "applied";
+  const { cube } = Model.getSegmentationTracingLayer(tracingId);
+  const journal = cube.getJournal();
+  // The journal knows the user's edits by their transaction, saved or not (see
+  // VolumeJournal.commitOpenWrites), until they are trimmed. That only happens beyond the
+  // horizon, which the distance check above rules out. Should an edit be missing anyway, the
+  // marker is still saved, and its buckets are fetched again afterwards (see
+  // refetchWhatTheJournalCantRefold).
+  const edits = transactionInfos.flatMap(({ transactionId }) => {
+    const edit = journal.editForTransaction(transactionId);
+    return edit != null ? [edit] : [];
+  });
+  const markerTransaction = pushValidityMarkerTransaction(
+    transactionInfos.map(({ transactionId, version }) => {
+      // The transaction is only needed while the version is unknown, i.e. the edit is unsaved.
+      // The save queue resolves it to the version when sending (see resolveMarkedTransactions).
+      const reference = version == null ? transactionId : undefined;
+      return direction === "undo"
+        ? invalidateUpdateActionsFromVersion(version, tracingId, reference)
+        : revalidateUpdateActionsFromVersion(version, tracingId, reference);
+    }),
+  );
+  const refoldableAddresses = journal.addUnsavedMarker(
+    edits,
+    direction === "undo",
+    markerTransaction.transactionId,
+  );
+  for (const address of refoldableAddresses) {
+    const bucket = cube.getBucket(address);
+    if (bucket.type === "data") bucket.refoldFromJournal();
+  }
+  yield* put(markerTransaction);
+  if (addressesTheJournalCantRefold(undoState).length > 0) {
+    // These buckets show the state from before the undo or redo until the marker is saved and
+    // they are fetched again (see refetchWhatTheJournalCantRefold). Saving right away keeps that
+    // short. Otherwise, the marker is saved with the next regular save.
+    yield* put(saveNowAction());
+  }
+  return markerTransaction.transactionId;
+}
+
+/*
+ * The buckets that an undo or redo of the given edits can't be applied to locally: they show the
+ * edits' state from before it until they are fetched again, once the marker is saved. Those
+ * that the journal can't refold, because they lack the edits' entries (e.g. their data was
+ * fetched after the edit was saved, or they were evicted and fetched again), and those whose
+ * fetched data disagrees with the local state (see VolumeJournal.foldOntoFetched).
+ */
+function addressesTheJournalCantRefold(undoState: VolumePartialUndoState): BucketAddress[] {
+  const { tracingId, transactions } = undoState.data;
+  const { cube } = Model.getSegmentationTracingLayer(tracingId);
+  const journal = cube.getJournal();
+  const addresses: BucketAddress[] = [];
+  for (const { transactionId, bucketAddresses } of transactions) {
+    const edit = journal.editForTransaction(transactionId);
+    for (const address of bucketAddresses) {
+      const bucket = cube.getBucket(address);
+      // Requests in flight may predate the marker, too.
+      const mayShowStaleData = bucket.type === "data" && (bucket.hasData() || bucket.isRequested());
+      if (mayShowStaleData && (edit == null || !journal.hasEntryOf(address, edit))) {
+        addresses.push(address);
+      }
+    }
+  }
+  addresses.push(...journal.staleAddresses());
+  return addresses;
+}
+
+/*
+ * Once an undo's or redo's marker is saved, the backend re-folded the edit's buckets. Fetches
+ * those again that the journal can't apply it to (see addressesTheJournalCantRefold). The
+ * annotation version includes the marker by now, so the fetched data does, too.
+ */
+function refetchWhatTheJournalCantRefold(undoState: VolumePartialUndoState): void {
+  const addresses = addressesTheJournalCantRefold(undoState);
+  if (addresses.length === 0) return;
+  const { cube, layerRenderingManager } = Model.getSegmentationTracingLayer(
+    undoState.data.tracingId,
+  );
+  cube.refetchBuckets(addresses);
+  layerRenderingManager.refresh();
 }
 
 function* applyAndGetRevertingVolumeUndoState(

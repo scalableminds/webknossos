@@ -26,6 +26,11 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
     extends KeyValueStoreConversions
     with LazyLogging {
 
+  // How many versions of update groups are read from FossilDB at once.
+  private val readBatchSize = 1000L
+  // How many buckets are re-folded at once.
+  private val refoldChunkSize = 256
+
   // Update groups of one annotation, read from annotationUpdates on demand. Versions without a group are kept empty.
   private class UpdateGroupCache(annotationId: ObjectId)(using ec: ExecutionContext) {
     private val groups = mutable.Map[Long, Seq[UpdateAction]]()
@@ -69,8 +74,6 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
     }
   }
 
-  private val readBatchSize = 1000L
-
   // backtracks: how often an older base had to be chosen because an invalidation marker made the newer one unusable.
   private case class FoldBase(bucketPosition: BucketPosition, baseVersion: Long, data: Array[Byte], backtracks: Int)
 
@@ -103,6 +106,48 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
         s"Could not find the $kind of v$markedVersion in (v$materializedVersion, v$targetVersion]"
       _ = bucketBuffer.lastAppliedMarkerPosition = Some(markerPosition)
       affectedBuckets = InvalidationRefoldPlanner.affectedBuckets(groups.get(markedVersion), tracingId)
+      // Chunked, so that only one chunk's bases are in memory at a time (the results go into the bucket buffer).
+      results <- Fox
+        .serialCombined(affectedBuckets.grouped(refoldChunkSize)) { chunk =>
+          refoldChunk(
+            annotationId,
+            bucketBuffer,
+            groups,
+            tracingId,
+            markerPosition,
+            markedVersion,
+            chunk
+          )
+        }
+        .map(_.flatten)
+      _ = Instant.logSince(
+        before,
+        s"Applying $kind of v$markedVersion at v${markerPosition.version} for annotation " +
+          s"$annotationId (tracing $tracingId): re-folded ${results.length} buckets from base versions " +
+          s"${results.map(_.baseVersion).minOption.getOrElse("-")} to ${results.map(_.baseVersion).maxOption.getOrElse("-")}" +
+          s" (backtracked for ${results.count(_.backtracks > 0)} buckets, at most ${results.map(_.backtracks).maxOption.getOrElse(0)} times), replayed ${results.map(_.stepCount).sum} steps (at most ${results
+              .map(_.stepCount)
+              .maxOption
+              .getOrElse(0)} per bucket), read ${groups.all.length} update groups,",
+        logger
+      )
+    } yield ()
+  }
+
+  // What re-folding one bucket did, for logging.
+  private case class RefoldResult(baseVersion: Long, backtracks: Int, stepCount: Int)
+
+  // Finds the bases of these buckets and re-folds them into the bucket buffer.
+  private def refoldChunk(
+      annotationId: ObjectId,
+      bucketBuffer: VolumeBucketBuffer,
+      groups: UpdateGroupCache,
+      tracingId: String,
+      markerPosition: StreamPosition,
+      markedVersion: Long,
+      bucketPositions: Seq[BucketPosition]
+  )(using ec: ExecutionContext): Fox[Seq[RefoldResult]] =
+    for {
       bases <- findBases(
         annotationId,
         bucketBuffer,
@@ -110,13 +155,14 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
         tracingId,
         markerPosition,
         markedVersion,
-        affectedBuckets
+        bucketPositions
       )
       // The refold needs each bucket's current content for the segment index diff. Load the unbuffered ones in
       // one batch rather than one by one (buckets of the current batch's actions are buffered already).
       _ <- bucketBuffer.prefill(bases.map(_.bucketPosition))
+      // findBases may have read older groups, so this is computed after it.
       positionedActions = InvalidationRefoldPlanner.actionsWithPositions(groups.all)
-      foldLengths <- Fox.serialCombined(bases) { base =>
+      results <- Fox.serialCombined(bases) { base =>
         for {
           steps <- InvalidationRefoldPlanner
             .refoldStepsFromPositioned(
@@ -128,19 +174,9 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
             )
             .toFox
           _ <- bucketBuffer.refold(base.bucketPosition, base.data, steps)
-        } yield steps.length
+        } yield RefoldResult(base.baseVersion, base.backtracks, steps.length)
       }
-      _ = Instant.logSince(
-        before,
-        s"Applying $kind of v$markedVersion at v${markerPosition.version} for annotation " +
-          s"$annotationId (tracing $tracingId): re-folded ${bases.length} buckets from base versions " +
-          s"${bases.map(_.baseVersion).minOption.getOrElse("-")} to ${bases.map(_.baseVersion).maxOption.getOrElse("-")}" +
-          s" (backtracked for ${bases.count(_.backtracks > 0)} buckets, at most ${bases.map(_.backtracks).maxOption.getOrElse(0)} times), replayed ${foldLengths.sum} steps (at most ${foldLengths.maxOption
-              .getOrElse(0)} per bucket), read ${groups.all.length} update groups,",
-        logger
-      )
-    } yield ()
-  }
+    } yield results
 
   private def findMarkerPosition(
       groups: Seq[(Long, Seq[UpdateAction])],

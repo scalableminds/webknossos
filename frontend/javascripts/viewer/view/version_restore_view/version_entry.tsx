@@ -46,6 +46,7 @@ import type {
   DeleteTreeUpdateAction,
   DeleteUserBoundingBoxInSkeletonTracingAction,
   DeleteUserBoundingBoxInVolumeTracingAction,
+  InvalidateUpdateActionsFromVersionUpdateAction,
   LEGACY_MergeTreeUpdateAction,
   LEGACY_UpdateSegmentGroupsUpdateAction,
   LEGACY_UpdateSegmentUpdateAction,
@@ -218,6 +219,26 @@ const descriptionFns: Record<
     description: `Reverted to version ${action.value.sourceVersion}.`,
     icon: <BackwardOutlined />,
   }),
+  // Listed early, so that it labels the batch also if it contains other actions, e.g. the
+  // segment list changes that are undone along with the segmentation.
+  invalidateUpdateActionsFromVersion: (
+    firstAction: AsServerAction<InvalidateUpdateActionsFromVersionUpdateAction>,
+    actionCount: number,
+    annotation: StoreAnnotation,
+  ): Description => {
+    const layerName = maybeGetReadableVolumeTracingName(
+      annotation,
+      firstAction.value.actionTracingId,
+    );
+    const versions =
+      actionCount > 1
+        ? `version ${firstAction.value.invalidatedVersion} and ${actionCount - 1} more`
+        : `version ${firstAction.value.invalidatedVersion}`;
+    return {
+      description: `Undid the segmentation changes of ${versions} in layer ${layerName}.`,
+      icon: <BackwardOutlined />,
+    };
+  },
   createNode: (action: AsServerAction<CreateNodeUpdateAction>): Description => ({
     description: `Created the node with id ${action.value.id}.`,
     icon: <PlusOutlined />,

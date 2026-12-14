@@ -216,16 +216,45 @@ trait VolumeTracingBucketHelper
         } else {
           volumeDataStore.getMultipleKeysByList(bucketKeys, version)(wrapInBox).map(_.map(_.map(_.value)))
         }
-      // Reverted markers must become Empty before the fallback lookup, so that they are filled with fallback data
-      // like missing buckets are (compare loadBucket).
-      bucketBoxesWithoutReverted = VolumeTracingBucketHelper.revertedAsEmpty(bucketKeyValueBoxesFromFossil)
-      bucketBoxesWithFallback <- addFallbackBucketData(volumeLayer, bucketPositions, bucketBoxesWithoutReverted)
-      bucketBoxesUnpacked = bucketBoxesWithFallback.map { bucketBox =>
-        bucketBox.flatMap { (volumeBucket: Array[Byte]) =>
-          tryo(decompressIfNeeded(volumeBucket, volumeLayer.expectedUncompressedBucketSize, ""))
-        }
-      }
+      bucketBoxesUnpacked <- withFallbackDecompressed(volumeLayer, bucketPositions, bucketKeyValueBoxesFromFossil)
     } yield bucketBoxesUnpacked
+  }
+
+  /*
+   * Like loadBuckets at the given version, but also returns the version of each bucket's newest stored entry at or
+   * before it. None if there is none, in which case the data is fallback data or empty.
+   */
+  def loadBucketsWithVersions(
+      volumeLayer: VolumeTracingLayer,
+      bucketPositions: Seq[BucketPosition],
+      version: Long
+  )(using ec: ExecutionContext, tc: TokenContext): Fox[Seq[(Option[Long], Box[Array[Byte]])]] = {
+    val bucketKeys = bucketPositions.map(buildBucketKey(volumeLayer.name, _, volumeLayer.additionalAxes))
+    for {
+      _ <- Fox.fromBool(!volumeLayer.isTemporaryTracing) ?~> "Temporary tracings have no bucket versions"
+      versionedBoxes <- volumeDataStore.getMultipleKeysByList(bucketKeys, Some(version))(wrapInBox)
+      _ <- Fox.fromBool(versionedBoxes.length == bucketPositions.length) ?~> "Got wrong number of buckets"
+      _ <- Fox.assertNoFailure(versionedBoxes)
+      bucketBoxesUnpacked <- withFallbackDecompressed(volumeLayer, bucketPositions, versionedBoxes.map(_.map(_.value)))
+      _ <- Fox.fromBool(bucketBoxesUnpacked.length == bucketPositions.length) ?~> "Got wrong number of buckets"
+    } yield versionedBoxes.map(_.toOption.map(_.version)).zip(bucketBoxesUnpacked)
+  }
+
+  private def withFallbackDecompressed(
+      volumeLayer: VolumeTracingLayer,
+      bucketPositions: Seq[BucketPosition],
+      bucketBoxesFromFossil: Seq[Box[Array[Byte]]]
+  )(using ec: ExecutionContext, tc: TokenContext): Fox[Seq[Box[Array[Byte]]]] = {
+    // Reverted markers must become Empty before the fallback lookup, so that they are filled with fallback data
+    // like missing buckets are (compare loadBucket).
+    val bucketBoxesWithoutReverted = VolumeTracingBucketHelper.revertedAsEmpty(bucketBoxesFromFossil)
+    for {
+      bucketBoxesWithFallback <- addFallbackBucketData(volumeLayer, bucketPositions, bucketBoxesWithoutReverted)
+    } yield bucketBoxesWithFallback.map { bucketBox =>
+      bucketBox.flatMap { (volumeBucket: Array[Byte]) =>
+        tryo(decompressIfNeeded(volumeBucket, volumeLayer.expectedUncompressedBucketSize, ""))
+      }
+    }
   }
 
   private def addFallbackBucketData(

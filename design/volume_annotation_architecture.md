@@ -1439,6 +1439,8 @@ The user paints stroke `T1` (segment 5) over a region, then stroke `T2` (segment
 
 The frontend design above implies a matching change in the tracingstore. This section covers what that is; it is deliberately less settled than §5, and the open items are called out as such.
 
+> **Status.** §7.2–§7.4 describe a green-field storage layout (option B) that has *not* been adopted. Today's tracingstore already gets cheap ingestion by storing `updateBucketPartial` runs in `annotationUpdates` and materializing lazily. Tombstones are built on that, as described in §7.7 (option A). §7.5's semantics and usable-base rule hold for both.
+
 ### 7.1 Two new update actions
 
 **`updateBucketPartial`** replaces `updateBucket` on the write path. It carries runs instead of a whole bucket:
@@ -1632,6 +1634,34 @@ The resulting error is one-sided and benign: the index becomes an **over-approxi
 
 That turns the current bottleneck into an append of one `(segmentId, bucket)` pair per action. Whether the over-approximation is acceptable for every consumer of the index is the thing to check before building it (§10).
 
+### 7.7 As implemented: tombstones on today's storage (option A)
+
+There are no new collections. `invalidateUpdateActionsFromVersion` (`InvalidateUpdateActionsFromVersionVolumeAction`) lives only in `annotationUpdates`, and it is applied when the annotation is materialized at its version T. It is an `ApplyImmediatelyUpdateAction`, so the undoing save pays for it. After that, the read path is unchanged: `Get(volumeData, b, X)`.
+
+**Validation on save** (`InvalidationRefoldPlanner.validate`, called from `AnnotationTransactionService.handleUpdateGroup` before the `put`). An invalid tombstone in `annotationUpdates` would make every later materialization fail, so the following are rejected:
+- v ≥ T, T − v > 1000, or v < `earliestAccessibleVersion`.
+- No `updateBucketPartial` for the tracing in v, or v contains a tombstone itself.
+- T has no `authorId` (the controller checks it against the requesting user), or v was authored by a different user. Versions without an author, from older clients, may be undone by anyone.
+- The layer is temporary, does not exist at T − 1, has an editable mapping, or was deleted or got an editable mapping in (v, T).
+- v is already invalidated, a revert or reset lies in (v, T), or an eager `updateBucket` on an affected bucket lies in (v, T).
+
+The validation reads the groups [v, T) once, in batches of 1000, and materializes the annotation at T − 1 to check the layer. The immediate apply needs that materialization anyway.
+
+Tombstones may share their version with other lazy actions, including other tombstones. A refold replays the actions of group T that precede the tombstone. Actions after it are applied on top, as usual.
+
+**Base selection uses annotation materializations too.** Materializing the annotation at M (◆) writes every bucket's content at M at or before M. So bucket b's state at a point P is that of S_b = max(newest ▣_b ≤ P, newest ◆ ≤ P), and the content is `Get(b, P)`. Starting at P = v − 1 bounds the replay range by "last materialization before v", not by "last time b changed", which may be thousands of versions back. Backtracking then follows §7.5: while a tombstone in (S_b, T] names a version w ≤ S_b that touched b, retry at P = w − 1.
+
+**Refold** (`InvalidationRefoldService`, `VolumeBucketBuffer.refold`): replay b's `updateBucketPartial` actions from (S_b, T), skipping every version invalidated in (S_b, T]. `deleteSegmentData` is also replayed, as it is a pure function of the content. The result goes through the bucket buffer, so it is flushed at the batch's target version, and the segment index diff stays exact (Q11). Reverts and eager updates of b in the replay range are refused, but validation keeps them out.
+
+The pure parts (base usability, replay list, validation) are in `InvalidationRefoldPlanner`. They are unit-tested in `InvalidationRefoldPlannerUnitTestSuite`, including a check of every choice of materialized versions against the definition of `content(b, X)`. Option B could reuse them.
+
+In the frontend, the version history labels a tombstone as "Undid the segmentation changes of version v" (Q10). The invalidated version is not greyed out. A peer that receives another user's tombstone while rebasing locks its session and asks for a reload, until peers can refetch or refold the affected buckets themselves.
+
+Decided for now: redo is a later `revalidate…` action (Q2). Tombstones carry no affected bucket positions (Q8). Peers read group v or refold locally.
+
+Not done yet:
+- The buckets a tombstone re-folds don't count toward the 4096-actions-per-batch cap in `UpdateGroupHandling`, because counting them needs group v.
+
 ---
 
 ## 8. Toward Collaborative Editing
@@ -1779,7 +1809,7 @@ Every volume tool now labels through the new code: brushing in `volumetracing_sa
 - **Journal-backed undo/redo** (§5.7). The app still uses the existing bucket-snapshot undo stack. The journal is implemented and tested against its own unit tests, but is not on the live path, so the fold-from-base semantics are unexercised in the app. Two pieces of §5.7/§5.8 are missing inside it, both of which step 2 below has to supply:
   - **The undo horizon is not enforced.** §5.8's rule — the materialization point must stay at or behind the undo horizon — has no counterpart in `setBase`, which advances the base to whatever version was fetched. Since a fold only ever *adds* runs, a transaction that has been folded into the base can no longer be skipped out of it. `rebuild()` throws rather than returning stale content when it detects this, but the invariant that would prevent it needs the `undoTransaction` marker and the re-fetch path, neither of which exists yet.
   - **No local checkpoints.** §5.7 folds undo from a local checkpoint and a bucket load from fetched backend data; the implementation has a single `base` field serving both. Checkpoints only bound replay length, so this is not a correctness gap on its own — but they carry the same horizon rule, and the two roles should be separate fields once undo is real.
-- **Save queue and backend sync** (§5.8), and the backend changes in §7. Volume edits still travel as today's update actions.
+- **Save queue and backend sync** (§5.8). Of the backend changes in §7, `updateBucketPartial` and the tombstone `invalidateUpdateActionsFromVersion` exist in the tracingstore (§7.7). The frontend doesn't send tombstones yet.
 - **Visibility-driven materialization** (§1.1, "materialization on write becomes optional"). `WkDataCubeAdapter` still calls `getOrCreateBucket` for every written address, so a coarse-mag stroke instantiates every finer bucket it implies. This is the largest single deviation from the design, and it is exactly the cost §5.4 argues has to be avoided.
 - **Rasterizing off the main thread** (§10).
 

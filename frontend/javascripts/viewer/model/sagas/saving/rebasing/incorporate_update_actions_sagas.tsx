@@ -56,6 +56,7 @@ import type { ApplyingUpdatesResult, RebasingFailure } from "./rebasing_types";
 
 const ANNOTATION_REVERTED_TOAST_KEY = "annotation_reverted_warning";
 const ANNOTATION_STRUCTURE_CHANGED_TOAST_KEY = "annotation_structure_changed_warning";
+const SEGMENTATION_UNDONE_TOAST_KEY = "segmentation_undone_warning";
 
 function* lockAnnotationAndShowReloadToast(toastKey: string, message: string) {
   yield* put(setIsUpdatingAnnotationCurrentlyAllowedAction(false));
@@ -480,6 +481,23 @@ export function* tryToIncorporateActions(
           yield* call(finalize);
           return failed({
             reason: "Annotation was reverted by another user",
+            isExpected: true,
+          });
+        }
+
+        case "invalidateUpdateActionsFromVersion": {
+          // Applying another user's undo locally (refetching or re-folding the affected buckets)
+          // is not implemented yet. Until then, lock out further local edits, so that none are
+          // made on stale data, and ask this session to reload.
+          yield* call(
+            lockAnnotationAndShowReloadToast,
+            SEGMENTATION_UNDONE_TOAST_KEY,
+            "Another user just undid a change to the segmentation of this annotation. Your local " +
+              "session is now out of sync and further changes can no longer be saved. Please reload the page.",
+          );
+          yield* call(finalize);
+          return failed({
+            reason: "Segmentation change was undone by another user",
             isExpected: true,
           });
         }

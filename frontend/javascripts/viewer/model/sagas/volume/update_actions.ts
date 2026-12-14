@@ -347,6 +347,15 @@ export type AddSegmentIndexUpdateAction = {
     actionTracingId: string;
   };
 };
+// Undoes the segmentation changes (updateBucketPartial actions) of exactly one earlier version
+// of this layer. See design/volume_annotation_architecture.md §7.7. Not sent by the frontend yet.
+export type InvalidateUpdateActionsFromVersionUpdateAction = {
+  name: "invalidateUpdateActionsFromVersion";
+  value: {
+    actionTracingId: string;
+    invalidatedVersion: number;
+  };
+};
 type AddServerValuesFn<T extends { value: any }> = (arg0: T) => T & {
   value: T["value"] & {
     actionTimestamp: number;
@@ -365,6 +374,7 @@ export type ServerUpdateAction = AsServerAction<
   | ImportVolumeTracingUpdateAction
   | AddSegmentIndexUpdateAction
   | CreateTracingUpdateAction
+  | InvalidateUpdateActionsFromVersionUpdateAction
 >;
 
 export function createTree(

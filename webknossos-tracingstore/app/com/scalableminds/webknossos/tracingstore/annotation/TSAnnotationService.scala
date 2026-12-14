@@ -52,7 +52,8 @@ class TSAnnotationService @Inject() (
     temporaryTracingService: TemporaryTracingService,
     annotationBookmarkService: AnnotationBookmarkService,
     val remoteDatastoreClient: TSRemoteDatastoreClient,
-    tracingDataStore: TracingDataStore
+    tracingDataStore: TracingDataStore,
+    invalidationRefoldService: InvalidationRefoldService
 ) extends KeyValueStoreConversions
     with FallbackDataHelper
     with ProtoGeometryConversions
@@ -215,6 +216,9 @@ class TSAnnotationService @Inject() (
         Fox.failure("Received updateVolumeBucketDataHasChanged action with value=false, which is not allowed.")
       case a: UpdateBucketPartialVolumeAction =>
         annotationWithTracings.applyUpdateBucketPartialVolumeAction(a)
+      case a: InvalidateUpdateActionsFromVersionVolumeAction =>
+        applyInvalidation(annotationId, annotationWithTracings, a, targetVersion) ?~>
+          s"Failed to invalidate the update actions of v${a.invalidatedVersion}."
       case a: DeleteSegmentDataVolumeAction =>
         applyDeleteSegmentDataVolumeAction(annotationId, annotationWithTracings, a, targetVersion) ?~>
           "Failed to delete segment data."
@@ -499,6 +503,48 @@ class TSAnnotationService @Inject() (
       bufferedBucketPositions = bucketBuffer.bucketPositionsWithPendingAddition(action.id.toLong)
       bucketPositions = (indexedBucketPositions ++ bufferedBucketPositions).distinct
       _ <- bucketBuffer.applyDeleteSegmentDataAction(bucketPositions, action.id.toLong)
+    } yield annotationWithTracings
+
+  /*
+   * Invalidations are applied by re-folding the layer's buckets in its bucket buffer, which only exists for persisted
+   * volume layers without an editable mapping. Checked when saving, on the newest version before the invalidations
+   * (InvalidationRefoldPlanner.validate covers changes between the invalidated version and the invalidation).
+   */
+  def assertCanApplyInvalidations(annotationId: ObjectId, tracingIds: Set[String])(using
+      ec: ExecutionContext,
+      tc: TokenContext
+  ): Fox[Unit] =
+    for {
+      isTemporaryAnnotation <- temporaryTracingService.isTemporaryAnnotation(annotationId)
+      _ <- Fox.fromBool(!isTemporaryAnnotation) ?~> "Cannot invalidate update actions of temporary annotations."
+      annotation <- getWithTracings(annotationId, None)
+      _ <- Fox.serialCombined(tracingIds.toSeq) { tracingId =>
+        for {
+          tracing <- annotation.getVolume(tracingId).toFox ?~>
+            s"Cannot invalidate update actions: no volume layer $tracingId."
+          _ <- Fox.fromBool(!tracing.getHasEditableMapping) ?~>
+            s"Cannot invalidate update actions of volume layer $tracingId, it has an editable mapping."
+        } yield ()
+      }
+    } yield ()
+
+  private def applyInvalidation(
+      annotationId: ObjectId,
+      annotationWithTracings: AnnotationWithTracings,
+      action: InvalidateUpdateActionsFromVersionVolumeAction,
+      targetVersion: Long
+  )(using ec: ExecutionContext): Fox[AnnotationWithTracings] =
+    for {
+      _ <- annotationWithTracings.getVolume(action.actionTracingId).toFox
+      bucketBuffer <- annotationWithTracings.volumeBucketBuffersByTracingId.get(action.actionTracingId).toFox ?~>
+        "Cannot invalidate update actions of volume layers with an editable mapping."
+      _ <- invalidationRefoldService.applyInvalidation(
+        annotationId,
+        bucketBuffer,
+        action,
+        materializedVersion = annotationWithTracings.version,
+        targetVersion
+      )
     } yield annotationWithTracings
 
   private def applyPendingUpdates(

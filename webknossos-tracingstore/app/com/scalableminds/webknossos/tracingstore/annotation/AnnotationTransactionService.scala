@@ -6,6 +6,8 @@ import com.scalableminds.util.time.Instant
 import com.scalableminds.util.tools.{Fox, JsonHelper}
 import com.scalableminds.webknossos.tracingstore.tracings.volume.{
   EagerUpdateBucketVolumeAction,
+  InvalidateUpdateActionsFromVersionVolumeAction,
+  InvalidationRefoldService,
   LazyBucketMutatingVolumeUpdateAction,
   VolumeTracingService
 }
@@ -30,7 +32,8 @@ class AnnotationTransactionService @Inject() (
     tracingDataStore: TracingDataStore,
     remoteWebknossosClient: TSRemoteWebknossosClient,
     annotationService: TSAnnotationService,
-    annotationBookmarkService: AnnotationBookmarkService
+    annotationBookmarkService: AnnotationBookmarkService,
+    invalidationRefoldService: InvalidationRefoldService
 ) extends KeyValueStoreConversions
     with LazyLogging {
 
@@ -299,6 +302,9 @@ class AnnotationTransactionService @Inject() (
         bookmarkThumbnailActions,
         updateActionGroup.version
       )
+      _ <- stats.time("validateInvalidations")(
+        validateInvalidations(annotationId, updateActionGroup, updateActionsProcessed)
+      )
       _ <- applyEagerUpdateBucketActions(eagerUpdateBucketActions, annotationId, updateActionGroup.version)
       _ <- Fox.serialCombined(bookmarkThumbnailActions)(a =>
         Fox.serialCombined(a.thumbnails) { case (size, thumbnail) =>
@@ -338,6 +344,23 @@ class AnnotationTransactionService @Inject() (
         } yield ()
       }
     } yield ()
+
+  // An invalid invalidation stored in annotationUpdates would make every later materialization fail.
+  private def validateInvalidations(
+      annotationId: ObjectId,
+      updateActionGroup: UpdateActionGroup,
+      updateActionsProcessed: List[UpdateAction]
+  )(using ec: ExecutionContext, tc: TokenContext): Fox[Unit] = {
+    val invalidatedTracingIds = updateActionsProcessed.collect {
+      case a: InvalidateUpdateActionsFromVersionVolumeAction => a.actionTracingId
+    }.toSet
+    if (invalidatedTracingIds.isEmpty) Fox.successful(())
+    else
+      for {
+        _ <- annotationService.assertCanApplyInvalidations(annotationId, invalidatedTracingIds)
+        _ <- invalidationRefoldService.validateInvalidations(annotationId, updateActionGroup, updateActionsProcessed)
+      } yield ()
+  }
 
   private def assertNoInvalidUpdateGroupCombinations(
       updateGroup: UpdateActionGroup,

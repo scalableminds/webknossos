@@ -1,0 +1,261 @@
+package com.scalableminds.webknossos.tracingstore.tracings.volume
+
+import com.scalableminds.util.collections.SequenceUtils
+import com.scalableminds.util.objectid.ObjectId
+import com.scalableminds.util.time.Instant
+import com.scalableminds.util.tools.Fox
+import com.scalableminds.util.tools.Fox.toFox
+import com.scalableminds.webknossos.datastore.Annotation.AnnotationProto
+import com.scalableminds.webknossos.datastore.models.BucketPosition
+import com.scalableminds.webknossos.tracingstore.annotation.{UpdateAction, UpdateActionGroup}
+import com.scalableminds.webknossos.tracingstore.tracings.volume.InvalidationRefoldPlanner.StreamPosition
+import com.scalableminds.webknossos.tracingstore.tracings.{KeyValueStoreConversions, TracingDataStore}
+import com.typesafe.scalalogging.LazyLogging
+
+import javax.inject.Inject
+import scala.collection.mutable
+import scala.concurrent.ExecutionContext
+
+/*
+ * Applies and validates invalidateUpdateActionsFromVersion (invalidation markers). The decisions are made by the pure
+ * InvalidationRefoldPlanner, this class does the reading from FossilDB.
+ */
+class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
+    extends KeyValueStoreConversions
+    with LazyLogging {
+
+  // Update groups of one annotation, read from annotationUpdates on demand. Versions without a group are kept empty.
+  private class UpdateGroupCache(annotationId: ObjectId)(using ec: ExecutionContext) {
+    private val groups = mutable.Map[Long, Seq[UpdateAction]]()
+
+    def all: Seq[(Long, Seq[UpdateAction])] = groups.toSeq
+
+    def get(version: Long): Seq[UpdateAction] = groups.getOrElse(version, Seq.empty)
+
+    private def read(from: Long, to: Long): Fox[List[(Long, List[UpdateAction])]] =
+      tracingDataStore.annotationUpdates.getMultipleVersionsAsVersionValueTuple(
+        annotationId.toString,
+        newestVersion = Some(to),
+        oldestVersion = Some(from)
+      )(jsonFromBytes[List[UpdateAction]])
+
+    private def store(read: Seq[(Long, List[UpdateAction])], requested: Seq[Long]): Unit = {
+      read.foreach { case (version, actions) => groups.getOrElseUpdate(version, actions) }
+      requested.foreach(version => groups.getOrElseUpdate(version, Seq.empty))
+    }
+
+    // Reads all groups in [from, to] not read yet, in batches, as groups may hold a lot of voxel runs.
+    def ensureRange(from: Long, to: Long): Fox[Unit] = {
+      val missing = (from to to).filterNot(groups.contains)
+      if (missing.isEmpty) Fox.successful(())
+      else
+        for {
+          batches <- Fox.serialCombined(
+            SequenceUtils.batchRangeInclusive(missing.min, missing.max, readBatchSize).toList
+          ) { case (batchFrom, batchTo) => read(batchFrom, batchTo) }
+          _ = store(batches.flatten, missing)
+        } yield ()
+    }
+
+    // Reads single groups not read yet, in parallel.
+    def ensureVersions(versions: Iterable[Long]): Fox[Unit] = {
+      val missing = versions.toSeq.distinct.filterNot(groups.contains)
+      for {
+        read <- Fox.combined(missing.map(version => read(version, version)))
+        _ = store(read.flatten, missing)
+      } yield ()
+    }
+  }
+
+  private val readBatchSize = 1000L
+
+  // backtracks: how often an older base had to be chosen because an invalidation marker made the newer one unusable.
+  private case class FoldBase(bucketPosition: BucketPosition, baseVersion: Long, data: Array[Byte], backtracks: Int)
+
+  /*
+   * Applies an invalidation marker during materialization: re-folds each bucket that the invalidated version touched,
+   * from a base that predates it, skipping the invalidated versions. The results go into the bucket buffer, which also
+   * derives the segment index changes. Buckets not touched by the invalidated version are not changed.
+   * materializedVersion is the version the annotation is materialized at before the current batch, which ends at
+   * targetVersion and contains the invalidation marker.
+   */
+  def applyInvalidation(
+      annotationId: ObjectId,
+      bucketBuffer: VolumeBucketBuffer,
+      action: InvalidateUpdateActionsFromVersionVolumeAction,
+      materializedVersion: Long,
+      targetVersion: Long
+  )(using ec: ExecutionContext): Fox[Unit] = {
+    val before = Instant.now
+    val tracingId = action.actionTracingId
+    val invalidatedVersion = action.invalidatedVersion
+    val groups = new UpdateGroupCache(annotationId)
+    for {
+      _ <- groups.ensureRange(invalidatedVersion, targetVersion)
+      invalidationMarkerPosition <- findInvalidationMarkerPosition(groups.all, action, materializedVersion).toFox ?~>
+        s"Could not find the invalidation of v$invalidatedVersion in (v$materializedVersion, v$targetVersion]"
+      affectedBuckets = InvalidationRefoldPlanner.affectedBuckets(groups.get(invalidatedVersion), tracingId)
+      bases <- findBases(
+        annotationId,
+        bucketBuffer,
+        groups,
+        tracingId,
+        invalidationMarkerPosition,
+        invalidatedVersion,
+        affectedBuckets
+      )
+      // The refold needs each bucket's current content for the segment index diff. Load the unbuffered ones in
+      // one batch rather than one by one (buckets of the current batch's actions are buffered already).
+      _ <- bucketBuffer.prefill(bases.map(_.bucketPosition))
+      positionedActions = InvalidationRefoldPlanner.actionsWithPositions(groups.all)
+      foldLengths <- Fox.serialCombined(bases) { base =>
+        for {
+          steps <- InvalidationRefoldPlanner
+            .refoldStepsFromPositioned(
+              positionedActions,
+              tracingId,
+              base.bucketPosition,
+              base.baseVersion,
+              invalidationMarkerPosition
+            )
+            .toFox
+          _ <- bucketBuffer.refold(base.bucketPosition, base.data, steps)
+        } yield steps.length
+      }
+      _ = Instant.logSince(
+        before,
+        s"Applying invalidation of v$invalidatedVersion at v${invalidationMarkerPosition.version} for annotation " +
+          s"$annotationId (tracing $tracingId): re-folded ${bases.length} buckets from base versions " +
+          s"${bases.map(_.baseVersion).minOption.getOrElse("-")} to ${bases.map(_.baseVersion).maxOption.getOrElse("-")}" +
+          s" (backtracked for ${bases.count(_.backtracks > 0)} buckets, at most ${bases.map(_.backtracks).maxOption.getOrElse(0)} times), replayed ${foldLengths.sum} steps (at most ${foldLengths.maxOption
+              .getOrElse(0)} per bucket), read ${groups.all.length} update groups,",
+        logger
+      )
+    } yield ()
+  }
+
+  private def findInvalidationMarkerPosition(
+      groups: Seq[(Long, Seq[UpdateAction])],
+      action: InvalidateUpdateActionsFromVersionVolumeAction,
+      materializedVersion: Long
+  ): Option[StreamPosition] =
+    groups
+      .filter(_._1 > materializedVersion)
+      .flatMap { case (version, actions) =>
+        actions.zipWithIndex.collect {
+          case (a: InvalidateUpdateActionsFromVersionVolumeAction, index)
+              if a.actionTracingId == action.actionTracingId && a.invalidatedVersion == action.invalidatedVersion =>
+            StreamPosition(version, index)
+        }
+      }
+      .minOption
+
+  /*
+   * Finds a usable fold base for each bucket, starting at invalidatedVersion − 1. At a point (a version), the bucket's
+   * state is that of max(its newest stored entry ≤ point, the newest materialized annotation version ≤ point), since
+   * materializing the annotation at M writes every bucket's content at M at or before M.
+   * Backtracks to an older point while an invalidation marker makes that base unusable.
+   */
+  private def findBases(
+      annotationId: ObjectId,
+      bucketBuffer: VolumeBucketBuffer,
+      groups: UpdateGroupCache,
+      tracingId: String,
+      invalidationMarkerPosition: StreamPosition,
+      invalidatedVersion: Long,
+      bucketPositions: Seq[BucketPosition]
+  )(using ec: ExecutionContext): Fox[Seq[FoldBase]] = {
+    def loop(bucketPositions: Seq[BucketPosition], point: Long, backtracks: Int): Fox[Seq[FoldBase]] =
+      if (bucketPositions.isEmpty) Fox.successful(Seq.empty)
+      else
+        for {
+          materializedAnnotationVersion <- tracingDataStore.annotations.getVersion(
+            annotationId.toString,
+            version = Some(point),
+            mayBeEmpty = Some(true),
+            emptyFallback = Some(0L)
+          )
+          loaded <- bucketBuffer.loadBasesWithVersions(bucketPositions, point)
+          // The base data is always the newest stored entry ≤ point, possibly much older (or none: fallback/empty).
+          // Only the version it counts as differs: if the annotation was materialized at M after that entry, the
+          // bucket cannot have changed in between (that materialization would have written a newer entry), so the
+          // same data is its content at M. Replaying from M instead of from the entry's own version skips reading
+          // the update groups in between, which contain no actions for this bucket.
+          candidates = bucketPositions.zip(loaded).map { case (bucketPosition, (bucketVersionOpt, data)) =>
+            FoldBase(
+              bucketPosition,
+              math.max(bucketVersionOpt.getOrElse(0L), materializedAnnotationVersion),
+              data,
+              backtracks
+            )
+          }
+          _ <- groups.ensureRange(candidates.map(_.baseVersion).min + 1, invalidationMarkerPosition.version)
+          invalidationMarkers = InvalidationRefoldPlanner.invalidationMarkers(
+            groups.all,
+            tracingId,
+            invalidationMarkerPosition
+          )
+          _ <- groups.ensureVersions(invalidationMarkers.map(_.invalidatedVersion))
+          backtrackPoints = candidates.map { candidate =>
+            InvalidationRefoldPlanner.backtrackTo(
+              candidate.baseVersion,
+              invalidationMarkers,
+              w => InvalidationRefoldPlanner.touches(groups.get(w), tracingId, candidate.bucketPosition)
+            )
+          }
+          usable = candidates.zip(backtrackPoints).collect { case (candidate, None) => candidate }
+          toBacktrack = candidates.zip(backtrackPoints).collect { case (candidate, Some(p)) =>
+            (p, candidate.bucketPosition)
+          }
+          backtracked <- Fox.serialCombined(toBacktrack.groupMap(_._1)(_._2).toSeq.sortBy(_._1)) {
+            case (olderPoint, positions) => loop(positions, olderPoint, backtracks + 1)
+          }
+        } yield usable ++ backtracked.flatten
+
+    loop(bucketPositions, invalidatedVersion - 1, backtracks = 0)
+  }
+
+  /*
+   * Checks the invalidation markers in an update group before it is stored. groupVersion is the version it will be
+   * stored at, all earlier versions are already stored.
+   */
+  def validateInvalidations(annotationId: ObjectId, updateGroup: UpdateActionGroup, actions: List[UpdateAction])(using
+      ec: ExecutionContext
+  ): Fox[Unit] = {
+    val invalidationMarkersWithIndex = actions.zipWithIndex.collect {
+      case (a: InvalidateUpdateActionsFromVersionVolumeAction, index) => (a, index)
+    }
+    if (invalidationMarkersWithIndex.isEmpty) Fox.successful(())
+    else {
+      val groups = new UpdateGroupCache(annotationId)
+      val groupVersion = updateGroup.version
+      // Validation rejects anything reaching back further than this, so there is no need to read beyond it.
+      val oldestVersionToRead = math.max(
+        0L,
+        math.max(
+          invalidationMarkersWithIndex.map(_._1.invalidatedVersion).min,
+          groupVersion - InvalidationRefoldPlanner.maxInvalidationDistance
+        )
+      )
+      for {
+        newestMaterialized <- tracingDataStore.annotations.get[AnnotationProto](
+          annotationId.toString,
+          mayBeEmpty = Some(true)
+        )(fromProtoBytes[AnnotationProto])
+        _ <- Fox.runIf(oldestVersionToRead < groupVersion)(groups.ensureRange(oldestVersionToRead, groupVersion - 1))
+        allGroups = groups.all :+ (groupVersion, actions)
+        _ <- Fox.serialCombined(invalidationMarkersWithIndex) { case (invalidationMarker, index) =>
+          InvalidationRefoldPlanner
+            .validate(
+              invalidationMarker,
+              StreamPosition(groupVersion, index),
+              updateGroup.authorId,
+              newestMaterialized.value.earliestAccessibleVersion,
+              allGroups
+            )
+            .toFox
+        }
+      } yield ()
+    }
+  }
+}

@@ -145,6 +145,7 @@ const actionNamesHelper: Record<ServerUpdateAction["name"], true> = {
   updateBookmarkThumbnail: true,
   addSegmentIndex: true,
   revertToVersion: true,
+  invalidateUpdateActionsFromVersion: true,
   addLayerToAnnotation: true,
   createTracing: true,
   deleteLayerFromAnnotation: true,
@@ -1095,6 +1096,27 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
         expect(result?.success).toBe(true);
         expect(Store.getState().annotation.isUpdatingCurrentlyAllowed).toBe(true);
         expect(Toast.error).not.toHaveBeenCalled();
+      });
+
+      it("locks the session and shows a reload toast for a foreign undo of a segmentation change", async () => {
+        const { tracingId } = Store.getState().annotation.volumes[0];
+        vi.mocked(Toast.error).mockClear();
+        const result = await incorporateActions(
+          [
+            {
+              name: "invalidateUpdateActionsFromVersion" as const,
+              value: { actionTracingId: tracingId, invalidatedVersion: 1 },
+            },
+          ],
+          2,
+        );
+
+        expect(result?.success).toBe(false);
+        expect(Store.getState().annotation.isUpdatingCurrentlyAllowed).toBe(false);
+        expect(Toast.error).toHaveBeenCalledWith(
+          expect.stringContaining("undid a change to the segmentation"),
+          expect.objectContaining({ sticky: true, customFooter: expect.anything() }),
+        );
       });
 
       it("locks the session and shows a reload toast for a foreign revert (areUnsavedChangesOfUser=false)", async () => {

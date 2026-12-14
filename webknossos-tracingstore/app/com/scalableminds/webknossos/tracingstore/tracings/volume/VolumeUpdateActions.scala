@@ -9,7 +9,12 @@ import com.scalableminds.webknossos.datastore.MetadataEntry.MetadataEntryProto
 import com.scalableminds.webknossos.datastore.VolumeTracing.{Segment, SegmentGroup, VolumeTracing, VolumeUserStateProto}
 import com.scalableminds.webknossos.datastore.helpers.{ProtoGeometryConversions, UnsignedLong}
 import com.scalableminds.webknossos.datastore.models.{AdditionalCoordinate, BucketPosition}
-import com.scalableminds.webknossos.tracingstore.annotation.{LayerUpdateAction, UpdateAction, UserStateUpdateAction}
+import com.scalableminds.webknossos.tracingstore.annotation.{
+  ApplyImmediatelyUpdateAction,
+  LayerUpdateAction,
+  UpdateAction,
+  UserStateUpdateAction
+}
 import com.scalableminds.webknossos.tracingstore.tracings.{GroupUtils, MetadataEntry, NamedBoundingBox}
 import play.api.libs.json.*
 
@@ -93,13 +98,9 @@ case class EagerUpdateBucketVolumeAction(
   def withoutBase64Data: EagerUpdateBucketVolumeAction =
     this.copy(base64Data = None)
 
-  def bucketPosition: BucketPosition = BucketPosition(
-    position.x,
-    position.y,
-    position.z,
-    mag,
-    additionalCoordinates
-  )
+  // also normalizes additionalCoordinates format to enable comparisons
+  lazy val bucketPosition: BucketPosition =
+    BucketPosition(position.x, position.y, position.z, mag, additionalCoordinates.filter(_.nonEmpty))
 
   // Upon the first Bucket-mutating action the volumeBucketDataHasChanged flag of the
   // volume tracing proto should be set to true. This is done by the  action
@@ -987,10 +988,34 @@ case class UpdateBucketPartialVolumeAction(
     this.copy(actionTracingId = newTracingId)
   override def truncated: UpdateAction = this.copy(voxelRunsBase64 = "", info = None)
 
-  lazy val bucketPosition =
-    BucketPosition(position.x, position.y, position.z, mag, additionalCoordinates)
+  // also normalizes additionalCoordinates format to enable comparisons
+  lazy val bucketPosition: BucketPosition =
+    BucketPosition(position.x, position.y, position.z, mag, additionalCoordinates.filter(_.nonEmpty))
 
   def voxelRunsBinary: Array[Byte] = Base64.getDecoder.decode(voxelRunsBase64)
+}
+
+/*
+ * Invalidation marker: from the version this action is stored at (T) on, the updateBucketPartial actions of exactly
+ * invalidatedVersion (for this tracing) are skipped. Versions before and after it still apply.
+ * Read the name as "the update actions from version v", not "from v onwards".
+ * Only bucket data is affected, for all mags. Other actions of that version (e.g. segment list updates) are not.
+ * Applied by re-folding the affected buckets from an older base, see InvalidationRefoldPlanner.
+ */
+case class InvalidateUpdateActionsFromVersionVolumeAction(
+    actionTracingId: String,
+    invalidatedVersion: Long,
+    actionTimestamp: Option[Long] = None,
+    actionAuthorId: Option[ObjectId] = None,
+    info: Option[String] = None
+) extends LazyBucketMutatingVolumeUpdateAction
+    with ApplyImmediatelyUpdateAction derives JsonAutoFormat {
+  override def withTimestamp(timestamp: Long): VolumeUpdateAction = this.copy(actionTimestamp = Some(timestamp))
+  override def withAuthorId(authorId: Option[ObjectId]): VolumeUpdateAction =
+    this.copy(actionAuthorId = authorId)
+  override def withInfo(info: Option[String]): UpdateAction = this.copy(info = info)
+  override def withActionTracingId(newTracingId: String): LayerUpdateAction =
+    this.copy(actionTracingId = newTracingId)
 }
 
 // Only used to represent legacy update actions from the db where not all fields are set

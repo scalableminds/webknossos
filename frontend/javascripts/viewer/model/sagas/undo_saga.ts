@@ -28,9 +28,10 @@ import {
   setUserBoundingBoxesAction,
 } from "viewer/model/actions/annotation_actions";
 import {
+  type NotifyAboutRejectedTransactionsAction,
   type NotifyAboutSavedTransactionsAction,
   type PushSaveQueueTransaction,
-  pushSaveQueueTransaction,
+  pushValidityMarkerTransaction,
   type RedoAction,
   type UndoAction,
 } from "viewer/model/actions/save_actions";
@@ -133,6 +134,13 @@ type UndoState =
   | BookmarkUndoState
   | WarnUndoState;
 // A pending volume edit's save queue transaction with partial bucket updates.
+// What the save queue reported about saved and rejected transactions (see undo saga).
+type SavedTransactions = {
+  // null until saved.
+  versionByTransactionId: Map<string, number | null>;
+  // Undo/redo markers the server rejected (see notifyAboutRejectedTransactionsAction).
+  rejectedTransactionIds: Set<string>;
+};
 type PartialUpdatesTransaction = {
   transactionId: string;
   bucketAddresses: BucketAddress[];
@@ -329,9 +337,14 @@ function* manageUndoStates(): Saga<never> {
     return true;
   }
 
-  // The versions that partial update transactions were saved at (see VolumePartialUndoState).
-  // Maintained outside of the channel below, because undo and redo wait for saving.
-  const versionByTransactionId: Map<string, number | null> = new Map();
+  // The versions that partial update transactions were saved at (see VolumePartialUndoState),
+  // and the undo/redo markers the server rejected. Maintained outside of the channel below,
+  // because undo and redo wait for saving.
+  const savedTransactions: SavedTransactions = {
+    versionByTransactionId: new Map(),
+    rejectedTransactionIds: new Set(),
+  };
+  const { versionByTransactionId, rejectedTransactionIds } = savedTransactions;
   yield* fork(function* () {
     yield* takeEvery(
       "NOTIFY_ABOUT_SAVED_TRANSACTIONS",
@@ -340,6 +353,16 @@ function* manageUndoStates(): Saga<never> {
           if (versionByTransactionId.has(transactionId)) {
             versionByTransactionId.set(transactionId, version);
           }
+        }
+      },
+    );
+  });
+  yield* fork(function* () {
+    yield* takeEvery(
+      "NOTIFY_ABOUT_REJECTED_TRANSACTIONS",
+      ({ transactionIds }: NotifyAboutRejectedTransactionsAction) => {
+        for (const transactionId of transactionIds) {
+          rejectedTransactionIds.add(transactionId);
         }
       },
     );
@@ -458,7 +481,7 @@ function* manageUndoStates(): Saga<never> {
               prevBookmarks,
               "undo",
               ctx,
-              versionByTransactionId,
+              savedTransactions,
             );
 
             // Since the current segments map changed, we need to update our reference to it.
@@ -495,7 +518,7 @@ function* manageUndoStates(): Saga<never> {
             prevBookmarks,
             "redo",
             ctx,
-            versionByTransactionId,
+            savedTransactions,
           );
 
           // See undo branch for an explanation.
@@ -823,7 +846,7 @@ function* applyStateOfStack(
   prevBookmarks: Array<APIAnnotationBookmark>,
   direction: "undo" | "redo",
   operationContext: OperationContext,
-  versionByTransactionId: Map<string, number | null>,
+  savedTransactions: SavedTransactions,
 ): Saga<void> {
   if (sourceStack.length <= 0) {
     const warningMessage =
@@ -863,7 +886,7 @@ function* applyStateOfStack(
       stateToRestore,
       direction,
       operationContext,
-      versionByTransactionId,
+      savedTransactions,
     );
     if (result === "applied") {
       stackToPushTo.push(stateToRestore);
@@ -930,13 +953,13 @@ function* applyStateOfStack(
  * Undoes or redoes a volume edit made in live collaboration: saves the edit (so that the versions
  * of its partial updates are known), then saves the invalidation or revalidation of these
  * versions, and fetches the affected buckets again, which the backend re-folded. "dropped": the
- * edit can't be undone or redone anymore.
+ * edit can't be undone or redone anymore, e.g. because the server rejected the marker.
  */
 function* applyVolumePartialUndoState(
   undoState: VolumePartialUndoState,
   direction: "undo" | "redo",
   operationContext: OperationContext,
-  versionByTransactionId: Map<string, number | null>,
+  { versionByTransactionId, rejectedTransactionIds }: SavedTransactions,
 ): Saga<"applied" | "dropped"> {
   const { tracingId, transactionIds, bucketAddresses } = undoState.data;
   const volumeTracing = yield* select((state) =>
@@ -965,16 +988,20 @@ function* applyVolumePartialUndoState(
     return "dropped";
   }
 
-  yield* put(
-    pushSaveQueueTransaction(
-      savedVersions.map((version) =>
-        direction === "undo"
-          ? invalidateUpdateActionsFromVersion(version, tracingId)
-          : revalidateUpdateActionsFromVersion(version, tracingId),
-      ),
+  const markerTransaction = pushValidityMarkerTransaction(
+    savedVersions.map((version) =>
+      direction === "undo"
+        ? invalidateUpdateActionsFromVersion(version, tracingId)
+        : revalidateUpdateActionsFromVersion(version, tracingId),
     ),
   );
+  yield* put(markerTransaction);
   yield* call([Model, Model.ensureSavedState], operationContext);
+  if (rejectedTransactionIds.delete(markerTransaction.transactionId)) {
+    // Nothing changed, neither on the server nor locally. A rejection won't go away by retrying.
+    Toast.warning(messages["undo.volume_edit_rejected_in_live_collab"]);
+    return "dropped";
+  }
 
   // The annotation version now includes the change, so the buckets are fetched with it.
   const segmentationLayer = Model.getSegmentationTracingLayer(tracingId);

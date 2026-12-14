@@ -116,6 +116,13 @@ export type InvalidateUpdateActionsFromVersionUpdateAction = ReturnType<
 export type RevalidateUpdateActionsFromVersionUpdateAction = ReturnType<
   typeof revalidateUpdateActionsFromVersion
 >;
+// The update actions of undo and redo. They mark the update actions of an earlier version as
+// invalid or valid again, so they are called (invalidation and revalidation) markers for short. A
+// transaction with markers contains nothing else (see pushValidityMarkerTransaction), so that a
+// rejection by the server can be attributed to it.
+export type UpdateActionsValidityAction =
+  | InvalidateUpdateActionsFromVersionUpdateAction
+  | RevalidateUpdateActionsFromVersionUpdateAction;
 export type LEGACY_UpdateSegmentGroupsUpdateAction = ReturnType<typeof LEGACY_updateSegmentGroups>;
 export type UpdateSegmentGroupsExpandedStateUpdateAction = ReturnType<
   typeof updateSegmentGroupsExpandedState
@@ -144,11 +151,13 @@ export type UpdateBookmarkThumbnailUpdateAction = ReturnType<typeof updateBookma
 export type SplitAgglomerateUpdateAction = ReturnType<typeof splitAgglomerate>;
 export type MergeAgglomerateUpdateAction = ReturnType<typeof mergeAgglomerate>;
 
-// There are two types of UpdateActions. The ones that *need* to be in a separate transaction
-// group. And the ones that don't have this requirement.
+// There are three types of UpdateActions. The ones that *need* to be in a separate transaction
+// group, the undo/redo markers, which need a transaction with only markers, and the ones that
+// don't have such a requirement.
 export type UpdateAction =
   | UpdateActionWithoutIsolationRequirement
-  | UpdateActionWithIsolationRequirement;
+  | UpdateActionWithIsolationRequirement
+  | UpdateActionsValidityAction;
 
 type _ApplicableSkeletonUpdateAction =
   | UpdateTreeUpdateAction
@@ -305,8 +314,6 @@ export type UpdateActionWithoutIsolationRequirement =
   | DeleteSegmentDataUpdateAction
   | UpdateBucketUpdateAction
   | UpdateBucketPartialUpdateAction
-  | InvalidateUpdateActionsFromVersionUpdateAction
-  | RevalidateUpdateActionsFromVersionUpdateAction
   | UpdateTreeVisibilityUpdateAction
   | UpdateTreeEdgesVisibilityUpdateAction
   | UpdateTreeGroupVisibilityUpdateAction
@@ -1082,6 +1089,15 @@ export function invalidateUpdateActionsFromVersion(
     name: "invalidateUpdateActionsFromVersion",
     value: { actionTracingId, invalidatedVersion },
   } as const;
+}
+
+// Whether the action is an invalidateUpdateActionsFromVersion or revalidateUpdateActionsFromVersion
+// marker (see UpdateActionsValidityAction). They are sent in a request of their own (see sliceAppropriateBatchCount).
+export function isValidityMarker(action: { name: string }): action is UpdateActionsValidityAction {
+  return (
+    action.name === "invalidateUpdateActionsFromVersion" ||
+    action.name === "revalidateUpdateActionsFromVersion"
+  );
 }
 
 // Redoes the segmentation changes of exactly one earlier version of this layer, which were undone

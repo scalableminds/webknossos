@@ -13,6 +13,7 @@ import com.scalableminds.webknossos.tracingstore.tracings.{KeyValueStoreConversi
 import com.typesafe.scalalogging.LazyLogging
 
 import javax.inject.Inject
+import play.api.http.Status.UNPROCESSABLE_ENTITY
 import scala.collection.mutable
 import scala.concurrent.ExecutionContext
 
@@ -263,7 +264,7 @@ class InvalidationRefoldService @Inject() (tracingDataStore: TracingDataStore)
               newestMaterialized.value.earliestAccessibleVersion,
               allGroups
             )
-            .toFox
+            .toFox ~> UNPROCESSABLE_ENTITY
         }
       } yield ()
     }

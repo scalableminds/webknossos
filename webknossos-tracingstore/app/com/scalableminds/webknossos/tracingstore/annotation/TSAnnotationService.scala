@@ -36,6 +36,7 @@ import com.scalableminds.webknossos.tracingstore.tracings.skeleton.updating.Skel
 import com.scalableminds.webknossos.tracingstore.tracings.volume.*
 import com.scalableminds.webknossos.tracingstore.{TSRemoteDatastoreClient, TSRemoteWebknossosClient}
 import com.typesafe.scalalogging.LazyLogging
+import play.api.http.Status.UNPROCESSABLE_ENTITY
 import play.api.libs.json.{JsObject, JsValue, Json}
 
 import javax.inject.Inject
@@ -517,16 +518,16 @@ class TSAnnotationService @Inject() (
   ): Fox[Unit] =
     for {
       isTemporaryAnnotation <- temporaryTracingService.isTemporaryAnnotation(annotationId)
-      _ <- Fox.fromBool(
-        !isTemporaryAnnotation
-      ) ?~> "Cannot invalidate or revalidate update actions of temporary annotations."
+      _ <- Fox.fromBool(!isTemporaryAnnotation) ?~>
+        "Cannot invalidate or revalidate update actions of temporary annotations." ~> UNPROCESSABLE_ENTITY
       annotation <- getWithTracings(annotationId, None)
       _ <- Fox.serialCombined(tracingIds.toSeq) { tracingId =>
         for {
           tracing <- annotation.getVolume(tracingId).toFox ?~>
-            s"Cannot invalidate or revalidate update actions: no volume layer $tracingId."
+            s"Cannot invalidate or revalidate update actions: no volume layer $tracingId." ~> UNPROCESSABLE_ENTITY
           _ <- Fox.fromBool(!tracing.getHasEditableMapping) ?~>
-            s"Cannot invalidate or revalidate update actions of volume layer $tracingId, it has an editable mapping."
+            s"Cannot invalidate or revalidate update actions of volume layer $tracingId, it has an editable mapping." ~>
+            UNPROCESSABLE_ENTITY
         } yield ()
       }
     } yield ()

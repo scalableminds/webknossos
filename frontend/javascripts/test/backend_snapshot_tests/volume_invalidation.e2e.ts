@@ -9,7 +9,7 @@ import {
   revalidateUpdateActionsFromVersion,
   updateBucketPartial,
 } from "viewer/model/sagas/volume/update_actions";
-import type { UpdateActionWithoutIsolationRequirement } from "viewer/model/sagas/volume/update_actions";
+import type { UpdateAction } from "viewer/model/sagas/volume/update_actions";
 import { encodeBucketDiffBase64 } from "viewer/model/volumetracing/core/bucket_diff";
 import type { SaveQueueEntry } from "viewer/store";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -36,7 +36,7 @@ describe("Volume update invalidation (E2E)", () => {
     length: number,
     segmentId: number,
     mag: [number, number, number] = [1, 1, 1],
-  ): UpdateActionWithoutIsolationRequirement {
+  ): UpdateAction {
     const runsBase64 = encodeBucketDiffBase64({
       address: [0, 0, 0, 0, null],
       runs: [{ start, length, value: BigInt(segmentId) }],
@@ -45,7 +45,7 @@ describe("Volume update invalidation (E2E)", () => {
       { position: [0, 0, 0], mag, cubeSize: 32, additionalCoordinates: null },
       runsBase64,
       tracingId,
-    ) as unknown as UpdateActionWithoutIsolationRequirement;
+    ) as unknown as UpdateAction;
   }
 
   function invalidate(tracingId: string, invalidatedVersion: number) {
@@ -58,7 +58,7 @@ describe("Volume update invalidation (E2E)", () => {
 
   async function save(
     annotation: APIAnnotation,
-    actionGroups: UpdateActionWithoutIsolationRequirement[][],
+    actionGroups: UpdateAction[][],
     previousVersion: number,
   ) {
     const [queue]: [SaveQueueEntry[], number] = addVersionNumbers(
@@ -179,8 +179,12 @@ describe("Volume update invalidation (E2E)", () => {
     );
 
     // Revalidating a version that is valid is rejected.
-    await expect(save(annotation, [[revalidate(tracingId, 1)]], 7)).rejects.toBeDefined();
-    await expect(save(annotation, [[revalidate(tracingId, 5)]], 7)).rejects.toBeDefined();
+    await expect(save(annotation, [[revalidate(tracingId, 1)]], 7)).rejects.toMatchObject({
+      status: 422,
+    });
+    await expect(save(annotation, [[revalidate(tracingId, 5)]], 7)).rejects.toMatchObject({
+      status: 422,
+    });
   });
 
   it("rejects invalid invalidations", async () => {
@@ -189,11 +193,30 @@ describe("Volume update invalidation (E2E)", () => {
     await save(annotation, [[stroke(tracingId, 0, 10, 6)], [invalidate(tracingId, 1)]], 0);
 
     // Already invalidated.
-    await expect(save(annotation, [[invalidate(tracingId, 1)]], 2)).rejects.toBeDefined();
+    await expect(save(annotation, [[invalidate(tracingId, 1)]], 2)).rejects.toMatchObject({
+      status: 422,
+    });
     // Not older than the invalidation marker's own version.
-    await expect(save(annotation, [[invalidate(tracingId, 3)]], 2)).rejects.toBeDefined();
+    await expect(save(annotation, [[invalidate(tracingId, 3)]], 2)).rejects.toMatchObject({
+      status: 422,
+    });
     // A version without partial bucket updates.
-    await expect(save(annotation, [[invalidate(tracingId, 2)]], 2)).rejects.toBeDefined();
+    await expect(save(annotation, [[invalidate(tracingId, 2)]], 2)).rejects.toMatchObject({
+      status: 422,
+    });
     expect(await readBucket(annotation, tracingId, 2)).toEqual(Array(20).fill(0));
+  });
+
+  it("rejects update groups that mix markers with other actions", async () => {
+    const annotation = await createExplorational(datasetId, "volume", false, null);
+    const tracingId = annotation.annotationLayers[0].tracingId;
+    await save(annotation, [[stroke(tracingId, 0, 10, 6)]], 0);
+
+    await expect(
+      save(annotation, [[stroke(tracingId, 10, 4, 7), invalidate(tracingId, 1)]], 1),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(await readBucket(annotation, tracingId, 1)).toEqual(
+      Array(10).fill(6).concat(Array(10).fill(0)),
+    );
   });
 });

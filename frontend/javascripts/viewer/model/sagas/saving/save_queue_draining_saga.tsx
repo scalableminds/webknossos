@@ -27,6 +27,7 @@ import {
 } from "viewer/model/actions/operation_context_actions";
 import {
   dispatchEnsureHasNewestVersionAsync,
+  notifyAboutRejectedTransactionsAction,
   notifyAboutSavedTransactionsAction,
   type SaveNowAction,
   setHasSaveErrorAction,
@@ -54,6 +55,7 @@ import {
   SAVE_RETRY_WAITING_TIME,
 } from "viewer/model/sagas/saving/save_saga_constants";
 import type { UpdateAction } from "viewer/model/sagas/volume/update_actions";
+import { isValidityMarker } from "viewer/model/sagas/volume/update_actions";
 import { Model, Store } from "viewer/singletons";
 import type { SaveQueueEntry, WebknossosState } from "viewer/store";
 import { waitFor } from "../saga_helpers";
@@ -64,6 +66,9 @@ import {
 } from "./save_mutex_saga";
 
 const MAX_ON_CONFLICT_RETRIES = 10;
+// The tracingstore rejects invalid undo/redo markers with this status (see
+// AnnotationTransactionService.validateValidityMarkers).
+const UNPROCESSABLE_ENTITY = 422;
 
 export function* pushSaveQueueAsync(): Saga<never> {
   /*
@@ -312,9 +317,53 @@ export function* sendSaveRequestToServer(
         throw error;
       }
 
+      const httpStatus = getHttpStatus(error);
+      if (
+        httpStatus === UNPROCESSABLE_ENTITY &&
+        compactedSaveQueue.every(consistsOfValidityMarkers)
+      ) {
+        // The server rejected an undo or redo (see InvalidationRefoldPlanner.validate), before
+        // storing it. Retrying won't help, and would block saving forever. So it is dropped, and
+        // the undo saga is told. As markers are sent in requests of their own, nothing else is
+        // dropped with it. Other failures (e.g., 400 for an unavailable storage) are no verdict
+        // on the marker, which may even be stored already, so those are retried.
+        console.warn("The server rejected an undo or redo, which is dropped. Error:", error);
+        yield* put(shiftSaveQueueAction(saveQueue.length));
+        yield* put(
+          notifyAboutRejectedTransactionsAction(
+            compactedSaveQueue.map((entry) => entry.transactionId),
+          ),
+        );
+        // The server's error (which contains its reason) isn't an Error, so it is prefixed with a
+        // readable title. The rejection is expected occasionally (e.g., for an undo of a version
+        // that is too old), so it is reported as a warning.
+        yield* call(
+          { context: ErrorHandling, fn: ErrorHandling.notifyWithPrefix },
+          error,
+          "The server rejected an undo or redo: ",
+          {
+            markers: compactedSaveQueue.flatMap((entry) =>
+              entry.actions.filter(isValidityMarker).map((action) => ({
+                name: action.name,
+                markedVersion:
+                  action.name === "invalidateUpdateActionsFromVersion"
+                    ? action.value.invalidatedVersion
+                    : action.value.revalidatedVersion,
+                version: entry.version,
+              })),
+            ),
+            compactedSaveQueue,
+          },
+          "warning",
+        );
+        // Earlier attempts may have failed for other reasons. As for a successful save, that
+        // error is resolved. The undo saga warns about the rejection separately.
+        yield* call(setSaveErrorDisplay, false);
+        return { numberOfSentItems: saveQueue.length, hadConflict: false };
+      }
+
       console.warn("Error during saving. Will retry. Error:", error);
-      // @ts-expect-error
-      if (error.status === 409 && !shouldFailOnConflict) {
+      if (httpStatus === 409 && !shouldFailOnConflict) {
         return { numberOfSentItems: 0, hadConflict: true };
       }
 
@@ -336,8 +385,7 @@ export function* sendSaveRequestToServer(
         retryCount,
       });
 
-      // @ts-expect-error
-      if (error.status === 409) {
+      if (httpStatus === 409) {
         // HTTP Code 409 'conflict' for dirty state
         window.onbeforeunload = null;
         yield* call(
@@ -472,9 +520,38 @@ export function closeSaveErrorToasts(): void {
   Toast.close(messages["save.failed"]);
 }
 
+// The HTTP status code of a failed request (see handle_request_error_helper), or null for other errors.
+function getHttpStatus(error: unknown): number | null {
+  return typeof error === "object" &&
+    error != null &&
+    "status" in error &&
+    typeof error.status === "number"
+    ? error.status
+    : null;
+}
+
+// Whether the entry consists of undo/redo markers. Entries that mix them with other update actions
+// aren't supported (see pushValidityMarkerTransaction), as a rejection couldn't be handled.
+function consistsOfValidityMarkers(entry: SaveQueueEntry): boolean {
+  const markerCount = entry.actions.filter(isValidityMarker).length;
+  if (markerCount > 0 && markerCount < entry.actions.length) {
+    throw new Error("A save queue entry must not mix undo/redo markers with other update actions.");
+  }
+  return markerCount > 0;
+}
+
 // This function returns the first n batches of the provided array, so that the count of
-// all actions in these n batches does not exceed MAXIMUM_ACTION_COUNT_PER_SAVE
-function sliceAppropriateBatchCount(batches: Array<SaveQueueEntry>): Array<SaveQueueEntry> {
+// all actions in these n batches does not exceed MAXIMUM_ACTION_COUNT_PER_SAVE.
+// A transaction of undo/redo markers is sent in a request of its own, so that a rejection by the
+// server can be attributed to it (see sendSaveRequestToServer).
+function sliceAppropriateBatchCount(allBatches: Array<SaveQueueEntry>): Array<SaveQueueEntry> {
+  const firstMarkerIndex = allBatches.findIndex(consistsOfValidityMarkers);
+  if (firstMarkerIndex === 0) {
+    const { transactionId } = allBatches[0];
+    const end = allBatches.findIndex((batch) => batch.transactionId !== transactionId);
+    return end === -1 ? allBatches : allBatches.slice(0, end);
+  }
+  const batches = firstMarkerIndex === -1 ? allBatches : allBatches.slice(0, firstMarkerIndex);
   const slicedBatches = [];
   let actionCount = 0;
 

@@ -134,6 +134,8 @@ A reload is necessary to return to a valid state.`,
     "Undo/redo is not supported during proofreading yet. Please use the 'Version History' entry in the menu next to the 'Save' button.",
   "undo.volume_edit_too_old_in_live_collab":
     "This volume edit is too old to be undone or redone, as too many changes were made to this annotation since. If you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
+  "undo.volume_edit_rejected_in_live_collab":
+    "The server refused to undo or redo this volume edit, so it is kept as it is. If you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
   "undo.volume_edit_not_undoable_in_live_collab":
     "This volume edit cannot be undone or redone anymore. If you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
   "undo.collaboration_mode_changed":

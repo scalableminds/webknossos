@@ -1,3 +1,4 @@
+import ErrorHandling from "libs/error_handling";
 import Toast from "libs/toast";
 import { sleep } from "libs/utils";
 import isEqual from "lodash-es/isEqual";
@@ -10,7 +11,11 @@ import { WkDevFlags } from "viewer/api/wk_dev";
 import constants, { OrthoViews, type Vector3 } from "viewer/constants";
 import { AnnotationTool } from "viewer/model/accessors/tool_accessor";
 import { setPositionAction } from "viewer/model/actions/flycam_actions";
-import { dispatchRedoAsync, dispatchUndoAsync } from "viewer/model/actions/save_actions";
+import {
+  dispatchRedoAsync,
+  dispatchUndoAsync,
+  saveNowAction,
+} from "viewer/model/actions/save_actions";
 import { updateUserSettingAction } from "viewer/model/actions/settings_actions";
 import { setToolAction } from "viewer/model/actions/ui_actions";
 import {
@@ -66,8 +71,30 @@ class FakeTracingstore {
     private receivedDataPerSaveRequest: SaveQueueEntry[][],
   ) {}
 
+  // Rejects requests with undo/redo markers, like the real one does for invalid ones.
+  rejectMarkers = false;
+  // HTTP statuses that the next requests with undo/redo markers fail with, e.g. due to an outage.
+  markerRequestFailures: number[] = [];
+
   sendSaveRequestWithToken = async (_url: string, payload: { data: SaveQueueEntry[] }) => {
     this.receivedDataPerSaveRequest.push(payload.data);
+    const isMarker = (action: { name: string }) =>
+      action.name === "invalidateUpdateActionsFromVersion" ||
+      action.name === "revalidateUpdateActionsFromVersion";
+    const markerCount = payload.data.flatMap((entry) => entry.actions).filter(isMarker).length;
+    const actionCount = payload.data.flatMap((entry) => entry.actions).length;
+    if (markerCount > 0 && markerCount < actionCount) {
+      this.errors.push("Markers were sent together with other actions.");
+    }
+    const failureStatus = markerCount > 0 ? this.markerRequestFailures.shift() : undefined;
+    if (failureStatus != null) {
+      // Retry right away instead of after the save queue's retry delay.
+      setTimeout(() => Store.dispatch(saveNowAction()), 0);
+      throw Object.assign(new Error("Save request failed"), { status: failureStatus });
+    }
+    if (markerCount > 0 && this.rejectMarkers) {
+      throw Object.assign(new Error("Unprocessable Entity"), { status: 422 });
+    }
     for (const entry of payload.data) {
       const actions = entry.actions.map(
         (action) =>
@@ -422,6 +449,99 @@ describe("Volume undo/redo in live collaboration", () => {
     expect(await getValueAt(context, position)).toBe(0);
     expect(await getValueAt(context, alsoInStroke)).toBe(7);
     expect(await getValueAt(context, notInStroke)).toBe(7);
+  });
+
+  it<WebknossosTestContext>("drops an undo the server rejects, and keeps saving", async (context) => {
+    brushAt(position);
+    await context.api.tracing.save();
+    server.rejectMarkers = true;
+    vi.mocked(Toast.warning).mockClear();
+    vi.mocked(ErrorHandling.notifyWithPrefix).mockClear();
+
+    await dispatchUndoAsync(Store.dispatch);
+
+    expect(Toast.warning).toHaveBeenCalledWith(expect.stringContaining("refused to undo or redo"));
+    expect(ErrorHandling.notifyWithPrefix).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 422 }),
+      "The server rejected an undo or redo: ",
+      expect.objectContaining({
+        markers: [expect.objectContaining({ name: "invalidateUpdateActionsFromVersion" })],
+      }),
+      "warning",
+    );
+    expect(Store.getState().save.queue).toEqual([]);
+    expect(
+      server.log.some((batch) => batch.value.some((action) => action.name.endsWith("FromVersion"))),
+    ).toBe(false);
+    expect(await getValueAt(context, position)).toBe(5);
+    // The entry is gone: there is nothing left to undo or redo.
+    vi.mocked(Toast.info).mockClear();
+    await dispatchRedoAsync(Store.dispatch);
+    expect(Toast.info).toHaveBeenCalledWith(
+      expect.stringContaining("no action that could be redone"),
+    );
+
+    // Saving still works, and so does undoing later edits.
+    server.rejectMarkers = false;
+    Store.dispatch(setActiveCellAction(6n));
+    brushAt(notInStroke);
+    await context.api.tracing.save();
+    expect(server.log.at(-1)?.value.some((action) => action.name === "updateBucketPartial")).toBe(
+      true,
+    );
+    await dispatchUndoAsync(Store.dispatch);
+    expect(await getValueAt(context, notInStroke)).toBe(0);
+    expect(await getValueAt(context, position)).toBe(5);
+  });
+
+  it<WebknossosTestContext>("clears the save error when an undo is rejected after its request failed", async (context) => {
+    brushAt(position);
+    await context.api.tracing.save();
+    server.markerRequestFailures = [500];
+    server.rejectMarkers = true;
+    vi.mocked(Toast.warning).mockClear();
+    vi.mocked(ErrorHandling.notifyWithPrefix).mockClear();
+
+    await dispatchUndoAsync(Store.dispatch);
+
+    expect(Toast.warning).toHaveBeenCalledWith(expect.stringContaining("refused to undo or redo"));
+    expect(ErrorHandling.notifyWithPrefix).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 422 }),
+      "The server rejected an undo or redo: ",
+      expect.objectContaining({
+        markers: [expect.objectContaining({ name: "invalidateUpdateActionsFromVersion" })],
+      }),
+      "warning",
+    );
+    expect(server.markerRequestFailures).toEqual([]);
+    expect(Store.getState().save.queue).toEqual([]);
+    // Otherwise, "Failed to save annotation. Retrying." would stay, with nothing left to save.
+    expect(Store.getState().save.hasSaveError).toBe(false);
+    expect(await getValueAt(context, position)).toBe(5);
+  });
+
+  it<WebknossosTestContext>("retries an undo whose request fails without the server rejecting it", async (context) => {
+    // E.g., the tracingstore's storage is unavailable. It answers with 400, which is no
+    // verdict on the marker, and may even happen after the marker was stored.
+    brushAt(position);
+    await context.api.tracing.save();
+    server.markerRequestFailures = [400];
+    vi.mocked(Toast.warning).mockClear();
+
+    await dispatchUndoAsync(Store.dispatch);
+
+    expect(Toast.warning).not.toHaveBeenCalledWith(
+      expect.stringContaining("refused to undo or redo"),
+    );
+    expect(server.markerRequestFailures).toEqual([]);
+    expect(
+      server.log.some((batch) =>
+        batch.value.some((action) => action.name === "invalidateUpdateActionsFromVersion"),
+      ),
+    ).toBe(true);
+    expect(Store.getState().save.queue).toEqual([]);
+    expect(Store.getState().save.hasSaveError).toBe(false);
+    expect(await getValueAt(context, position)).toBe(0);
   });
 
   it<WebknossosTestContext>("refetches the buckets of another user's undone stroke, keeping own unsaved edits", async (context) => {

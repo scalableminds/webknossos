@@ -6,6 +6,7 @@ import type { APIUserCompact } from "types/api_types";
 import type { OperationContext } from "viewer/model/sagas/operation_context_saga";
 import type {
   UpdateAction,
+  UpdateActionsValidityAction,
   UpdateActionWithIsolationRequirement,
   UpdateActionWithoutIsolationRequirement,
 } from "viewer/model/sagas/volume/update_actions";
@@ -25,6 +26,9 @@ export type SaveNowAction = ReturnType<typeof saveNowAction>;
 export type ShiftSaveQueueAction = ReturnType<typeof shiftSaveQueueAction>;
 export type NotifyAboutSavedTransactionsAction = ReturnType<
   typeof notifyAboutSavedTransactionsAction
+>;
+export type NotifyAboutRejectedTransactionsAction = ReturnType<
+  typeof notifyAboutRejectedTransactionsAction
 >;
 type DiscardSaveQueueAction = ReturnType<typeof discardSaveQueueAction>;
 export type SetLastSaveTimestampAction = ReturnType<typeof setLastSaveTimestampAction>;
@@ -72,6 +76,7 @@ export type SaveAction =
   | SaveNowAction
   | ShiftSaveQueueAction
   | NotifyAboutSavedTransactionsAction
+  | NotifyAboutRejectedTransactionsAction
   | DiscardSaveQueueAction
   | NotifyAboutUpdatedBucketsAction
   | SetLastSaveTimestampAction
@@ -100,8 +105,9 @@ export type SaveAction =
 
 // The following actions can be used to "push" update actions into the local save queue
 // of the Store.
-// The action creators pushSaveQueueTransaction and pushSaveQueueTransactionIsolated
-// are typed so that update actions that need isolation are isolated in a group each.
+// The action creators pushSaveQueueTransaction, pushSaveQueueTransactionIsolated and
+// pushValidityMarkerTransaction are typed so that update actions that need isolation are isolated
+// in a group each, and undo/redo markers aren't mixed with other update actions.
 // From this point on, we can assume that the groups fulfill the isolation requirement.
 export const pushSaveQueueTransaction = (
   items: Array<UpdateActionWithoutIsolationRequirement>,
@@ -121,11 +127,28 @@ export const pushSaveQueueTransactionIsolated = (
     transactionId: getUid(),
   }) as const;
 
+// Undo/redo markers get a transaction without other update actions, so that a rejection by the
+// server can be attributed to them (see sendSaveRequestToServer).
+export const pushValidityMarkerTransaction = (
+  markers: Array<UpdateActionsValidityAction>,
+): PushSaveQueueTransaction =>
+  ({
+    type: "PUSH_SAVE_QUEUE_TRANSACTION",
+    items: markers,
+    transactionId: getUid(),
+  }) as const;
+
 // Tells which version each saved save queue transaction (see pushSaveQueueTransaction) got. A
 // transaction split into several save queue entries has one version. Consumed by the undo saga,
 // which refers to volume edits by their version (see invalidateUpdateActionsFromVersion).
 export const notifyAboutSavedTransactionsAction = (versionByTransactionId: Map<string, number>) =>
   ({ type: "NOTIFY_ABOUT_SAVED_TRANSACTIONS", versionByTransactionId }) as const;
+
+// Tells which save queue transactions the server rejected and which were dropped from the save
+// queue therefore. This only happens to undo/redo markers (see isValidityMarker),
+// whose rejection would otherwise block saving forever.
+export const notifyAboutRejectedTransactionsAction = (transactionIds: string[]) =>
+  ({ type: "NOTIFY_ABOUT_REJECTED_TRANSACTIONS", transactionIds }) as const;
 
 export const notifyAboutUpdatedBucketsAction = (count: number) =>
   ({ type: "NOTIFY_ABOUT_UPDATED_BUCKETS", count }) as const;

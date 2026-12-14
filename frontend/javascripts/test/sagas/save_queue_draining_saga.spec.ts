@@ -26,6 +26,7 @@ import {
 import {
   addBookmark,
   createEdge,
+  invalidateUpdateActionsFromVersion,
   updateActiveNode,
   updateActiveSegmentId,
   updateBookmarkThumbnail,
@@ -270,6 +271,35 @@ describe("Save Saga", () => {
         },
       ),
     );
+  });
+
+  it("should send undo/redo markers in a request of their own", () => {
+    const saveQueue = createSaveQueueFromUpdateActions(
+      [
+        [createEdge(1, 0, 1, tracingId)],
+        [invalidateUpdateActionsFromVersion(3, tracingId)],
+        [createEdge(1, 1, 2, tracingId)],
+      ],
+      TIMESTAMP,
+    );
+    const saga = sendSaveRequestToServer(true);
+    saga.next();
+    saga.next(saveQueue);
+    saga.next(LAST_VERSION);
+    saga.next(annotationId);
+    const request = saga.next(TRACINGSTORE_URL).value as ReturnType<typeof call>;
+    const { data } = request.payload.args[1] as { data: SaveQueueEntry[] };
+    expect(data.map((entry) => entry.actions[0].name)).toEqual(["createEdge"]);
+  });
+
+  it("should refuse save queue entries that mix undo/redo markers with other update actions", () => {
+    const saveQueue = createSaveQueueFromUpdateActions(
+      [[createEdge(1, 0, 1, tracingId), invalidateUpdateActionsFromVersion(3, tracingId)]],
+      TIMESTAMP,
+    );
+    const saga = sendSaveRequestToServer(true);
+    saga.next();
+    expect(() => saga.next(saveQueue)).toThrow(/must not mix undo\/redo markers/);
   });
 
   it("should retry update actions", () => {

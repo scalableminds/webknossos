@@ -200,6 +200,10 @@ export default function LayerSettingsHeader({
     dataset.dataStore,
     APIJobCommand.COMPUTE_SEGMENT_INDEX_FILE,
   );
+  const isMaterializeVolumeAnnotationJobAvailable = useIsJobAvailable(
+    dataset.dataStore,
+    APIJobCommand.MATERIALIZE_VOLUME_ANNOTATION,
+  );
   const annotation = useWkSelector((state) => state.annotation);
   const controlMode = useWkSelector((state) => state.temporaryConfiguration.controlMode);
   const isAdminOrManager = useWkSelector((state) =>
@@ -548,7 +552,11 @@ export default function LayerSettingsHeader({
   // --- Build menu items ---
 
   const possibleItems: MenuProps["items"] = [
-    isVolumeTracing && !isDisabled && maybeFallbackLayer != null && isAdminOrManager
+    isVolumeTracing &&
+    !isDisabled &&
+    maybeFallbackLayer != null &&
+    isAdminOrManager &&
+    isMaterializeVolumeAnnotationJobAvailable
       ? getMergeWithFallbackLayerItem()
       : null,
     dataset.isEditable ? getReloadDataItem() : null,

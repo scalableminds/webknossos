@@ -2796,6 +2796,131 @@ exports[`Annotation API (E2E) > getAnnotationInformation() for public annotation
 }
 `;
 
+exports[`Annotation API (E2E) > getCompactAnnotationsForUser() 1`] = `
+[
+  {
+    "annotationLayers": [
+      {
+        "name": "Skeleton",
+        "stats": {
+          "branchPointCount": 0,
+          "edgeCount": 28965,
+          "nodeCount": 28967,
+          "treeCount": 2,
+        },
+        "tracingId": "tracingId",
+        "typ": "Skeleton",
+      },
+    ],
+    "collaborationMode": "Exclusive",
+    "created": "created",
+    "dataSetName": "2012-06-28_Cortex",
+    "datasetId": "570b9f4e4bb848d0885ee711",
+    "description": "",
+    "id": "id",
+    "isLockedByOwner": false,
+    "layerRegistration": null,
+    "modified": "modified",
+    "name": "",
+    "organization": "Organization_X",
+    "owner": {
+      "firstName": "user_A",
+      "id": "id",
+      "lastName": "last_A",
+    },
+    "state": "Active",
+    "stats": {},
+    "tags": [
+      "2012-06-28_Cortex",
+    ],
+    "teams": [],
+    "tracingTime": "tracingTime",
+    "typ": "Explorational",
+    "visibility": "Public",
+  },
+  {
+    "annotationLayers": [
+      {
+        "name": "Skeleton",
+        "stats": {
+          "branchPointCount": 0,
+          "edgeCount": 28965,
+          "nodeCount": 28967,
+          "treeCount": 2,
+        },
+        "tracingId": "tracingId",
+        "typ": "Skeleton",
+      },
+    ],
+    "collaborationMode": "OwnerOnly",
+    "created": "created",
+    "dataSetName": "2012-06-28_Cortex",
+    "datasetId": "570b9f4e4bb848d0885ee711",
+    "description": "",
+    "id": "id",
+    "isLockedByOwner": false,
+    "layerRegistration": null,
+    "modified": "modified",
+    "name": "",
+    "organization": "Organization_X",
+    "owner": {
+      "firstName": "user_A",
+      "id": "id",
+      "lastName": "last_A",
+    },
+    "state": "Active",
+    "stats": {},
+    "tags": [
+      "2012-06-28_Cortex",
+    ],
+    "teams": [],
+    "tracingTime": "tracingTime",
+    "typ": "Explorational",
+    "visibility": "Internal",
+  },
+  {
+    "annotationLayers": [
+      {
+        "name": "Skeleton",
+        "stats": {
+          "branchPointCount": 0,
+          "edgeCount": 28965,
+          "nodeCount": 28967,
+          "treeCount": 2,
+        },
+        "tracingId": "tracingId",
+        "typ": "Skeleton",
+      },
+    ],
+    "collaborationMode": "OwnerOnly",
+    "created": "created",
+    "dataSetName": "2012-06-28_Cortex",
+    "datasetId": "570b9f4e4bb848d0885ee711",
+    "description": "",
+    "id": "id",
+    "isLockedByOwner": false,
+    "layerRegistration": null,
+    "modified": "modified",
+    "name": "",
+    "organization": "Organization_X",
+    "owner": {
+      "firstName": "user_A",
+      "id": "id",
+      "lastName": "last_A",
+    },
+    "state": "Active",
+    "stats": {},
+    "tags": [
+      "2012-06-28_Cortex",
+    ],
+    "teams": [],
+    "tracingTime": "tracingTime",
+    "typ": "Explorational",
+    "visibility": "Internal",
+  },
+]
+`;
+
 exports[`Annotation API (E2E) > getReadableAnnotations() 1`] = `
 [
   {

@@ -219,6 +219,8 @@ class DashboardView extends PureComponent<PropsWithRouter, State> {
           children: (
             <RenderingTabContext.Provider value="annotations">
               <AnnotationsView
+                // Remount for another user, so that the selection and search of the previous one are reset.
+                key={this.props.userId ?? ""}
                 isAdminView={this.props.isAdminView}
                 userId={this.props.userId}
                 activeUser={this.props.activeUser}

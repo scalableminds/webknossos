@@ -261,6 +261,138 @@ describe("Volume Tracing", () => {
     expect(await valueAt([17, 16, 16])).toBe(0);
   });
 
+  it<WebknossosTestContext>("Dragging the brush on a rotated layer paints along the rendered path", async ({
+    api,
+    mocks,
+  }) => {
+    vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ volumeTracingId: "uint16", color: "uint8" }, 0, 5),
+    );
+    await api.data.reloadAllBuckets();
+    const layerName = api.data.getVolumeTracingLayerIds()[0];
+    // Rotates the layer by 90° around the x axis through [16, 16, 16]: the rendered
+    // position of a layer position [x, y, z] is [x, 32 - z, y].
+    const center: Vector3 = [16, 16, 16];
+    Store.dispatch(
+      setLayerTransformsAction(layerName, [
+        { type: "affine", matrix: translationMatrix(V3.scale(center, -1)) },
+        {
+          type: "affine",
+          matrix: [
+            [1, 0, 0, 0],
+            [0, 0, -1, 0],
+            [0, 1, 0, 0],
+            [0, 0, 0, 1],
+          ],
+        },
+        { type: "affine", matrix: translationMatrix(center) },
+      ]),
+    );
+
+    const newCellId = 2n;
+    Store.dispatch(updateUserSettingAction("brushSize", 4));
+    Store.dispatch(setPositionAction(center));
+    Store.dispatch(setToolAction(AnnotationTool.BRUSH));
+    Store.dispatch(setActiveCellAction(newCellId));
+    // Drags from the center to the rendered position [26, 6, 16], which is the
+    // layer position [26, 16, 26].
+    Store.dispatch(startEditingAction(center, OrthoViews.PLANE_XY));
+    Store.dispatch(addToContourListAction(center));
+    Store.dispatch(addToContourListAction([26, 16, 26]));
+    Store.dispatch(finishEditingAction());
+
+    expect(hasRootSagaCrashed()).toBe(false);
+    const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
+    // The end point and the middle of the path, far outside of the initial dab.
+    expect(await valueAt([26, 16, 26])).toBe(Number(newCellId));
+    expect(await valueAt([21, 16, 21])).toBe(Number(newCellId));
+    // Off the path within the layer's XZ plane, and off that plane.
+    expect(await valueAt([26, 16, 16])).toBe(0);
+    expect(await valueAt([21, 17, 21])).toBe(0);
+  });
+
+  it<WebknossosTestContext>("A brush stroke ends when the transform of the layer changes", async ({
+    api,
+    mocks,
+  }) => {
+    vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ volumeTracingId: "uint16", color: "uint8" }, 0, 5),
+    );
+    await api.data.reloadAllBuckets();
+    const layerName = api.data.getVolumeTracingLayerIds()[0];
+    // Rotates the layer by 90° around the x axis through [16, 16, 16], as above.
+    const center: Vector3 = [16, 16, 16];
+    Store.dispatch(
+      setLayerTransformsAction(layerName, [
+        { type: "affine", matrix: translationMatrix(V3.scale(center, -1)) },
+        {
+          type: "affine",
+          matrix: [
+            [1, 0, 0, 0],
+            [0, 0, -1, 0],
+            [0, 1, 0, 0],
+            [0, 0, 0, 1],
+          ],
+        },
+        { type: "affine", matrix: translationMatrix(center) },
+      ]),
+    );
+
+    const newCellId = 2n;
+    Store.dispatch(updateUserSettingAction("brushSize", 10));
+    Store.dispatch(setPositionAction(center));
+    Store.dispatch(setToolAction(AnnotationTool.BRUSH));
+    Store.dispatch(setActiveCellAction(newCellId));
+    Store.dispatch(startEditingAction(center, OrthoViews.PLANE_XY));
+    Store.dispatch(addToContourListAction(center));
+    // E.g., the segmentation layer is switched to native rendering during the stroke.
+    // The next position is computed without the transform, so mapping it with the
+    // transform from pointer-down would paint somewhere else.
+    Store.dispatch(setLayerTransformsAction(layerName, null));
+    Store.dispatch(addToContourListAction([16, 16, 26]));
+    Store.dispatch(finishEditingAction());
+
+    expect(hasRootSagaCrashed()).toBe(false);
+    const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
+    expect(await valueAt([16, 16, 16])).toBe(Number(newCellId));
+    expect(await valueAt([16, 16, 26])).toBe(0);
+  });
+
+  it<WebknossosTestContext>("Brushing a layer that is translated by half a voxel snaps to the layer's voxels", async ({
+    api,
+    mocks,
+  }) => {
+    vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ volumeTracingId: "uint16", color: "uint8" }, 0, 5),
+    );
+    await api.data.reloadAllBuckets();
+    const layerName = api.data.getVolumeTracingLayerIds()[0];
+    // The layer's voxel centers lie on integers along the rendered x axis. A brush that
+    // snapped to the half-integers of the rendered space would be half a voxel off.
+    Store.dispatch(
+      setLayerTransformsAction(layerName, [
+        { type: "affine", matrix: translationMatrix([0.5, 0, 0]) },
+      ]),
+    );
+
+    const newCellId = 2n;
+    // A brush of size 1 paints exactly the hovered voxel, if it's centered on it.
+    Store.dispatch(updateUserSettingAction("brushSize", 1));
+    Store.dispatch(setPositionAction([16, 16, 16]));
+    Store.dispatch(setToolAction(AnnotationTool.BRUSH));
+    Store.dispatch(setActiveCellAction(newCellId));
+    const floatingPosition: Vector3 = [16.3, 16.4, 16];
+    Store.dispatch(startEditingAction([16, 16, 16], OrthoViews.PLANE_XY, floatingPosition));
+    Store.dispatch(addToContourListAction([16, 16, 16], floatingPosition));
+    Store.dispatch(finishEditingAction());
+
+    expect(hasRootSagaCrashed()).toBe(false);
+    const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
+    expect(await valueAt([16, 16, 16])).toBe(Number(newCellId));
+    expect(await valueAt([15, 16, 16])).toBe(0);
+    expect(await valueAt([17, 16, 16])).toBe(0);
+  });
+
   it<WebknossosTestContext>("Brushing an obliquely rotated layer paints every voxel that the viewport plane cuts through", async ({
     api,
     mocks,

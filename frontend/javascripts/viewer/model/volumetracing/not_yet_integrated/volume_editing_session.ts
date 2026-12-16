@@ -67,9 +67,10 @@ export class VolumeEditingSession {
   ): void {
     if (this.stroke != null) throw new Error("A brush stroke is already open");
     const tx = this.nextTransaction(ctx);
-    this.stroke = { tx, ctx, path: [start], radius, planeAxis, voxelToShapeSpace };
-    // A pointer-down alone already paints a dab.
+    // A pointer-down alone already paints a dab. The stroke is only opened once the dab
+    // was rasterized, so that a throwing dab (e.g., for a singular map) leaves no stroke open.
     rasterize({ kind: "brush", path: [start], radius, planeAxis, voxelToShapeSpace }, ctx, tx);
+    this.stroke = { tx, ctx, path: [start], radius, planeAxis, voxelToShapeSpace };
     tx.flushToCube();
   }
 

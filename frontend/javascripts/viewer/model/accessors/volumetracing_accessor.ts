@@ -1,4 +1,5 @@
 import { V3 } from "libs/mjs";
+import { mod } from "libs/utils";
 import memoize from "lodash-es/memoize";
 import memoizeOne from "memoize-one";
 import messages from "messages";
@@ -64,7 +65,7 @@ import {
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
 import { setSelectedSegmentsOrGroupAction } from "../actions/volumetracing_actions";
 import { MagInfo } from "../helpers/mag_info";
-import type { Transform } from "../helpers/transformation_helpers";
+import { roundIfAlmostInteger, type Transform } from "../helpers/transformation_helpers";
 
 export function getVolumeTracings(annotation: StoreAnnotation): Array<VolumeTracing> {
   return annotation.volumes;
@@ -664,23 +665,44 @@ export function getMagInRenderedSpace(mag: Vector3, transform: Transform): Vecto
   ) as Vector3;
 }
 
-function _getBrushMagInRenderedSpace(state: WebknossosState): Vector3 | null {
+/**
+ * A corner of the voxels of `magInRenderedSpace` in the rendered space, reduced to
+ * [0, mag) per axis. For an axis-aligned transform, the voxel boundaries lie at
+ * origin + k * mag. A translation by half a voxel (e.g., for a rotation around the
+ * center of a dataset with an odd extent) shifts this grid off the integers.
+ */
+export function getGridOriginInRenderedSpace(
+  magInRenderedSpace: Vector3,
+  transform: Transform,
+): Vector3 {
+  if (transform === IdentityTransform) {
+    return [0, 0, 0];
+  }
+  const matrix = transform.affineMatrix;
+  return [0, 1, 2].map((row) =>
+    mod(roundIfAlmostInteger(matrix[row * 4 + 3]), magInRenderedSpace[row]),
+  ) as Vector3;
+}
+
+export type BrushGrid = { mag: Vector3; origin: Vector3 };
+
+function _getBrushGridInRenderedSpace(state: WebknossosState): BrushGrid | null {
   const volumeTracing = getActiveSegmentationTracing(state);
   const magWithZoomStep = getRenderableMagForSegmentationTracing(state, volumeTracing);
   if (volumeTracing == null || magWithZoomStep == null) {
     return null;
   }
-  return getMagInRenderedSpace(
-    magWithZoomStep.mag,
-    getTransformForSegmentationTracing(state, volumeTracing),
-  );
+  const transform = getTransformForSegmentationTracing(state, volumeTracing);
+  const mag = getMagInRenderedSpace(magWithZoomStep.mag, transform);
+  return { mag, origin: getGridOriginInRenderedSpace(mag, transform) };
 }
 
 /**
- * The mag in which the brush paints, in the axes of the rendered space (see
- * getMagInRenderedSpace). The brush and its preview snap to this grid.
+ * The voxel grid in which the brush paints, in the rendered space (see
+ * getMagInRenderedSpace and getGridOriginInRenderedSpace). The brush and its
+ * preview snap to this grid.
  */
-export const getBrushMagInRenderedSpace = reuseInstanceOnEquality(_getBrushMagInRenderedSpace);
+export const getBrushGridInRenderedSpace = reuseInstanceOnEquality(_getBrushGridInRenderedSpace);
 
 /**
  * Per-axis brush diameter in voxels of `mag`. brushSize is a diameter in pixels at zoom
@@ -717,21 +739,40 @@ export function getBrushCenterInMag(
   }) as Vector3;
 }
 
+/**
+ * Like getBrushCenterInMag, but in mag-1 coordinates and for a grid whose voxels
+ * start at `grid.origin` instead of at 0.
+ */
+export function getBrushCenterOnGrid(
+  position: Vector3,
+  grid: BrushGrid,
+  diameterInMag: Vector3,
+  planeAxis: number,
+): Vector3 {
+  const centerInMag = getBrushCenterInMag(
+    V3.sub(position, grid.origin),
+    grid.mag,
+    diameterInMag,
+    planeAxis,
+  );
+  return V3.add(V3.scale3(centerInMag, grid.mag), grid.origin);
+}
+
 function _getBrushCenterPosition(state: WebknossosState): Vector3 | null {
   // Global (mag-1) position of the brush center under the mouse, as used by the
   // brush preview.
   const mousePosition = getGlobalMousePositionFloating(state);
-  const mag = getBrushMagInRenderedSpace(state);
-  if (mousePosition == null || mag == null) {
+  const grid = getBrushGridInRenderedSpace(state);
+  if (mousePosition == null || grid == null) {
     return null;
   }
   const diameterInMag = getBrushDiameterInMag(
     state.userConfiguration.brushSize,
     getVoxelPerPixel(getGlobalVoxelSizeFromState(state)),
-    mag,
+    grid.mag,
   );
   const planeAxis = Dimensions.getIndices(state.viewModeData.plane.activeViewport)[2];
-  return V3.scale3(getBrushCenterInMag(mousePosition, mag, diameterInMag, planeAxis), mag);
+  return getBrushCenterOnGrid(mousePosition, grid, diameterInMag, planeAxis);
 }
 
 export const getBrushCenterPosition = reuseInstanceOnEquality(_getBrushCenterPosition);

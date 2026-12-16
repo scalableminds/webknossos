@@ -103,7 +103,7 @@ export function computeVertexBucketAlignmentLayerCap(
 // - per magnification: 1 (allMagnifications)
 // - per layer of the dataset: 5 (the per-layer arrays, e.g. activeMagIndices)
 // - per rendered color layer: 14, e.g. the transform (4), bbox, color, min/max
-// - rendered segmentation layer: 51, mostly the mapping and custom color
+// - rendered segmentation layer: 52, mostly the mapping and custom color
 //   tables, segment highlighting, brush and proofreading
 // The vertex shader uses fewer. shader_syntax.spec.ts checks these numbers
 // against the generated shaders.
@@ -111,7 +111,7 @@ const UNIFORM_VECTORS_FIXED = 17;
 const UNIFORM_VECTORS_PER_MAGNIFICATION = 1;
 const UNIFORM_VECTORS_PER_LAYER = 5;
 const UNIFORM_VECTORS_PER_RENDERED_COLOR_LAYER = 14;
-const UNIFORM_VECTORS_FOR_SEGMENTATION = 51;
+const UNIFORM_VECTORS_FOR_SEGMENTATION = 52;
 // E.g. for three.js's built-in uniforms, which the vertex shader uses.
 const UNIFORM_VECTORS_HEADROOM = 8;
 
@@ -254,6 +254,7 @@ uniform vec3 brushCenterPosition;
 uniform bool isMouseInCanvas;
 uniform float brushSizeInPixel;
 uniform vec3 brushMag;
+uniform vec3 brushGridOrigin;
 uniform float planeID;
 uniform vec3 addressSpaceDimensions;
 uniform uint hoveredSegmentIdLow;

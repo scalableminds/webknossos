@@ -140,7 +140,7 @@ describe("volume annotation core — transformed brush", () => {
     expect(sampleCount).toBeGreaterThan(100);
 
     // Every painted voxel intersects the plane: its center is at most half its
-    // extent along the plane normal away from it.
+    // extent along the plane normal away from it. And it lies within the disk.
     const halfThickness = 0.5 * (Math.cos(Math.PI / 6) + Math.sin(Math.PI / 6));
     for (const key of painted) {
       const voxel = key.split(",").map(Number) as Vector3;
@@ -150,6 +150,11 @@ describe("volume annotation core — transformed brush", () => {
         voxel[2] + 0.5,
       ]);
       expect(Math.abs(centerInShapeSpace[2] - center[2])).toBeLessThanOrEqual(halfThickness + 1e-6);
+      const inPlaneDistance = Math.hypot(
+        centerInShapeSpace[0] - center[0],
+        centerInShapeSpace[1] - center[1],
+      );
+      expect(inPlaneDistance, `voxel ${voxel}`).toBeLessThan(radius);
     }
   });
 });

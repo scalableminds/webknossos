@@ -10,7 +10,7 @@
  * the diffs into `updateBucketPartial` update actions.
  */
 
-import type { Transform } from "viewer/model/helpers/transformation_helpers";
+import { roundIfAlmostInteger, type Transform } from "viewer/model/helpers/transformation_helpers";
 import type {
   EditContext,
   OverwriteMode,
@@ -39,17 +39,6 @@ export interface BrushDriverOptions extends DriverOptions {
    * planeAxis are given in the rendered space instead (see voxelToRenderedSpaceMap).
    */
   voxelToShapeSpace?: AffineMap;
-}
-
-// Matrix entries closer than this to an integer are rounded to it. Chained
-// transforms (e.g., a rotation around a center) leave rounding errors such as
-// cos(90°) = 6e-17 that would otherwise make voxels that touch the plane flicker
-// in and out of the painted slice.
-const MATRIX_ROUNDING_TOLERANCE = 1e-9;
-
-export function roundIfAlmostInteger(value: number): number {
-  const rounded = Math.round(value);
-  return Math.abs(value - rounded) < MATRIX_ROUNDING_TOLERANCE ? rounded : value;
 }
 
 /**

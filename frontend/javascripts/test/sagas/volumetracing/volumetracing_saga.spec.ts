@@ -197,10 +197,13 @@ describe("VolumeTracingSaga", () => {
     saga.next(mockActionChannel);
     saga.next(addToContourList([1, 2, 3]));
     saga.next(OrthoViews.PLANE_XY);
+    saga.next(IdentityTransform); // pass the unchanged transform of the segmentation layer
     saga.next(addToContourList([2, 3, 4]));
     saga.next(OrthoViews.PLANE_XY);
+    saga.next(IdentityTransform);
     saga.next(addToContourList([3, 4, 5]));
     saga.next(OrthoViews.PLANE_XY);
+    saga.next(IdentityTransform);
     expect(sectionLabeler.minCoord).toEqual([-1, 0, 1]);
     expect(sectionLabeler.maxCoord).toEqual([5, 6, 7]);
   });

@@ -301,9 +301,11 @@ export const getBrushOverlay: ShaderModule = {
       }
       // Mirrors isInsideCapsule in voxel_rasterizer.ts for a single brush dab:
       // a voxel of the brush mag is painted if its center lies strictly within the
-      // radius around the brush center (see getBrushCenterInMag).
+      // radius around the brush center (see getBrushCenterOnGrid).
       vec2 brushMagUV = transDim(brushMag).xy;
-      vec2 voxelCenter = (floor(worldCoordUVW.xy / brushMagUV) + 0.5) * brushMagUV;
+      vec2 gridOriginUV = transDim(brushGridOrigin).xy;
+      vec2 voxelCenter =
+        (floor((worldCoordUVW.xy - gridOriginUV) / brushMagUV) + 0.5) * brushMagUV + gridOriginUV;
 
       // Compute the anisotropy of the dataset so that the brush looks the same in
       // each viewport

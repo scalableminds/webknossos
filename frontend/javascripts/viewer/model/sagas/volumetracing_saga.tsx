@@ -34,8 +34,10 @@ import {
   enforceActiveVolumeTracing,
   getActiveSegmentationTracing,
   getBrushCenterInMag,
+  getBrushCenterOnGrid,
   getBrushDiameterInMag,
   getContourTracingMode,
+  getGridOriginInRenderedSpace,
   getMagInRenderedSpace,
   getMaximumBrushSize,
   getRenderableMagForSegmentationTracing,
@@ -70,7 +72,10 @@ import { markVolumeTransactionEnd } from "viewer/model/bucket_data_handling/buck
 import type DataCube from "viewer/model/bucket_data_handling/data_cube";
 import Dimensions from "viewer/model/dimensions";
 import { getSegmentIdRangeForElementClass } from "viewer/model/helpers/element_class_ranges";
-import { transformPointUnscaled } from "viewer/model/helpers/transformation_helpers";
+import {
+  roundIfAlmostInteger,
+  transformPointUnscaled,
+} from "viewer/model/helpers/transformation_helpers";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select, take } from "viewer/model/sagas/effect_generators";
 import {
@@ -90,7 +95,6 @@ import { runAxisForPlane } from "viewer/model/volumetracing/core/bucket_diff";
 import type { RunAxis } from "viewer/model/volumetracing/core/bucket_voxel_mask";
 import {
   BrushDriver,
-  roundIfAlmostInteger,
   voxelToRenderedSpaceMap,
 } from "viewer/model/volumetracing/integration/brush_driver";
 import { maskShapeFromVoxelBuffer2D } from "viewer/model/volumetracing/integration/fill_mask";
@@ -347,6 +351,10 @@ export function* editVolumeLayerAsync(): Saga<never> {
       if (isLayerTransformed) {
         radius = V3.scale3(radiusInMag, brushMag);
         voxelToShapeSpace = voxelToRenderedSpaceMap(layerTransform, labeledMag);
+        const brushGrid = {
+          mag: brushMag,
+          origin: getGridOriginInRenderedSpace(brushMag, layerTransform),
+        };
         const layerToRenderedSpace = transformPointUnscaled(layerTransform);
         getBrushCenter = (position) => {
           // The position was mapped from the rendered space to the layer before.
@@ -356,9 +364,11 @@ export function* editVolumeLayerAsync(): Saga<never> {
           const positionInRenderedSpace = layerToRenderedSpace(positionInLayer).map(
             roundIfAlmostInteger,
           ) as Vector3;
-          const center = V3.scale3(
-            getBrushCenterInMag(positionInRenderedSpace, brushMag, diameterInMag, planeAxis),
-            brushMag,
+          const center = getBrushCenterOnGrid(
+            positionInRenderedSpace,
+            brushGrid,
+            diameterInMag,
+            planeAxis,
           );
           // The viewport shows every layer voxel that its plane cuts through. The
           // rasterizer paints exactly these if the brush lies in that plane. Any offset
@@ -437,6 +447,17 @@ export function* editVolumeLayerAsync(): Saga<never> {
       if (initialViewport !== activeViewport) {
         // if the current viewport does not match the initial viewport -> dont draw
         continue;
+      }
+
+      const currentLayerTransform = yield* select((state) =>
+        getTransformForSegmentationTracing(state, volumeTracing),
+      );
+      if (currentLayerTransform !== layerTransform) {
+        // The stroke maps positions with the transform from pointer-down. If the
+        // transform changed (e.g., native rendering was toggled), the positions belong
+        // to another space, so the stroke ends here.
+        channel.close();
+        break;
       }
 
       if (brushStroke != null && getBrushCenter != null && lastBrushCenter != null) {

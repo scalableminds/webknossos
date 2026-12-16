@@ -6,6 +6,15 @@ See `MIGRATIONS.unreleased.md` for the changes which are not yet part of an offi
 This project adheres to [Calendar Versioning](http://calver.org/) `0Y.0M.MICRO`.
 User-facing changes are documented in the [changelog](CHANGELOG.released.md).
 
+## [26.12.2](https://github.com/scalableminds/webknossos/releases/tag/26.12.2) - 2026-12-16
+[Commits](https://github.com/scalableminds/webknossos/compare/26.12.1...26.12.2)
+
+### Postgres Evolutions
+- [197-annotation-layer-registrations.sql](schema/evolutions/197-annotation-layer-registrations.sql)
+- [198-christmas-theme.sql](schema/evolutions/198-christmas-theme.sql)
+- [199-storage-warning-rearm-debounce.sql](schema/evolutions/199-storage-warning-rearm-debounce.sql)
+- [200-id-reservation-counters.sql](schema/evolutions/200-id-reservation-counters.sql)
+
 ## [26.12.1](https://github.com/scalableminds/webknossos/releases/tag/26.12.1) - 2026-12-03
 [Commits](https://github.com/scalableminds/webknossos/compare/26.12.0...26.12.1)
 

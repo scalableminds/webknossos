@@ -6,7 +6,7 @@ import { getVisibleSegmentationLayer } from "viewer/model/accessors/dataset_acce
 import { api } from "viewer/singletons";
 import { InlineEditableName } from "../shared/inline_editable_name";
 import { LIST_ROW_GAP, LIST_ROW_HEIGHT, RowItemCount } from "../shared/list_row";
-import { MISSING_GROUP_ID } from "../shared/tree_hierarchy_view_helpers";
+import { MISSING_GROUP_ID, UNNAMED_GROUP_LABEL } from "../shared/tree_hierarchy_view_helpers";
 import type { SegmentGroupUiNode } from "./hierarchy";
 import { mayEditVisibleSegmentation } from "./segments_view_helper";
 
@@ -30,7 +30,7 @@ export const GroupNodeTitle = memo(
     const visibleSegmentationLayer = useWkSelector(getVisibleSegmentationLayer);
 
     // Make sure the displayed name is not empty.
-    const displayableName = group.name?.trim() || "<Unnamed Group>";
+    const displayableName = group.name?.trim() || UNNAMED_GROUP_LABEL;
 
     return (
       <Flex
@@ -43,7 +43,7 @@ export const GroupNodeTitle = memo(
         <InlineEditableName
           displayedName={displayableName}
           editableValue={group.name ?? ""}
-          placeholder="<Unnamed Group>"
+          placeholder={UNNAMED_GROUP_LABEL}
           title={displayableName}
           isEditing={isRenaming}
           ellipsis

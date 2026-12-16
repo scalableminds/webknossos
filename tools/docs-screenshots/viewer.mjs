@@ -479,6 +479,82 @@ for (const name of ["segments_tab.jpeg", "segments_tab2.jpeg"]) {
     };
   });
 }
+// Named segments with metadata to filter and sort by. There are enough axons that the filtered
+// list is still visible below the opened "Filter and sort" overlay.
+const ANNOTATED_SEGMENTS = [
+  ["Axons", "Axon", "axon", 24],
+  ["Dendrites", "Dendrite", "dendrite", 12],
+].flatMap(([group, label, cellType, count]) =>
+  Array.from({ length: count }, (_, index) => ({
+    group,
+    name: `${label} ${String(index + 1).padStart(2, "0")}`,
+    cellType,
+    // Deterministic, but unordered values between 0.60 and 0.99.
+    confidence: (60 + ((index * 17 + 7) % 40)) / 100,
+  })),
+);
+add("segments_filter_sort.jpeg", async (ctx) => {
+  await scene(ctx, "hybrid");
+  await ctx.page.evaluate(async (annotatedSegments) => {
+    const api = await window.webknossos.apiReady();
+    const layerName = api.data.getVisibleSegmentationLayerName();
+    const position = api.tracing.getCameraPosition().map(Math.round);
+    const groupIds = {};
+    for (const name of ["Axons", "Dendrites"]) {
+      groupIds[name] = await api.tracing.createSegmentGroup(name, -1, layerName);
+    }
+    for (const [index, { group, name, cellType, confidence }] of annotatedSegments.entries()) {
+      const metadata = [
+        { key: "cell_type", stringValue: cellType },
+        { key: "confidence", numberValue: confidence },
+      ];
+      api.tracing.updateSegment(
+        1001 + index,
+        { name, groupId: groupIds[group], anchorPosition: position, metadata },
+        layerName,
+      );
+    }
+    const metadataField = (key, valueType) => ({ kind: "metadata", key, valueType });
+    window.webknossos.DEV.store.dispatch({
+      type: "SET_SEGMENT_LIST_FILTER_SORT",
+      layerName,
+      filterSort: {
+        sort: { field: metadataField("confidence", "number"), direction: "desc" },
+        quickFilters: ["visible"],
+        filters: [
+          {
+            id: 1,
+            field: metadataField("cell_type", "text"),
+            operator: "is",
+            value: "axon",
+            valueTo: null,
+          },
+          {
+            id: 2,
+            field: metadataField("confidence", "number"),
+            operator: "gt",
+            value: "0.7",
+            valueTo: null,
+          },
+        ],
+      },
+    });
+  }, ANNOTATED_SEGMENTS);
+  const segmentList = await tab(ctx, "Segments", "#segment-list");
+  const button = segmentList.getByRole("button", { name: /^Filter and sort/ });
+  await button.click();
+  const overlay = await show(ctx, ".ant-popover:visible");
+  await overlay.getByText(/^\d+ of \d+ segments match$/).waitFor();
+  await ctx.page.mouse.move(0, 0);
+  await ctx.page.locator("[role=tooltip]:visible", { hasText: "filters:" }).waitFor({
+    state: "hidden",
+  });
+  return {
+    target: overlay,
+    context: [button, segmentList.locator(".ant-tree-node-content-wrapper").last()],
+    padding: 4,
+  };
+});
 add("ui_toolbar_menu.png", async (ctx) => {
   await scene(ctx);
   return menu(ctx);

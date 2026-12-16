@@ -51,6 +51,7 @@ import Store from "viewer/store";
 import { getDescendantGroupIds, MISSING_GROUP_ID } from "../shared/tree_hierarchy_view_helpers";
 import {
   getGroupUiNodeKey,
+  getSegmentNodesInGroup,
   getSegmentUiNodeKey,
   type SegmentGroupUiNode,
   type SegmentsHierarchy,
@@ -537,8 +538,14 @@ export function useGroupContextMenuBuilder(
     (node: SegmentGroupUiNode): MenuProps => {
       const groupId = node.group.groupId;
       const isEditingDisabled = !allowUpdate;
-      const groupSegments = groupOperations.getSegmentsOfGroupRecursively(groupId);
-      const listItems = getSegmentListMenuItems(groupSegments, { kind: "group", groupId });
+      // While a filter is active, the group actions only affect the shown segments, like the
+      // group's checkbox and count do.
+      const listItems = hierarchy.isFiltered
+        ? getSegmentListMenuItems(getSegmentNodesInGroup(node).map(({ segment }) => segment))
+        : getSegmentListMenuItems(groupOperations.getSegmentsOfGroupRecursively(groupId), {
+            kind: "group",
+            groupId,
+          });
 
       // Expand/collapse are only offered when they would actually change something.
       const expandedKeySet = new Set(hierarchy.expandedKeys);
@@ -630,6 +637,7 @@ export function useGroupContextMenuBuilder(
       allowUpdate,
       segmentGroups,
       hierarchy.expandedKeys,
+      hierarchy.isFiltered,
       selection.selectedSegmentIds,
       groupOperations,
       getSegmentListMenuItems,

@@ -7,6 +7,7 @@ import type { Tree, TreeGroup, TreeMap } from "viewer/model/types/tree_types";
 import type { Segment, SegmentGroup, SegmentMap } from "viewer/store";
 
 export const MISSING_GROUP_ID = -1;
+export const UNNAMED_GROUP_LABEL = "<Unnamed Group>";
 
 export enum GroupTypeEnum {
   GROUP = "Group",
@@ -221,17 +222,33 @@ export function createGroupToParentMap(
   return groupToParentId;
 }
 
+// The id of the group a segment is listed in. Segments without a group (null, undefined or the
+// legacy 0) are listed in the root group.
+export function getSegmentGroupId(segment: Segment): number {
+  return segment.groupId || MISSING_GROUP_ID;
+}
+
 export function createGroupToSegmentsMap(segments: SegmentMap): Record<number, Segment[]> {
   const groupToSegments: Record<number, Segment[]> = {};
   for (const segment of segments.values()) {
-    const { groupId } = segment;
-    const keyId = groupId || MISSING_GROUP_ID;
+    const keyId = getSegmentGroupId(segment);
 
     groupToSegments[keyId] ||= [];
     groupToSegments[keyId].push(segment);
   }
 
   return groupToSegments;
+}
+
+export type GroupTreeSelectNode = { value: number; title: string; children: GroupTreeSelectNode[] };
+
+// The groups as tree data for an antd <TreeSelect />, valued by group id.
+export function toGroupTreeSelectData(groups: TreeGroup[]): GroupTreeSelectNode[] {
+  return groups.map((group) => ({
+    value: group.groupId,
+    title: group.name || UNNAMED_GROUP_LABEL,
+    children: toGroupTreeSelectData(group.children),
+  }));
 }
 
 export function getExpandedGroups(groups: TreeGroup[]): TreeGroup[] {

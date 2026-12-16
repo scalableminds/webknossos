@@ -5,8 +5,18 @@ import type { Segment, SegmentGroup, SegmentMap } from "viewer/store";
 import {
   createGroupToSegmentsMap,
   getGroupNodeKey,
+  getSegmentGroupId,
   MISSING_GROUP_ID,
+  UNNAMED_GROUP_LABEL,
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
+import type { SegmentSelection } from "./hooks/use_segment_selection";
+import {
+  compileSegmentFilter,
+  compileSegmentSorter,
+  DEFAULT_SEGMENT_LIST_FILTER_SORT,
+  type SegmentFilterContext,
+  type SegmentListFilterSort,
+} from "./segment_list_filter_sort";
 
 /*
  * The segment hierarchy is modeled as a discriminated union that antd's <Tree />
@@ -53,7 +63,7 @@ export const getGroupUiNodeKey = getGroupNodeKey;
 export function getUiNodeName(node: SegmentsUiNode): string {
   return node.type === "segment"
     ? getSegmentName(node.segment)
-    : node.group.name || "<Unnamed Group>";
+    : node.group.name || UNNAMED_GROUP_LABEL;
 }
 
 export function isRootGroupNode(node: SegmentsUiNode): boolean {
@@ -72,7 +82,18 @@ export type SegmentsHierarchy = {
   // Keys of expanded groups (derived from SegmentGroup.isExpanded).
   expandedKeys: string[];
   nodesByKey: Map<string, SegmentsUiNode>;
+  // Whether a filter of the "Filter and sort" settings is active.
+  isFiltered: boolean;
+  // The number of segments that match the active filter (all segments without a filter) and
+  // the number of all segments of the layer.
+  matchingSegmentCount: number;
+  totalSegmentCount: number;
 };
+
+// E.g., "12 of 340 segments".
+export function formatMatchingSegmentCount(hierarchy: SegmentsHierarchy): string {
+  return `${hierarchy.matchingSegmentCount} of ${hierarchy.totalSegmentCount} segments`;
+}
 
 // All nodes that are currently rendered by the tree (i.e., not inside of a collapsed group)
 // in their display order, including the root group.
@@ -87,6 +108,56 @@ export function getRenderedNodes(hierarchy: SegmentsHierarchy): SegmentsUiNode[]
   };
   hierarchy.roots.forEach(collect);
   return renderedNodes;
+}
+
+// All segment nodes of the given group and its subgroups, as built (i.e., only the segments
+// that match the active filter).
+export function getSegmentNodesInGroup(groupNode: SegmentGroupUiNode): SegmentUiNode[] {
+  return groupNode.children.flatMap((child) =>
+    child.type === "segment" ? [child] : getSegmentNodesInGroup(child),
+  );
+}
+
+// The number of segments in the group and its subgroups that the active filter hides. The total
+// has to be passed, since the hierarchy only contains the shown segments.
+export function getHiddenSegmentCount(
+  hierarchy: SegmentsHierarchy,
+  groupId: number,
+  totalSegmentCountInGroup: number,
+): number {
+  if (!hierarchy.isFiltered) return 0;
+  const groupNode = hierarchy.nodesByKey.get(getGroupUiNodeKey(groupId));
+  const shownSegmentCount = groupNode?.type === "group" ? groupNode.segmentCount : 0;
+  return totalSegmentCountInGroup - shownSegmentCount;
+}
+
+/*
+ * Restricts the selected segments to the ones that the active filter shows, so that actions
+ * on the selection (removing, moving, the multi-select context menu) never affect segments
+ * the user can't see. Returns the given fields themselves if nothing is hidden.
+ */
+export type SelectedSegmentFields = Pick<
+  SegmentSelection,
+  "selectedSegmentIds" | "selectedSegments" | "selectedKeys" | "selectedGroupId"
+>;
+export function restrictSelectionToShownSegments(
+  selection: SelectedSegmentFields,
+  hierarchy: SegmentsHierarchy,
+): SelectedSegmentFields {
+  if (!hierarchy.isFiltered) return selection;
+  const isShown = (segmentId: bigint) => hierarchy.nodesByKey.has(getSegmentUiNodeKey(segmentId));
+  if (selection.selectedSegmentIds.every(isShown)) return selection;
+  const selectedSegmentIds = selection.selectedSegmentIds.filter(isShown);
+  const selectedKeys = selectedSegmentIds.map(getSegmentUiNodeKey);
+  if (selection.selectedGroupId != null) {
+    selectedKeys.push(getGroupUiNodeKey(selection.selectedGroupId));
+  }
+  return {
+    selectedSegmentIds,
+    selectedSegments: selection.selectedSegments.filter((segment) => isShown(segment.id)),
+    selectedKeys,
+    selectedGroupId: selection.selectedGroupId,
+  };
 }
 
 /*
@@ -116,11 +187,21 @@ export function findSegmentToSelectAfterRemoval(
   );
 }
 
+/*
+ * Builds the hierarchy for the segment list. The given "Filter and sort" settings decide the order of the
+ * segments within each group (groups keep their own order) and which segments are shown.
+ * While a filter is active, groups without any matching segment are left out, and the
+ * count of each group only includes its matching segments.
+ */
 export function buildSegmentHierarchy(
   segments: SegmentMap | null | undefined,
   segmentGroups: SegmentGroup[],
+  filterSort: SegmentListFilterSort = DEFAULT_SEGMENT_LIST_FILTER_SORT,
+  meshes: SegmentFilterContext["meshes"] = null,
 ): SegmentsHierarchy {
   const groupToSegmentsMap = segments != null ? createGroupToSegmentsMap(segments) : {};
+  const matchesFilter = compileSegmentFilter(filterSort, { segmentGroups, meshes });
+  const sortSegments = compileSegmentSorter(filterSort.sort);
   const nodesByKey = new Map<string, SegmentsUiNode>();
   const checkedKeys: string[] = [];
   const expandedKeys: string[] = [];
@@ -140,30 +221,40 @@ export function buildSegmentHierarchy(
     return node;
   };
 
-  const buildGroupNode = (group: SegmentGroup): SegmentGroupUiNode => {
-    // Subgroups are sorted by id and appear before the segments (which are
-    // sorted by id, too).
-    const childGroupNodes = sortBy(group.children, "groupId").map(buildGroupNode);
-    const segmentNodes = sortBy(groupToSegmentsMap[group.groupId] ?? [], "id").map(
-      buildSegmentNode,
+  // Returns null for a group that is hidden by the active filter.
+  const buildGroupNode = (group: SegmentGroup): SegmentGroupUiNode | null => {
+    // The expansion state of hidden groups is kept, too. antd derives the keys it reports
+    // via onExpand from this list, so a missing key would collapse the group in the store.
+    if (group.isExpanded ?? true) {
+      expandedKeys.push(getGroupUiNodeKey(group.groupId));
+    }
+
+    // Subgroups are sorted by id and appear before the segments.
+    const childGroupNodes = sortBy(group.children, "groupId").flatMap(
+      (childGroup) => buildGroupNode(childGroup) ?? [],
     );
+    const groupSegments = groupToSegmentsMap[group.groupId] ?? [];
+    const segmentNodes = sortSegments(
+      matchesFilter != null ? groupSegments.filter(matchesFilter) : groupSegments.slice(),
+    ).map(buildSegmentNode);
+
+    const segmentCount = childGroupNodes.reduce(
+      (sum, childGroup) => sum + childGroup.segmentCount,
+      segmentNodes.length,
+    );
+    if (matchesFilter != null && segmentCount === 0 && group.groupId !== MISSING_GROUP_ID) {
+      return null;
+    }
 
     const node: SegmentGroupUiNode = {
       type: "group",
       key: getGroupUiNodeKey(group.groupId),
       group,
       children: [...childGroupNodes, ...segmentNodes],
-      segmentCount: childGroupNodes.reduce(
-        (sum, childGroup) => sum + childGroup.segmentCount,
-        segmentNodes.length,
-      ),
+      segmentCount,
       title: "",
     };
     nodesByKey.set(node.key, node);
-
-    if (group.isExpanded ?? true) {
-      expandedKeys.push(node.key);
-    }
     return node;
   };
 
@@ -173,7 +264,8 @@ export function buildSegmentHierarchy(
     children: segmentGroups,
     isExpanded: true,
   };
-  const rootNode = buildGroupNode(rootGroup);
+  // The root group is never hidden.
+  const rootNode = buildGroupNode(rootGroup) as SegmentGroupUiNode;
 
   const flatNodes: SegmentsUiNode[] = [];
   const collectDepthFirst = (node: SegmentsUiNode) => {
@@ -190,6 +282,9 @@ export function buildSegmentHierarchy(
     checkedKeys,
     expandedKeys,
     nodesByKey,
+    isFiltered: matchesFilter != null,
+    matchingSegmentCount: rootNode.segmentCount,
+    totalSegmentCount: segments?.size() ?? 0,
   };
 }
 
@@ -208,9 +303,8 @@ export function getSegmentIdsInRange(
   if (anchorNode?.type !== "segment" || targetNode?.type !== "segment") {
     return null;
   }
-  // Mirrors the grouping in createGroupToSegmentsMap.
-  const groupId = anchorNode.segment.groupId || MISSING_GROUP_ID;
-  if ((targetNode.segment.groupId || MISSING_GROUP_ID) !== groupId) {
+  const groupId = getSegmentGroupId(anchorNode.segment);
+  if (getSegmentGroupId(targetNode.segment) !== groupId) {
     return null;
   }
   const parentNode = hierarchy.nodesByKey.get(getGroupUiNodeKey(groupId));

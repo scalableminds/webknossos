@@ -78,6 +78,12 @@ function UiReducer(state: WebknossosState, action: Action): WebknossosState {
       });
     }
 
+    case "SET_SEGMENT_LIST_FILTER_SORT": {
+      return updateKey2(state, "uiInformation", "segmentListFilterSortByLayer", {
+        [action.layerName]: action.filterSort,
+      });
+    }
+
     case "SET_SYSTEM_THEME": {
       return updateKey(state, "uiInformation", {
         systemTheme: action.systemTheme,

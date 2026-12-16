@@ -6,25 +6,13 @@ import { setDropzoneModalVisibilityAction } from "viewer/model/actions/ui_action
 import type { TreeGroup } from "viewer/model/types/tree_types";
 import {
   findGroup,
+  type GroupTreeSelectNode,
   MISSING_GROUP_ID,
+  toGroupTreeSelectData,
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
 import { NmlDropzoneContent, NmlFileList } from "./nml_upload_components";
 
 const ROOT_GROUP_NAME = "Root";
-
-type GroupTreeSelectNode = {
-  title: string;
-  value: number;
-  children: GroupTreeSelectNode[];
-};
-
-function treeGroupsToTreeSelectData(treeGroups: TreeGroup[]): GroupTreeSelectNode[] {
-  return treeGroups.map((group) => ({
-    title: group.name,
-    value: group.groupId,
-    children: treeGroupsToTreeSelectData(group.children),
-  }));
-}
 
 function collectGroupIds(treeGroups: TreeGroup[]): number[] {
   return treeGroups.flatMap((group) => [group.groupId, ...collectGroupIds(group.children)]);
@@ -117,7 +105,7 @@ export function ImportModal({
     {
       title: ROOT_GROUP_NAME,
       value: MISSING_GROUP_ID,
-      children: treeGroupsToTreeSelectData(existingTreeGroups),
+      children: toGroupTreeSelectData(existingTreeGroups),
     },
   ];
 

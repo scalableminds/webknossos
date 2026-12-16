@@ -1,4 +1,4 @@
-import { Divider, Empty } from "antd";
+import { Button, Divider, Empty, Typography, theme } from "antd";
 import { useWkSelector } from "libs/react_hooks";
 import { useCallback, useEffect } from "react";
 import { useDispatch } from "react-redux";
@@ -10,12 +10,15 @@ import { LayoutEvents, layoutEmitter } from "viewer/view/layouting/layout_persis
 import DeleteGroupModalView from "../delete_group_modal_view";
 import { MISSING_GROUP_ID } from "../shared/tree_hierarchy_view_helpers";
 import type { SegmentStatisticsTarget } from "./context_menus";
+import { formatMatchingSegmentCount, getHiddenSegmentCount } from "./hierarchy";
 import { useMeshFiles } from "./hooks/use_mesh_files";
 import { useMeshOperations } from "./hooks/use_mesh_operations";
 import { useSegmentGroupOperations } from "./hooks/use_segment_group_operations";
 import { useSegmentHierarchy } from "./hooks/use_segment_hierarchy";
+import { useSegmentListFilterSort } from "./hooks/use_segment_list_filter_sort";
 import { useSegmentSelection } from "./hooks/use_segment_selection";
 import { useSegmentStatisticsFile } from "./hooks/use_segment_statistics_file";
+import { DEFAULT_SEGMENT_LIST_FILTER_SORT } from "./segment_list_filter_sort";
 import { SegmentTreeView } from "./segment_tree_view";
 import { SegmentsToolbar, segmentsTabId } from "./segments_toolbar";
 import { mayEditVisibleSegmentation } from "./segments_view_helper";
@@ -23,8 +26,9 @@ import { mayEditVisibleSegmentation } from "./segments_view_helper";
 function SegmentsTabContent() {
   const dispatch = useDispatch();
   const hierarchy = useSegmentHierarchy();
+  const filterSortState = useSegmentListFilterSort();
   const selection = useSegmentSelection();
-  const groupOperations = useSegmentGroupOperations();
+  const groupOperations = useSegmentGroupOperations({ isFiltered: hierarchy.isFiltered });
   const meshOperations = useMeshOperations();
   const meshFiles = useMeshFiles();
 
@@ -60,6 +64,7 @@ function SegmentsTabContent() {
   const hasVolumeTracing = useWkSelector((state) => state.annotation.volumes.length > 0);
   // The hierarchy always contains the (virtual) root group node.
   const isSegmentHierarchyEmpty = hierarchy.flatNodes.length <= 1;
+  const { token } = theme.useToken();
 
   useEffect(() => {
     dispatch(ensureSegmentIndexIsLoadedAction(visibleSegmentationLayer?.name));
@@ -77,10 +82,25 @@ function SegmentsTabContent() {
         selection={selection}
         groupOperations={groupOperations}
         meshFiles={meshFiles}
+        filterSortState={filterSortState}
       />
       <Divider size="small" />
+      {hierarchy.isFiltered ? (
+        <Typography.Text type="secondary" style={{ fontSize: token.fontSizeSM }}>
+          {formatMatchingSegmentCount(hierarchy)}
+        </Typography.Text>
+      ) : null}
       <div style={{ flex: 1 }}>
-        {isSegmentHierarchyEmpty ? (
+        {isSegmentHierarchyEmpty && hierarchy.isFiltered && hierarchy.totalSegmentCount > 0 ? (
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No segments match the filters.">
+            <Button
+              size="small"
+              onClick={() => filterSortState.setFilterSort(DEFAULT_SEGMENT_LIST_FILTER_SORT)}
+            >
+              Reset all
+            </Button>
+          </Empty>
+        ) : isSegmentHierarchyEmpty ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description={`There are no segments. ${
@@ -102,6 +122,12 @@ function SegmentsTabContent() {
       </div>
       {groupOperations.groupIdPendingDeletion != null ? (
         <DeleteGroupModalView
+          hiddenSegmentCount={getHiddenSegmentCount(
+            hierarchy,
+            groupOperations.groupIdPendingDeletion,
+            groupOperations.getSegmentsOfGroupRecursively(groupOperations.groupIdPendingDeletion)
+              .length,
+          )}
           onCancel={groupOperations.cancelGroupDeletion}
           onJustDeleteGroup={() => groupOperations.confirmGroupDeletion(false)}
           onDeleteGroupAndChildren={() => groupOperations.confirmGroupDeletion(true)}

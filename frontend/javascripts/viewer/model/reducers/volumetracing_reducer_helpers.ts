@@ -466,7 +466,9 @@ export function handleUpdateSegment(state: WebknossosState, action: UpdateSegmen
       name: null,
       color: null,
       isVisible: true,
-      groupId: getSelectedIds(state).group,
+      // Only looked up for a new segment: getSelectedIds scans all segments, which would make
+      // a batch of updates to existing segments quadratic.
+      groupId: oldSegment == null ? getSelectedIds(state).group : null,
       metadata: [],
       ...oldSegment,
       ...segment,

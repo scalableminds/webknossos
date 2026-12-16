@@ -11,16 +11,9 @@ import { getPosition } from "viewer/model/accessors/flycam_accessor";
 import { AnnotationTool } from "viewer/model/accessors/tool_accessor";
 import { getVisibleSegments } from "viewer/model/accessors/volumetracing_accessor";
 import { getUpdateSegmentActionToToggleVisibility } from "viewer/model/actions/volumetracing_action_helpers";
-import {
-  toggleAllSegmentsAction,
-  toggleSegmentGroupAction,
-  updateSegmentAction,
-} from "viewer/model/actions/volumetracing_actions";
+import { updateSegmentAction } from "viewer/model/actions/volumetracing_actions";
 import Store from "viewer/store";
-import {
-  findParentIdForGroupId,
-  MISSING_GROUP_ID,
-} from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
+import { findParentIdForGroupId } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
 import { ResizableSplitPane } from "../resizable_split_pane";
 import ScrollableVirtualizedTree from "../scrollable_virtualized_tree";
 import { LIST_ROW_HEIGHT } from "../shared/list_row";
@@ -39,6 +32,7 @@ import {
   getSegmentIdsInRange,
   getSegmentUiNodeKey,
   isRootGroupNode,
+  restrictSelectionToShownSegments,
   type SegmentGroupUiNode,
   type SegmentsUiNode,
   type SegmentUiNode,
@@ -88,7 +82,14 @@ function useScrollBenchmark(treeRef: React.RefObject<GetRef<typeof AntdTree> | n
 }
 
 export function SegmentTreeView(props: Props) {
-  const { hierarchy, selection, groupOperations, meshOperations } = props;
+  const { hierarchy, groupOperations, meshOperations } = props;
+  // Actions on the selection only affect the shown segments. The details panel still shows
+  // the full selection, e.g., a hidden segment that was clicked in the viewport.
+  const fullSelection = props.selection;
+  const selection = {
+    ...fullSelection,
+    ...restrictSelectionToShownSegments(fullSelection, hierarchy),
+  };
   const dispatch = useDispatch();
   const { modal } = App.useApp();
   const allowUpdate = useWkSelector(mayEditVisibleSegmentation);
@@ -199,6 +200,7 @@ export function SegmentTreeView(props: Props) {
 
   const contextMenuDependencies: ContextMenuDependencies = {
     ...props,
+    selection,
     hideContextMenu,
     startRenaming,
   };
@@ -270,10 +272,9 @@ export function SegmentTreeView(props: Props) {
       if (action != null) {
         dispatch(action);
       }
-    } else if (node.group.groupId === MISSING_GROUP_ID) {
-      dispatch(toggleAllSegmentsAction(visibleSegmentationLayer.name));
     } else {
-      dispatch(toggleSegmentGroupAction(node.group.groupId, visibleSegmentationLayer.name));
+      // While filtered, the checkbox reflects the shown segments only, so it only acts on those.
+      groupOperations.setGroupVisibility(node, info.checked, hierarchy.isFiltered);
     }
   };
 
@@ -534,7 +535,7 @@ export function SegmentTreeView(props: Props) {
             )}
           </AutoSizer>
         }
-        secondChild={<SegmentDetailsPanelContainer selection={selection} />}
+        secondChild={<SegmentDetailsPanelContainer selection={fullSelection} />}
       />
     </>
   );

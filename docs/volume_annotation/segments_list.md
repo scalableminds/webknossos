@@ -12,6 +12,7 @@ With the segments list you can:
 - change the color of a segment, and if its mesh is visible, the mesh's opacity using the opacity slider of the color picker
 - activate a segment ID so that you can annotate with it
 - organize your segments in groups and apply batch actions to whole groups
+- [filter and sort](#filter-and-sort) the list, e.g., by name, creation time, or metadata
 - view [statistics](#segment-statistics) such as the volume of your segments
 
 Watch this short video for an overview of the segments list:
@@ -85,12 +86,13 @@ Toggling the checkbox of a group shows or hides all of its segments.
 
 Right-click a group to open its context menu.
 The batch actions apply to all segments of the group and its subgroups.
+While the list is [filtered](#filter-and-sort), they only apply to the segments that are shown.
 
 | Action | Description |
 | --- | --- |
 | `Create new group` | Creates a subgroup inside this group. |
 | `Rename group` | Turns the group name into an input field. Not available for the `Root` group. |
-| `Delete group` | Asks whether to `Remove group including all children` or to `Remove group and keep children`. In the latter case, the group's segments and subgroups are moved up one level. |
+| `Delete group` | Asks whether to `Remove group including all children` or to `Remove group and keep children`. In the latter case, the group's segments and subgroups are moved up one level. Deleting a group also affects segments that are hidden by an active [filter](#filter-and-sort). The dialog shows how many there are. |
 | `Expand all subgroups` / `Collapse all subgroups` | Expands or collapses the whole group hierarchy below this group. Only shown when it would change something. |
 | `Move active segments here` | Moves the currently selected segments into this group. |
 | `Change Segment Color` | Assigns one color to all segments of the group. |
@@ -104,10 +106,58 @@ The batch actions apply to all segments of the group and its subgroups.
 
 The toolbar at the top of the Segments tab contains these buttons:
 
-- **Search** (magnifier icon, or ++ctrl+shift+f++ while the tab is open): Searches segment and group names. Press ++enter++ / ++shift+enter++ to jump to the next / previous match. The `Select all matches (except groups)` button selects all matching segments at once, e.g., to apply a batch action to them via the context menu.
+- **Search** (magnifier icon, or ++ctrl+shift+f++ while the tab is open): Searches segment and group names. Press ++enter++ / ++shift+enter++ to jump to the next / previous match. The `Select all matches (except groups)` button selects all matching segments at once, e.g., to apply a batch action to them via the context menu. While the list is [filtered](#filter-and-sort), only the segments that are shown are searched.
 - **Create new Group** (folder icon with a plus): Creates a new top-level group.
 - **Add a precomputed mesh file** (plus icon): Starts a job that [precomputes meshes](../meshes/loading_meshes.md#precomputed-meshes) for all segments of the dataset.
 - **Configure mesh computation** (gear icon): Selects the precomputed mesh file to load meshes from and the quality used for ad-hoc mesh computation.
+- **Filter and sort** (funnel icon): Opens the [filter and sort settings](#filter-and-sort). While any are active, the button is highlighted and shows the number of active filters. Hover over it for a summary.
+
+## Filter and Sort
+
+Use the `Filter and sort` button (funnel icon) in the [toolbar](#toolbar) to find the relevant segments in a long list.
+Together with [segment metadata](#segment-metadata), you can answer questions such as "Which axons have a confidence above 0.7?".
+
+![The segments list, showing only axons with a confidence above 0.7, sorted by confidence](../images/segments_filter_sort.jpeg)
+
+**Sort by** orders the segments within each group by segment ID, name, creation time, or a metadata property, in ascending or descending order.
+The groups themselves keep their order.
+Segments without a value, e.g., unnamed segments when sorting by name, are listed last.
+Metadata properties of the type `Multi-Item Text` cannot be used for sorting.
+
+**Show only** limits the list to matching segments. A segment has to match all active filters.
+The buttons at the top are shortcuts for common filters:
+
+| Filter | Shows segments that … |
+| --- | --- |
+| `Visible` | are shown in the viewports, i.e., whose checkbox in the list is checked. |
+| `Mesh loaded` | have a loaded mesh. |
+| `Named` | have a custom name. |
+| `Has metadata` | have at least one [metadata](#segment-metadata) property. |
+| `Not in a group` | are not part of any group. |
+
+Click `Add filter` for more specific filters. Each one consists of a field, a condition, and, for most conditions, a value:
+
+| Field | Conditions |
+| --- | --- |
+| Segment ID | `=`, `≠`, `>`, `<`, `between` |
+| Name | `contains`, `is`, `is set` |
+| Creation time | `before`, `after`, `between` |
+| Group | `is` (includes the segments of all subgroups) |
+| Metadata: `Text` | `is`, `is not`, `contains`, `is set` |
+| Metadata: `Number` | `=`, `≠`, `>`, `<`, `between`, `is set` |
+| Metadata: Yes/No (e.g., imported from NML) | `is yes`, `is no`, `is set` |
+| Metadata: `Multi-Item Text` | `contains` (matches a whole item), `is set` |
+
+Upper and lower case are not distinguished.
+Filters on a metadata property only match segments that have this property, so `is not` and `≠` do not list segments without it.
+
+While the list is filtered:
+
+- The number of matching segments is shown above the list, and groups without any matching segment are hidden. This includes newly created groups, because they are still empty.
+- The checkboxes and context menus of groups, as well as actions on a selection, only affect the segments that are shown. `Delete group` is the exception: it always applies to the whole group.
+
+Click `Reset all` to remove all filters and restore the default order.
+The settings are kept separately for each segmentation layer until you reload the page. They are not saved with the annotation.
 
 ## Details Panel
 
@@ -132,6 +182,7 @@ Select a single segment to edit its metadata in the [details panel](#details-pan
 3. Enter the value.
 
 To remove a property, click the `×` button at the end of its row.
+You can [filter and sort](#filter-and-sort) the segments list by these properties.
 Changes are saved with the annotation and can be undone like other annotation changes.
 Metadata cannot be edited in read-only annotations.
 

@@ -305,6 +305,7 @@ const defaultState: WebknossosState = {
       left: false,
     },
     segmentStatisticsScope: null,
+    segmentListFilterSortByLayer: {},
     systemTheme: getSystemColorTheme(),
     isWkInitialized: false,
     isUiReady: false,

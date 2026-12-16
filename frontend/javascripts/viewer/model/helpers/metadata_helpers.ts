@@ -30,3 +30,15 @@ export function sanitizeMetadata(metadata: MetadataEntryProto[]) {
     (entry) => entry.key,
   );
 }
+
+export type MetadataEntryValueType = "text" | "number" | "bool" | "textList";
+
+// The type of the value a metadata entry holds. A list may arrive as [] next to a scalar value
+// (see sanitizeMetadata), so a scalar value always takes precedence. An entry without any value
+// is an empty list, since protobuf cannot distinguish an empty list from a missing one.
+export function getMetadataEntryValueType(entry: MetadataEntryProto): MetadataEntryValueType {
+  if (entry.stringValue != null) return "text";
+  if (entry.numberValue != null) return "number";
+  if (entry.boolValue != null) return "bool";
+  return "textList";
+}

@@ -72,11 +72,14 @@ class PublicCommitResolver:
         self._ensure_mono_checkout()
         print(f"Fetching {MONO_BRANCH} and {GITHUB_REPO_URL} to resolve monorepo PRs...")
         git("fetch", "--quiet", "origin", MONO_BRANCH.split("/", 1)[1])
-        # Squash-merged PRs end their subject with "(#<pr number>)".
+        # Squash-merged PRs end their subject with "(#<pr number>)", merge commits of PRs
+        # start with "Merge pull request #<pr number> from".
         self._mono_commits_by_pr = {}
         for line in git("log", MONO_BRANCH, "--format=%H %s").splitlines():
             sha, subject = line.split(" ", 1)
-            match = re.search(r"\(#(\d+)\)$", subject)
+            match = re.search(r"\(#(\d+)\)$", subject) or re.match(
+                r"Merge pull request #(\d+) from ", subject
+            )
             if match:
                 self._mono_commits_by_pr.setdefault(int(match[1]), sha)
 
@@ -222,7 +225,7 @@ def update_released_file(
     )
 
     with open(file_path, "wt") as f:
-        f.write("\n".join(new_content))
+        f.write("\n".join(new_content) + "\n")
 
 
 def update_changelogs(version, today_str, changelog_sections):

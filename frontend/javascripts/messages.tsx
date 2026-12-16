@@ -438,7 +438,12 @@ instead. Only enable this option if you understand its effect. All layers will n
   "auth.registration_password_input": "Please input your password!",
   "auth.registration_password_confirm": "Please confirm your password!",
   "auth.registration_password_mismatch": "Passwords do not match!",
-  "auth.registration_password_length": "Passwords needs min. 8 characters.",
+  "auth.registration_password_length": (minLength: number) =>
+    `Passwords need min. ${minLength} characters.`,
+  "auth.registration_password_max_length": (maxLength: number) =>
+    `Passwords can have max. ${maxLength} characters.`,
+  "auth.registration_password_trivial":
+    "This password is too easy to guess. Avoid repeated characters, sequences and common words.",
   "auth.registration_firstName_input": "Please input your first name!",
   "auth.registration_lastName_input": "Please input your last name!",
   "auth.registration_org_input": "Please select an organization!",

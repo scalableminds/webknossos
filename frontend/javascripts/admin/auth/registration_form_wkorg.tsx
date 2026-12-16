@@ -3,6 +3,7 @@ import { unwrapOrThrow } from "admin/api/api_result";
 import { getTermsOfService } from "admin/api/terms_of_service";
 import { loginUser } from "admin/rest_api";
 import { Button, Checkbox, Col, Form, Input, Row } from "antd";
+import { getNewPasswordRules } from "libs/password_policy";
 import { useFetch } from "libs/react_helpers";
 import { resetQueryCacheOnLogin } from "libs/react_query_client";
 import Request from "libs/request";
@@ -151,10 +152,7 @@ function RegistrationFormWKOrg(props: Props) {
             required: true,
             message: messages["auth.registration_password_input"],
           },
-          {
-            min: 8,
-            message: messages["auth.registration_password_length"],
-          },
+          ...getNewPasswordRules(),
         ]}
       >
         <Password

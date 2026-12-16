@@ -916,6 +916,7 @@ export type APIFeatureToggles = {
   readonly openIdConnectEnabled?: boolean;
   readonly segmentAnythingEnabled?: boolean;
   readonly passkeysEnabled: boolean;
+  readonly passwordMinLength: number;
   readonly registerToDefaultOrgaEnabled?: boolean;
   readonly supportAiAgentUrl?: string;
 };

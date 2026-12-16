@@ -1,5 +1,6 @@
 import { LockOutlined } from "@ant-design/icons";
 import { Button, Card, Col, Form, Input, Row, Typography } from "antd";
+import { getNewPasswordRules } from "libs/password_policy";
 import Request from "libs/request";
 import Toast from "libs/toast";
 import { getUrlParamsObjectFromString } from "libs/utils";
@@ -62,10 +63,7 @@ function FinishResetPasswordView() {
                   required: true,
                   message: messages["auth.reset_new_password"],
                 },
-                {
-                  min: 8,
-                  message: messages["auth.registration_password_length"],
-                },
+                ...getNewPasswordRules(),
                 {
                   validator: (_, value: string) =>
                     checkPasswordsAreMatching(value, ["password", "password2"]),
@@ -90,10 +88,6 @@ function FinishResetPasswordView() {
                 {
                   required: true,
                   message: messages["auth.reset_new_password2"],
-                },
-                {
-                  min: 8,
-                  message: messages["auth.registration_password_length"],
                 },
                 {
                   validator: (_, value: string) =>

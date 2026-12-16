@@ -103,6 +103,8 @@ class AuthenticationController @Inject() (
 
   private lazy val isOIDCEnabled = conf.Features.openIdConnectEnabled
 
+  override protected def passwordMinLength: Int = conf.Features.passwordMinLength
+
   def register: Action[AnyContent] = Action.fox { implicit request =>
     signUpForm
       .bindFromRequest()
@@ -769,6 +771,9 @@ class AuthenticationController @Inject() (
       for {
         _ <- userService.assertIsSuperUser(request.identity._multiUser) ?~> Msg.notAllowed ~> FORBIDDEN
         organization <- organizationDAO.findOne(organizationId) ?~> Msg.Organization.notFound(organizationId)
+        _ <- Fox.fromBool(
+          request.body.password.forall(isAcceptableNewPassword)
+        ) ?~> Msg.User.passwordNotAcceptable(passwordMinLength, PasswordPolicy.maxLength) ~> BAD_REQUEST
         (firstName, lastName, email, errors) <- validateNameAndEmail(
           request.body.firstName,
           request.body.lastName,
@@ -858,7 +863,22 @@ class AuthenticationController @Inject() (
 
 trait AuthForms {
 
-  private val passwordMinLength = 8
+  // Only applied to newly set passwords, existing shorter passwords remain valid for login.
+  protected def passwordMinLength: Int
+
+  protected def isAcceptableNewPassword(password: String): Boolean =
+    password.length >= passwordMinLength && password.length <= PasswordPolicy.maxLength && !PasswordPolicy.isTrivial(
+      password
+    )
+
+  private def newPasswordMapping =
+    tuple(
+      "password1" -> nonEmptyText
+        .verifying(minLength(passwordMinLength))
+        .verifying(maxLength(PasswordPolicy.maxLength))
+        .verifying(Msg.User.passwordTooTrivial, password => !PasswordPolicy.isTrivial(password)),
+      "password2" -> nonEmptyText
+    ).verifying(Msg.User.passwordsDontMatch, password => password._1 == password._2)
 
   // Sign up
   case class SignUpData(
@@ -879,10 +899,7 @@ trait AuthForms {
         "organization" -> text,
         "organizationName" -> text,
         "email" -> email,
-        "password" -> tuple(
-          "password1" -> nonEmptyText.verifying(minLength(passwordMinLength)),
-          "password2" -> nonEmptyText
-        ).verifying(Msg.User.passwordsDontMatch, password => password._1 == password._2),
+        "password" -> newPasswordMapping,
         "firstName" -> nonEmptyText,
         "lastName" -> nonEmptyText,
         "inviteToken" -> optional(nonEmptyText),
@@ -937,10 +954,7 @@ trait AuthForms {
     Form(
       mapping(
         "token" -> text,
-        "password" -> tuple(
-          "password1" -> nonEmptyText.verifying(minLength(passwordMinLength)),
-          "password2" -> nonEmptyText
-        ).verifying(Msg.User.passwordsDontMatch, password => password._1 == password._2)
+        "password" -> newPasswordMapping
       )((token, password) => ResetPasswordData(token, password._1, password._2))(resetPasswordData =>
         Some(resetPasswordData.token, (resetPasswordData.password1, resetPasswordData.password1))
       )
@@ -952,10 +966,7 @@ trait AuthForms {
     Form(
       mapping(
         "oldPassword" -> nonEmptyText,
-        "password" -> tuple(
-          "password1" -> nonEmptyText.verifying(minLength(passwordMinLength)),
-          "password2" -> nonEmptyText
-        ).verifying(Msg.User.passwordsDontMatch, password => password._1 == password._2)
+        "password" -> newPasswordMapping
       )((oldPassword, password) => ChangePasswordData(oldPassword, password._1, password._2))(changePasswordData =>
         Some(changePasswordData.oldPassword, (changePasswordData.password1, changePasswordData.password2))
       )

@@ -807,6 +807,10 @@ object Msg {
     val notAuthenticated: String =
       "You are not authorized to view this resource. Please log in."
     val passwordsDontMatch: String = "The two passwords do not match."
+    val passwordTooTrivial: String =
+      "This password is too easy to guess. Avoid repeated characters, sequences and common words."
+    def passwordNotAcceptable(minLength: Int, maxLength: Int): String =
+      s"The password needs $minLength to $maxLength characters and must not be too easy to guess."
     val isDeactivated: String =
       "Your account has not been activated by an admin yet. Please contact your organization’s admin for help."
     val noUserWithThisEmail: String = "There is no user registered with this email."

@@ -83,6 +83,9 @@ import LayerInfoIconWithTooltip from "./layer_info_icon_with_tooltip";
 import { LayerTransformSettingsPopover } from "./layer_transform_settings_popover";
 import LayerTransformationIcon from "./layer_transformation_icon";
 
+// Same color as the caret that FlexLayout shows for overflowing tabs.
+const COLLAPSE_CARET_STYLE = { color: "var(--color-icon)" };
+
 function EnableDisableLayerSwitch({
   isDisabled,
   onChange,
@@ -694,7 +697,13 @@ export default function LayerSettingsHeader({
             color="default"
             size="small"
             onClick={onToggleCollapse}
-            icon={isCollapsed ? <CaretRightOutlined /> : <CaretDownOutlined />}
+            icon={
+              isCollapsed ? (
+                <CaretRightOutlined style={COLLAPSE_CARET_STYLE} />
+              ) : (
+                <CaretDownOutlined style={COLLAPSE_CARET_STYLE} />
+              )
+            }
           />
         </FastTooltip>
         <Dropdown menu={{ items }} trigger={["hover"]} placement="bottomRight">

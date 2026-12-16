@@ -3,7 +3,7 @@ import { useWkSelector } from "libs/react_hooks";
 import { getPhraseFromCamelCaseString } from "libs/utils";
 import compact from "lodash-es/compact";
 import noop from "lodash-es/noop";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useDispatch } from "react-redux";
 import { ColorWKBlue } from "theme";
 import { ViewModeValues } from "viewer/constants";
@@ -20,6 +20,7 @@ import {
 } from "../action_bar/use_tracing_view_menu_groups";
 import { LayoutEvents, layoutEmitter } from "../layouting/layout_persistence";
 import { type CommandWithoutId, setViewerCommands } from "./command_palette";
+import LayerBucketInspector from "./layer_bucket_inspector";
 
 const getLabelForAction = (action: NonNullable<ItemType>) => {
   if ("title" in action && action.title != null) {
@@ -64,10 +65,12 @@ const shortCutDictForTools: Record<string, string> = {
 // itself is shown on every page and therefore must not import the viewer's code.
 export function CommandPaletteViewerCommands() {
   const dispatch = useDispatch();
+  const [isBucketInspectorOpen, setIsBucketInspectorOpen] = useState(false);
 
   const userConfig = useWkSelector((state) => state.userConfiguration);
   const isViewMode = useWkSelector((state) => state.temporaryConfiguration.controlMode === "VIEW");
   const isInAnnotationView = useWkSelector((state) => state.uiInformation.isInAnnotationView);
+  const isWkInitialized = useWkSelector((state) => state.uiInformation.isWkInitialized);
 
   const restrictions = useWkSelector((state) => state.annotation.restrictions);
   const allowUpdate = useWkSelector(mayEditAnnotation);
@@ -141,6 +144,18 @@ export function CommandPaletteViewerCommands() {
       return commands;
     };
 
+    const getBucketInspectorEntries = (): CommandWithoutId[] => {
+      // The inspector reads the data layers, which don't exist before the initialization.
+      if (!isWkInitialized) return [];
+      return [
+        {
+          name: "Inspect Layer Bucket Usage (RAM and GPU)",
+          command: () => setIsBucketInspectorOpen(true),
+          color: ColorWKBlue,
+        },
+      ];
+    };
+
     const menuActions = flattenMenuGroups(
       isViewMode ? getViewDatasetMenuGroups(null) : tracingMenuGroups,
     );
@@ -150,13 +165,24 @@ export function CommandPaletteViewerCommands() {
       ...getViewModeEntries(),
       ...mapMenuActionsToCommands(menuActions),
       ...getTabsAndSettingsMenuItems(),
+      ...getBucketInspectorEntries(),
     ];
-  }, [isInAnnotationView, isViewMode, allowUpdate, userConfig, tracingMenuGroups, dispatch]);
+  }, [
+    isInAnnotationView,
+    isWkInitialized,
+    isViewMode,
+    allowUpdate,
+    userConfig,
+    tracingMenuGroups,
+    dispatch,
+  ]);
 
   useEffect(() => {
     setViewerCommands(commands);
     return () => setViewerCommands([]);
   }, [commands]);
 
-  return null;
+  return isBucketInspectorOpen ? (
+    <LayerBucketInspector onClose={() => setIsBucketInspectorOpen(false)} />
+  ) : null;
 }

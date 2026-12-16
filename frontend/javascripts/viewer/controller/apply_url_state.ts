@@ -1,7 +1,7 @@
 import ErrorHandling from "libs/error_handling";
 import Toast from "libs/toast";
 import messages from "messages";
-import type { APIAnnotation, APIDataset } from "types/api_types";
+import type { APIDataset } from "types/api_types";
 import type {
   DirectLayerSpecificProps,
   PartialUrlManagerState,
@@ -12,7 +12,7 @@ import {
   getSegmentationLayerByName,
   isSegmentationLayer,
 } from "viewer/model/accessors/dataset_accessor";
-import { hasDatasetTransforms } from "viewer/model/accessors/dataset_layer_transformation_accessor";
+import { isValidNativelyRenderedLayerName } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import {
   dispatchMaybeFetchMeshFilesAsync,
   updateCurrentMeshFileAction,
@@ -245,23 +245,3 @@ async function applyLayerState(stateByLayer: UrlStateByLayer) {
     }
   }
 }
-
-// Whether the given layer can be rendered natively. Without any transforms in the dataset, there
-// is nothing to render natively, and the toggle for it isn't shown either. A leftover setting
-// (e.g., after the transforms were removed) would still block editing the layer's transforms.
-export const isValidNativelyRenderedLayerName = (
-  dataset: APIDataset | null | undefined,
-  nativelyRenderedLayerName: string | null | undefined,
-  maybeAnnotation?: APIAnnotation | null,
-) => {
-  if (dataset == null || !hasDatasetTransforms(dataset)) return false;
-  return (
-    dataset.dataSource.dataLayers.some(
-      (layer) =>
-        layer.name === nativelyRenderedLayerName ||
-        (layer.category === "segmentation" && layer.fallbackLayer === nativelyRenderedLayerName),
-    ) ||
-    (maybeAnnotation?.annotationLayers.some((layer) => layer.name === nativelyRenderedLayerName) ??
-      false)
-  );
-};

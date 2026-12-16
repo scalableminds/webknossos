@@ -41,7 +41,7 @@ import type {
 import { enforceValidatedDatasetViewConfiguration } from "types/schemas/dataset_view_configuration_defaults";
 import type { Mutable } from "types/type_utils";
 import constants, { ControlModeEnum, normalizeMappingType, type Vector3 } from "viewer/constants";
-import { applyState, isValidNativelyRenderedLayerName } from "viewer/controller/apply_url_state";
+import { applyState } from "viewer/controller/apply_url_state";
 import type { PartialUrlManagerState } from "viewer/controller/url_manager";
 import UrlManager, {
   getDatasetNameFromLocation,
@@ -110,7 +110,10 @@ import {
 } from "viewer/view/keyboard_shortcuts/keyboard_shortcut_persistence";
 import type { KeyboardShortcutsMap } from "viewer/view/keyboard_shortcuts/keyboard_shortcut_types";
 import { getUserStateForTracing } from "./model/accessors/annotation_accessor";
-import { getTransformedDatasetCenter } from "./model/accessors/dataset_layer_transformation_accessor";
+import {
+  getTransformedDatasetCenter,
+  isValidNativelyRenderedLayerName,
+} from "./model/accessors/dataset_layer_transformation_accessor";
 import { setVersionNumberAction } from "./model/actions/save_actions";
 import { doAllLayersHaveTheSameRotation } from "./model/helpers/dataset_rotation_helpers";
 import {
@@ -893,7 +896,7 @@ function applyAnnotationSpecificViewConfiguration(
   // Ensure configured nativelyRenderedLayerName is actually present in the dataset and that
   // the dataset has transforms at all.
   if (
-    initialDatasetSettings.nativelyRenderedLayerName &&
+    initialDatasetSettings.nativelyRenderedLayerName != null &&
     !isValidNativelyRenderedLayerName(
       dataset,
       initialDatasetSettings.nativelyRenderedLayerName,

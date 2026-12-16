@@ -6,6 +6,7 @@ import memoizeOne from "memoize-one";
 import { Matrix4, Quaternion, Vector3 as ThreeVector3 } from "three";
 import type {
   AffineTransformation,
+  APIAnnotation,
   APIDataLayer,
   APIDataset,
   APISkeletonLayer,
@@ -303,6 +304,26 @@ export const hasDatasetTransforms = memoizeOne((dataset: APIDataset) => {
   const layers = dataset.dataSource.dataLayers;
   return layers.some((layer) => getOriginalTransformsForLayerOrNull(dataset, layer) != null);
 });
+
+// Whether the given layer can be rendered natively. Without any transforms in the dataset, there
+// is nothing to render natively, and the toggle for it isn't shown either. A leftover setting
+// (e.g., after the transforms were removed) would still block editing the layer's transforms.
+export const isValidNativelyRenderedLayerName = (
+  dataset: APIDataset | null | undefined,
+  nativelyRenderedLayerName: string | null | undefined,
+  maybeAnnotation?: APIAnnotation | null,
+) => {
+  if (dataset == null || !hasDatasetTransforms(dataset)) return false;
+  return (
+    dataset.dataSource.dataLayers.some(
+      (layer) =>
+        layer.name === nativelyRenderedLayerName ||
+        (layer.category === "segmentation" && layer.fallbackLayer === nativelyRenderedLayerName),
+    ) ||
+    (maybeAnnotation?.annotationLayers.some((layer) => layer.name === nativelyRenderedLayerName) ??
+      false)
+  );
+};
 
 // Transposition is often needed so that the matrix has the right format
 // for matrix operations (e.g., on the GPU; but not for ThreeJS).

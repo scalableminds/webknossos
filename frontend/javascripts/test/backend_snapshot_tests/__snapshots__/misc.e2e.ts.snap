@@ -82,11 +82,12 @@ exports[`Misc APIs (E2E)  > getFeatureToggles() 1`] = `
     "ConnectomeView",
   ],
   "passkeysEnabled": false,
+  "passwordMinLength": 12,
   "publicDemoDatasetUrl": "https://webknossos.org/datasets/scalable_minds/l4dense_motta_et_al_demo",
   "recommendWkorgInstance": true,
   "registerToDefaultOrgaEnabled": true,
   "segmentAnythingEnabled": false,
-  "supportAiAgentUrl": "https://docs.webknossos.org/webhooks/webknossos-combined/ask",
+  "supportAiAgentUrl": "https://chat.webknossos.org/chat",
   "taskReopenAllowedInSeconds": 30,
   "voxelyticsEnabled": true,
 }

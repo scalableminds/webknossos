@@ -2,20 +2,20 @@
 
 WEBKNOSSOS works great with [OME-Zarr datasets](https://ngff.openmicroscopy.org/latest/index.html), sometimes called next-generation file format (NGFF).
 
-We strongly believe in this community-driven, cloud-native data format for n-dimensional datasets. Therefore, Zarr is the new default data format in WEBKNOSSOS and replaced the previous [WKW](./wkw.md) format.
+We strongly believe in this community-driven, cloud-native data format for n-dimensional datasets. Therefore, Zarr is the default data format in WEBKNOSSOS and has replaced the previous [WKW](./wkw.md) format.
 
-Zarr datasets can both be uploaded to WEBKNOSSOS through the [web uploader](./upload_ui.md) or [streamed from a remote server or the cloud](./streaming.md). When streaming and using several layers, import the first Zarr group and then use the UI to add more URIs/groups.
+Zarr datasets can either be uploaded to WEBKNOSSOS through the [web uploader](./upload_ui.md) or [streamed from a remote server or the cloud](./streaming.md). To stream several layers, import the first Zarr group and then add more URIs/groups in the UI.
 
 ## Examples
 
-You can try the OME-Zarr support with the following datasets. Load them in WEBKNOSSOS as a [remote dataset](./streaming.md): 
+You can try the OME-Zarr support with the following datasets. Load them in WEBKNOSSOS as a [remote dataset](./streaming.md):
 
-
-- Mouse Cortex Layer 4 EM Cutout over HTTPs
+- Mouse Cortex Layer 4 EM Cutout over HTTPS
     - `https://static.webknossos.org/data/l4_sample/`
     - Source: Dense connectomic reconstruction in layer 4 of the somatosensory cortex. Motta et al. Science 2019. [10.1126/science.aay3134](https://doi.org/10.1126/science.aay3134)
 
 ## Zarr Folder Structure (v0.4)
+
 WEBKNOSSOS expects the following file structure for OME-Zarr (v0.4) datasets:
 
 ```
@@ -65,9 +65,9 @@ WEBKNOSSOS expects the following file structure for OME-Zarr (v0.4) datasets:
 
 See [OME-Zarr 0.4 spec](https://ngff.openmicroscopy.org/specifications/0.4/index.html#on-disk-or-in-cloud-layout) for details.
 
-### Zarr Folder Structure (v0.5)
+## Zarr Folder Structure (v0.5)
 
-For OME-Zarr (v0.5) datasets, the structure is slightly different (See [OME-Zarr 0.5 spec](https://ngff.openmicroscopy.org/specifications/0.5/index.html)):
+For OME-Zarr (v0.5) datasets, the structure is slightly different (see [OME-Zarr 0.5 spec](https://ngff.openmicroscopy.org/specifications/0.5/index.html)):
 
 ```
 ├── 123.zarr                  # One OME-Zarr image (id=123).
@@ -110,7 +110,7 @@ For OME-Zarr (v0.5) datasets, the structure is slightly different (See [OME-Zarr
 
 ## Conversion to Zarr
 
-You can easily convert image stacks manually with the [WEBKNOSSOS CLI](https://docs.webknossos.org/cli/).
+You can convert image stacks manually with the [WEBKNOSSOS CLI](https://docs.webknossos.org/cli/).
 The CLI tool expects a single file or all image files in a single folder with numbered file names.
 After installing, you can convert image stacks to Zarr datasets with the following command:
 
@@ -128,9 +128,9 @@ webknossos compress --jobs 4 output.zarr
 webknossos downsample --jobs 4 output.zarr
 ```
 
-This example will create a sharded Zarr v3 dataset with a voxel size of (11.24, 11.24, 25) nm<sup>3</sup> and a chunk size of (64,64,64) voxel. 
-A maximum of 4 parallel jobs will be used to parallelize the conversion, compression and downsampling.
-Using the `--data-format zarr` argument will produce unsharded Zarr v2 datasets.
+This example creates a sharded Zarr v3 dataset with a voxel size of (11.24, 11.24, 25) nm<sup>3</sup> and a chunk size of (64, 64, 64) voxels.
+The conversion, compression, and downsampling use up to 4 parallel jobs.
+With the `--data-format zarr` argument, the CLI creates unsharded Zarr v2 datasets instead.
 
 Read the full documentation at [WEBKNOSSOS CLI](https://docs.webknossos.org/cli/).
 
@@ -165,11 +165,12 @@ Read the full example in the WEBKNOSSOS [Python library documentation](https://d
 
 ## Time-Series and N-Dimensional Datasets
 
-WEBKNOSSOS also supports loading n-dimensional datasets, e.g. 4D = time series of 3D microscopy.
-This feature is currently only supported for Zarr datasets due to their flexible structure and design for n-dimensional data.
+WEBKNOSSOS also supports n-dimensional datasets, e.g., time series of 3D microscopy data (4D).
+This is currently only supported for Zarr datasets, which are designed for n-dimensional data.
 
 ## Performance Considerations
-To get the best streaming performance for Zarr datasets consider the following settings.
+
+For the best streaming performance of Zarr datasets, consider the following settings:
 
 - Use chunk sizes of 32 - 128 voxels^3
 - Enable sharding (only available in Zarr 3+)

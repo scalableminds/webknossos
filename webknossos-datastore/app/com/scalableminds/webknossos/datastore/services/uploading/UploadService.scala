@@ -581,7 +581,7 @@ class UploadService @Inject() (
         layerName,
         datasetId,
         dataSourceId,
-        s"$attachmentType/${TextUtils.normalizeStrong(attachment.name)}__${ObjectId.generate}",
+        s"$attachmentType/${TextUtils.normalizeStrong(attachment.name).getOrElse(attachmentType.toString)}__${ObjectId.generate}",
         UploadDomain.attachment
       )
       attachmentAdapted = attachment.copy(path = finalPath)

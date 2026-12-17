@@ -1,4 +1,4 @@
-import { Alert, Flex, Input, Modal, Radio, TreeSelect, Typography } from "antd";
+import { Alert, Checkbox, Flex, Input, Modal, Radio, TreeSelect, Typography } from "antd";
 import { useEffect, useState } from "react";
 import Dropzone from "react-dropzone";
 import { useDispatch } from "react-redux";
@@ -6,25 +6,13 @@ import { setDropzoneModalVisibilityAction } from "viewer/model/actions/ui_action
 import type { TreeGroup } from "viewer/model/types/tree_types";
 import {
   findGroup,
+  type GroupTreeSelectNode,
   MISSING_GROUP_ID,
+  toGroupTreeSelectData,
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
 import { NmlDropzoneContent, NmlFileList } from "./nml_upload_components";
 
 const ROOT_GROUP_NAME = "Root";
-
-type GroupTreeSelectNode = {
-  title: string;
-  value: number;
-  children: GroupTreeSelectNode[];
-};
-
-function treeGroupsToTreeSelectData(treeGroups: TreeGroup[]): GroupTreeSelectNode[] {
-  return treeGroups.map((group) => ({
-    title: group.name,
-    value: group.groupId,
-    children: treeGroupsToTreeSelectData(group.children),
-  }));
-}
 
 function collectGroupIds(treeGroups: TreeGroup[]): number[] {
   return treeGroups.flatMap((group) => [group.groupId, ...collectGroupIds(group.children)]);
@@ -77,6 +65,8 @@ export function ImportModal({
   setTargetGroupId,
   newGroupName,
   setNewGroupName,
+  remapSegmentIds,
+  setRemapSegmentIds,
 }: {
   files: File[];
   createGroupForEachFile: boolean;
@@ -91,6 +81,8 @@ export function ImportModal({
   setTargetGroupId: (groupId: number) => void;
   newGroupName: string;
   setNewGroupName: (name: string) => void;
+  remapSegmentIds: boolean;
+  setRemapSegmentIds: (remapSegmentIds: boolean) => void;
 }) {
   const hasMultipleFiles = files.length > 1;
   const pluralS = hasMultipleFiles ? "s" : "";
@@ -99,6 +91,10 @@ export function ImportModal({
   // when a brand new annotation is created the names are derived by the back-end.
   const isNewGroupNameEditable = showTreeGroupSelect && !hasMultipleFiles;
   const isNewGroupNameValid = newGroupName.trim().length > 0;
+  // Only ZIP files can contain volume data. The remap option is only relevant when importing into
+  // the current annotation (when creating a new annotation, the back-end always remaps).
+  const mayContainVolumeData =
+    showTreeGroupSelect && files.some((file) => file.name.toLowerCase().endsWith(".zip"));
 
   const parentGroupName =
     targetGroupId === MISSING_GROUP_ID
@@ -109,7 +105,7 @@ export function ImportModal({
     {
       title: ROOT_GROUP_NAME,
       value: MISSING_GROUP_ID,
-      children: treeGroupsToTreeSelectData(existingTreeGroups),
+      children: toGroupTreeSelectData(existingTreeGroups),
     },
   ];
 
@@ -192,7 +188,29 @@ export function ImportModal({
               )}
             </Flex>
           ) : null}
+          {showTreeGroupSelect ? (
+            <Typography.Text type="secondary">
+              Segment lists contained in the files are imported into the matching volume layers and
+              grouped the same way, at the top level of the segment list.
+            </Typography.Text>
+          ) : null}
         </Flex>
+
+        {mayContainVolumeData ? (
+          <Flex vertical gap={4}>
+            <Checkbox
+              checked={remapSegmentIds}
+              onChange={(event) => setRemapSegmentIds(event.target.checked)}
+            >
+              Remap segment IDs of imported volume data
+            </Checkbox>
+            <Typography.Text type="secondary">
+              {remapSegmentIds
+                ? "Imported segments get new IDs so that they don't merge with existing segments."
+                : "Imported segments keep their IDs. Segments with the same ID as an existing segment are merged with it."}
+            </Typography.Text>
+          </Flex>
+        ) : null}
       </Flex>
     </Modal>
   );

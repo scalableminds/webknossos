@@ -48,15 +48,23 @@ jobs:
     steps:
       - name: Assert GZIP is enabled
         run: |
-          # Test gzipped assets
-          curl -s -I -H "Accept-Encoding: gzip" https://webknossos.org/assets/bundle/main.js | grep -q "content-encoding: gzip"
-          curl -s -I -H "Accept-Encoding: gzip" https://webknossos.org/assets/bundle/main.css | grep -q "content-encoding: gzip"
-          # Test gzipped buckets
-          curl -s -i \
+          set -o pipefail
+          # Test gzipped assets. Their file names contain content hashes, so read them from the index page.
+          # Use GET instead of HEAD, because HEAD responses don't carry the content-encoding header.
+          INDEX_HTML=$(curl -sfL https://webknossos.org/index.html)
+          JS_ASSET=$(echo "$INDEX_HTML" | grep -oE 'src="/assets/[^"]+\.js"' | head -n1 | cut -d'"' -f2)
+          CSS_ASSET=$(echo "$INDEX_HTML" | grep -oE 'href="/assets/[^"]+\.css"' | head -n1 | cut -d'"' -f2)
+          for ASSET in "$JS_ASSET" "$CSS_ASSET"; do
+            test -n "$ASSET"
+            echo "Checking $ASSET"
+            curl -sf -o /dev/null -D - -H "Accept-Encoding: gzip" "https://webknossos.org$ASSET" | grep -qi "content-encoding: gzip"
+          done
+          # Test gzipped buckets (dataset l4dense_motta_et_al_demo of scalable_minds)
+          curl -sf -o /dev/null -D - \
             -H 'accept: application/octet-stream' \
             -H 'Accept-Encoding: gzip' \
             -H 'content-type: application/json' \
             --data-raw '[{"position":[2752,4320,1728],"additionalCoordinates":[],"mag":[1,1,1],"cubeSize":32,"fourBit":false}]' \
-            'https://data-humerus.webknossos.org/data/datasets/scalable_minds/l4dense_motta_et_al_demo/layers/segmentation/data?token=' \
-            | grep -q "content-encoding: gzip"
+            'https://data-humerus.webknossos.org/data/datasets/5f33d5340100001800e8cddc/layers/segmentation/data?token=' \
+            | grep -qi "content-encoding: gzip"
           echo Success.

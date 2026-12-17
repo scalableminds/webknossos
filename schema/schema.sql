@@ -15,13 +15,16 @@ CREATE TYPE webknossos.BOUNDING_BOX AS (
   depth DOUBLE PRECISION
 );
 
+-- Sorts digit sequences by their numeric value (e.g. ds2 before ds10). Case is only a tie-breaker.
+CREATE COLLATION webknossos.natural_sort (provider = icu, locale = 'en-u-kn-true');
+
 
 START TRANSACTION;
 CREATE TABLE webknossos.releaseInformation (
   schemaVersion BIGINT NOT NULL
 );
 
-INSERT INTO webknossos.releaseInformation(schemaVersion) values(191);
+INSERT INTO webknossos.releaseInformation(schemaVersion) values(200);
 COMMIT TRANSACTION;
 
 
@@ -69,6 +72,11 @@ CREATE TABLE webknossos.annotation_sharedTeams(
   PRIMARY KEY (_annotation, _team)
 );
 
+CREATE TABLE webknossos.annotation_layerRegistrations(
+  _annotation TEXT CONSTRAINT _annotation_objectId CHECK (_annotation ~ '^[0-9a-f]{24}$') PRIMARY KEY,
+  fixedLayerName TEXT NOT NULL
+);
+
 CREATE TABLE webknossos.annotation_contributors(
   _annotation TEXT CONSTRAINT _annotation_objectId CHECK (_annotation ~ '^[0-9a-f]{24}$') NOT NULL,
   _user TEXT CONSTRAINT _user_objectId CHECK (_user ~ '^[0-9a-f]{24}$') NOT NULL,
@@ -82,14 +90,16 @@ CREATE TABLE webknossos.annotation_mutexes(
   expiry TIMESTAMP NOT NULL
 );
 
-CREATE TYPE webknossos.ANNOTATION_ID_DOMAIN AS ENUM ('Segment', 'SegmentGroup', 'Tree', 'Node', 'TreeGroup', 'BoundingBox');
-CREATE TABLE webknossos.annotation_reserved_ids(
+CREATE TYPE webknossos.ANNOTATION_ID_DOMAIN AS ENUM ('Segment', 'SegmentGroup', 'Tree', 'Node', 'TreeGroup', 'BoundingBox', 'Bookmark');
+-- Per (annotation, tracingId, domain), the largest id handed out to a client so far, in blocks of reserved ids.
+-- It only goes down when the unused ids of the most recent block are given back, so ids that were used or are still held by a client are never handed out again.
+CREATE TABLE webknossos.annotation_id_counters(
   _annotation TEXT NOT NULL CONSTRAINT _annotation_objectId CHECK (_annotation ~ '^[0-9a-f]{24}$'),
-  tracingId TEXT NOT NULL,
+  tracingId TEXT NOT NULL, -- empty string for annotation-scoped ids (domain Bookmark)
   domain webknossos.ANNOTATION_ID_DOMAIN NOT NULL,
-  _user TEXT NOT NULL CONSTRAINT _user_objectId CHECK (_user ~ '^[0-9a-f]{24}$'),
-  id BIGINT NOT NULL,
-  PRIMARY KEY (_annotation, tracingId, domain, id)
+  largestReservedId BIGINT NOT NULL,
+  lastReservationId TEXT, -- random id of the most recent reservation, needed to give back its unused ids
+  PRIMARY KEY (_annotation, tracingId, domain)
 );
 
 CREATE TABLE webknossos.publications(
@@ -318,8 +328,8 @@ CREATE TABLE webknossos.tasks(
   _project TEXT CONSTRAINT _project_objectId CHECK (_project ~ '^[0-9a-f]{24}$') NOT NULL,
   _script TEXT CONSTRAINT _script_objectId CHECK (_script ~ '^[0-9a-f]{24}$'),
   _taskType TEXT CONSTRAINT _taskType_objectId CHECK (_taskType ~ '^[0-9a-f]{24}$') NOT NULL,
-  neededExperience_domain TEXT NOT NULL CHECK (neededExperience_domain ~* '^.{2,}$'),
-  neededExperience_value INT NOT NULL,
+  neededExperience_domain TEXT CHECK (neededExperience_domain ~* '^.{2,}$'), -- NULL if any member of the project's team may get the task
+  neededExperience_value INT,
   totalInstances BIGINT NOT NULL,
   pendingInstances BIGINT NOT NULL,
   tracingTime BIGINT,
@@ -329,7 +339,8 @@ CREATE TABLE webknossos.tasks(
   creationInfo TEXT,
   created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   isDeleted BOOLEAN NOT NULL DEFAULT FALSE,
-  CONSTRAINT pendingInstancesLargeEnoughCheck CHECK (pendingInstances >= 0)
+  CONSTRAINT pendingInstancesLargeEnoughCheck CHECK (pendingInstances >= 0),
+  CONSTRAINT neededExperienceIsCompleteCheck CHECK ((neededExperience_domain IS NULL) = (neededExperience_value IS NULL))
 );
 
 CREATE TABLE webknossos.experienceDomains(
@@ -411,12 +422,14 @@ CREATE TABLE webknossos.organization_plan_updates(
   CONSTRAINT validOrganizationId CHECK (_organization ~* '^[A-Za-z0-9\-_. ]+$')
 );
 
-CREATE TABLE webknossos.organization_planExpiryReminders(
+CREATE TYPE webknossos.EMAIL_THRESHOLD_TYPE AS ENUM ('PlanExpiry', 'StorageWarning');
+CREATE TABLE webknossos.organization_notifiedEmailThresholds(
   _organization TEXT NOT NULL,
-  paidUntil TIMESTAMPTZ NOT NULL, -- the expiry date the reminder was sent for, so that extending the plan re-arms the reminders
-  leadTimeDays INT NOT NULL,
+  emailThresholdType webknossos.EMAIL_THRESHOLD_TYPE NOT NULL,
+  threshold INT NOT NULL, -- PlanExpiry: lead time in days, StorageWarning: used storage in percent. Deleted again to re-arm the email.
   created TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY (_organization, paidUntil, leadTimeDays),
+  scansBelowRearmLevel INT NOT NULL DEFAULT 0, -- StorageWarning only: counts consecutive storage scans with usage clearly below the threshold
+  PRIMARY KEY (_organization, emailThresholdType, threshold),
   CONSTRAINT validOrganizationId CHECK (_organization ~* '^[A-Za-z0-9\-_. ]+$')
 );
 
@@ -546,7 +559,7 @@ CREATE TABLE webknossos.multiUser_keyboardShortcutsConfigs(
   PRIMARY KEY (_multiUser),
   CONSTRAINT shortcutsConfigIsJsonObject CHECK(jsonb_typeof(shortcutsConfig) = 'object')
 );
-CREATE TYPE webknossos.THEME AS ENUM ('light', 'dark', 'auto');
+CREATE TYPE webknossos.THEME AS ENUM ('light', 'dark', 'auto', 'christmas');
 CREATE TABLE webknossos.multiUsers(
   _id TEXT CONSTRAINT _id_objectId CHECK (_id ~ '^[0-9a-f]{24}$') PRIMARY KEY,
   email TEXT NOT NULL UNIQUE CHECK (email ~* '^.+@.+$'),
@@ -803,6 +816,7 @@ CREATE TABLE webknossos.voxelytics_artifacts(
     inodeCount INT8 NOT NULL,
     version TEXT NOT NULL DEFAULT '0',
     metadata JSONB,
+    artifactsStoragePath TEXT,
     PRIMARY KEY (_id),
     UNIQUE (_task, name),
     UNIQUE (_task, path),
@@ -1007,15 +1021,16 @@ ALTER TABLE webknossos.annotations
 ALTER TABLE webknossos.annotation_sharedTeams
     ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE,
     ADD CONSTRAINT team_ref FOREIGN KEY(_team) REFERENCES webknossos.teams(_id) ON DELETE CASCADE DEFERRABLE;
+ALTER TABLE webknossos.annotation_layerRegistrations
+    ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE;
 ALTER TABLE webknossos.annotation_contributors
     ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE,
     ADD CONSTRAINT user_ref FOREIGN KEY(_user) REFERENCES webknossos.users(_id) ON DELETE CASCADE DEFERRABLE;
 ALTER TABLE webknossos.annotation_mutexes
     ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE,
     ADD CONSTRAINT user_ref FOREIGN KEY(_user) REFERENCES webknossos.users(_id) ON DELETE CASCADE DEFERRABLE;
-ALTER TABLE webknossos.annotation_reserved_ids
-    ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE,
-    ADD CONSTRAINT user_ref FOREIGN KEY(_user) REFERENCES webknossos.users(_id) ON DELETE CASCADE DEFERRABLE;
+ALTER TABLE webknossos.annotation_id_counters
+    ADD CONSTRAINT annotation_ref FOREIGN KEY(_annotation) REFERENCES webknossos.annotations(_id) ON DELETE CASCADE DEFERRABLE;
 ALTER TABLE webknossos.datasets
   ADD CONSTRAINT organization_ref FOREIGN KEY(_organization) REFERENCES webknossos.organizations(_id) DEFERRABLE,
   ADD CONSTRAINT dataStore_ref FOREIGN KEY(_dataStore) REFERENCES webknossos.dataStores(name) DEFERRABLE,
@@ -1097,7 +1112,7 @@ ALTER TABLE webknossos.organization_usedStorage_attachments
   ADD CONSTRAINT attachments_ref FOREIGN KEY (_dataset, layerName, name, type) REFERENCES webknossos.dataset_layer_attachments(_dataset, layerName, name, type) ON DELETE CASCADE DEFERRABLE;
 ALTER TABLE webknossos.organization_plan_updates
   ADD CONSTRAINT organization_ref FOREIGN KEY(_organization) REFERENCES webknossos.organizations(_id) ON DELETE CASCADE DEFERRABLE;
-ALTER TABLE webknossos.organization_planExpiryReminders
+ALTER TABLE webknossos.organization_notifiedEmailThresholds
   ADD CONSTRAINT organization_ref FOREIGN KEY(_organization) REFERENCES webknossos.organizations(_id) ON DELETE CASCADE DEFERRABLE;
 ALTER TABLE webknossos.dataset_layer_coordinateTransformations
   ADD CONSTRAINT dataset_ref FOREIGN KEY(_dataset) REFERENCES webknossos.datasets(_id) DEFERRABLE;

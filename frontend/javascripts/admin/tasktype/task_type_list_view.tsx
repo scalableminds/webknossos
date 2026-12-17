@@ -100,7 +100,7 @@ function TaskTypeListView() {
   return (
     <AdminPage
       title="Task Types"
-      descriptionURI="https://docs.webknossos.org/webknossos/tasks_projects/concepts.html"
+      descriptionURI="https://docs.webknossos.org/webknossos/tasks_projects/index.html#concepts"
       description="Define task templates, supported modes, and settings for annotation projects."
       actions={
         <Link to="/taskTypes/create">

@@ -25,6 +25,7 @@ import {
   REPLAYED_BOUNDING_BOX_ID,
 } from "test/sagas/saving/rebasing/incorporate_update_actions_fixtures";
 import { call } from "typed-redux-saga";
+import type { APIAnnotationBookmarkState } from "types/api_types";
 import type { Vector3 } from "viewer/constants";
 import { enforceSkeletonTracing } from "viewer/model/accessors/skeletontracing_accessor";
 import { getVolumeTracingById } from "viewer/model/accessors/volumetracing_accessor";
@@ -32,18 +33,22 @@ import { editAnnotationLayerAction } from "viewer/model/actions/annotation_actio
 import {
   discardSaveQueueAction,
   finishForwardingUpdateActionsAction,
+  setVersionNumberAction,
   startForwardingUpdateActionsAction,
 } from "viewer/model/actions/save_actions";
 import { hasRootSagaCrashed } from "viewer/model/sagas/root_saga";
-import type { ApplyingUpdateResults } from "viewer/model/sagas/saving/rebasing/applying_update_artifacts";
 import { tryToIncorporateActions } from "viewer/model/sagas/saving/rebasing/incorporate_update_actions_sagas";
+import { MeshRefreshCollector } from "viewer/model/sagas/saving/rebasing/mesh_refresh_collector";
+import type { ApplyingUpdatesResult } from "viewer/model/sagas/saving/rebasing/rebasing_types";
 import {
+  addBookmark,
   addUserBoundingBoxInSkeletonTracing,
   addUserBoundingBoxInVolumeTracing,
   createEdge,
   createNode,
   createSegmentVolumeAction,
   createTree,
+  deleteBookmark,
   deleteEdge,
   deleteNode,
   deleteSegmentGroupUpdateAction,
@@ -58,9 +63,13 @@ import {
   type ServerUpdateAction,
   splitAgglomerate,
   updateAnnotationLayerName,
+  updateBookmark,
+  updateBookmarkState,
+  updateBookmarkThumbnail,
   updateLargestSegmentId,
   updateMappingName,
   updateMetadataOfAnnotation,
+  updateMetadataOfBookmark,
   updateMetadataOfSegmentUpdateAction,
   updateNode,
   updateSegmentPartialVolumeAction,
@@ -129,8 +138,16 @@ const actionNamesHelper: Record<ServerUpdateAction["name"], true> = {
   updateMappingName: true,
   updateLayerMetadata: true,
   updateMetadataOfAnnotation: true,
+  addBookmark: true,
+  updateBookmark: true,
+  updateMetadataOfBookmark: true,
+  deleteBookmark: true,
+  updateBookmarkState: true,
+  updateBookmarkThumbnail: true,
   addSegmentIndex: true,
   revertToVersion: true,
+  invalidateUpdateActionsFromVersion: true,
+  revalidateUpdateActionsFromVersion: true,
   addLayerToAnnotation: true,
   createTracing: true,
   deleteLayerFromAnnotation: true,
@@ -160,13 +177,15 @@ function* incorporateActionsEffect(
   actions: IncorporatableUpdateAction[],
   version: number,
   areUnsavedChangesOfUser = false,
+  meshRefreshes: MeshRefreshCollector | null = null,
 ) {
   const timestampedActions = actions.map(
     (a) => ({ ...a, value: { ...a.value, actionTimestamp: 0 } }) as unknown as ServerUpdateAction,
   );
-  const result: ApplyingUpdateResults | undefined = yield tryToIncorporateActions(
+  const result: ApplyingUpdatesResult | undefined = yield tryToIncorporateActions(
     [{ version, value: timestampedActions }],
     areUnsavedChangesOfUser,
+    meshRefreshes,
   );
   for (const action of actions) {
     seenActionTypes.add(action.name);
@@ -178,8 +197,8 @@ async function incorporateActions(
   actions: IncorporatableUpdateAction[],
   version: number,
   areUnsavedChangesOfUser = false,
-): Promise<ApplyingUpdateResults | undefined> {
-  let result: ApplyingUpdateResults | undefined;
+): Promise<ApplyingUpdatesResult | undefined> {
+  let result: ApplyingUpdatesResult | undefined;
   const task = startSaga(function* () {
     result = yield* incorporateActionsEffect(actions, version, areUnsavedChangesOfUser);
   });
@@ -618,7 +637,8 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
               },
             },
           ],
-          1,
+          // A version the client doesn't have yet.
+          Store.getState().annotation.version + 1,
           areUnsavedChangesOfUser,
         );
       });
@@ -641,13 +661,243 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
       expect(unchangedVoxel).toBe(oldCellId);
     });
 
-    it<WebknossosTestContext>("applies the runs of the user's own unsaved updateBucketPartial to a loaded bucket", async (context) => {
-      const { changedVoxel, unchangedVoxel, oldCellId, newCellId } = await incorporatePartialUpdate(
+    it<WebknossosTestContext>("leaves the user's own unsaved updateBucketPartial to the journal, which has it since the edit", async (context) => {
+      const { changedVoxel, unchangedVoxel, oldCellId } = await incorporatePartialUpdate(
         context,
         true,
       );
-      expect(changedVoxel).toBe(newCellId);
+      // Re-applying it during rebasing changes nothing: the journal puts the user's unsaved
+      // edits on top when it refolds a bucket that got others' updates.
+      expect(changedVoxel).toBe(oldCellId);
       expect(unchangedVoxel).toBe(oldCellId);
+    });
+
+    // The undo or redo of another user's version: its buckets are fetched again, as the backend
+    // re-folded them.
+    const markerOf = (
+      name: "invalidateUpdateActionsFromVersion" | "revalidateUpdateActionsFromVersion",
+      actionTracingId: string,
+      markedVersion: number,
+    ) =>
+      name === "invalidateUpdateActionsFromVersion"
+        ? { name, value: { actionTracingId, invalidatedVersion: markedVersion } }
+        : { name, value: { actionTracingId, revalidatedVersion: markedVersion } };
+
+    for (const name of [
+      "invalidateUpdateActionsFromVersion",
+      "revalidateUpdateActionsFromVersion",
+    ] as const) {
+      it<WebknossosTestContext>(`fetches the buckets of the marked version again for ${name} of another user`, async ({
+        api,
+        mocks,
+      }) => {
+        const oldCellId = 11;
+        const newCellId = 2;
+        const affected = [0, 0, 0] as Vector3;
+        // In the next bucket along x.
+        const unaffected = [32, 0, 0] as Vector3;
+        const layerName = api.data.getVolumeTracingLayerIds()[0];
+        vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+          createBucketResponseFunction(layerNameToElementClass, oldCellId, 5),
+        );
+        // The buckets are fetched at version 4, so their data may contain version 3, which the
+        // journal can't tell.
+        Store.dispatch(setVersionNumberAction(4));
+        await api.data.reloadAllBuckets();
+        expect(await api.data.getDataValue(layerName, affected)).toBe(oldCellId);
+        expect(await api.data.getDataValue(layerName, unaffected)).toBe(oldCellId);
+
+        // Version 3 touched only the bucket at the origin.
+        mocks.getUpdateActionLog.mockImplementation(async () => ({
+          ok: true as const,
+          value: [
+            {
+              version: 3,
+              value: [
+                {
+                  name: "updateBucketPartial" as const,
+                  value: {
+                    actionTracingId: layerName,
+                    position: affected,
+                    additionalCoordinates: null,
+                    mag: [1, 1, 1] as Vector3,
+                    voxelRunsBase64: "",
+                    actionTimestamp: 0,
+                  },
+                },
+              ],
+            },
+          ],
+        }));
+        // The backend re-folded that bucket. As a stand-in, it answers every request with
+        // newCellId, so that only re-fetched buckets show it.
+        vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+          createBucketResponseFunction(layerNameToElementClass, newCellId, 5),
+        );
+        try {
+          const result = await incorporateActions([markerOf(name, layerName, 3)], 5);
+
+          expect(result?.success).toBe(true);
+          expect(mocks.getUpdateActionLog).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.anything(),
+            3,
+            3,
+          );
+          expect(Store.getState().annotation.version).toBe(5);
+          expect(await api.data.getDataValue(layerName, affected)).toBe(newCellId);
+          expect(await api.data.getDataValue(layerName, unaffected)).toBe(oldCellId);
+        } finally {
+          mocks.getUpdateActionLog.mockImplementation(async () => ({
+            ok: true as const,
+            value: [],
+          }));
+        }
+      });
+    }
+
+    it<WebknossosTestContext>("refolds a marked version among the incorporated batches locally, without requesting its update actions", async ({
+      api,
+      mocks,
+    }) => {
+      const oldCellId = 11;
+      const newCellId = 2;
+      const affected = [0, 0, 0] as Vector3;
+      const unaffected = [32, 0, 0] as Vector3;
+      const layerName = api.data.getVolumeTracingLayerIds()[0];
+      vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+        createBucketResponseFunction(layerNameToElementClass, oldCellId, 5),
+      );
+      await api.data.reloadAllBuckets();
+      expect(await api.data.getDataValue(layerName, affected)).toBe(oldCellId);
+      expect(await api.data.getDataValue(layerName, unaffected)).toBe(oldCellId);
+      vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+        createBucketResponseFunction(layerNameToElementClass, newCellId, 5),
+      );
+      mocks.getUpdateActionLog.mockClear();
+
+      // Another user painted v4 and undid it in v5, both newer than this session's version.
+      const voxelRunsBase64 = encodeBucketDiffBase64({
+        address: [0, 0, 0, 0, null],
+        runs: [{ start: 0, length: 3, value: BigInt(newCellId) }],
+      });
+      let result: ApplyingUpdatesResult | undefined;
+      await startSaga(function* () {
+        result = yield* tryToIncorporateActions(
+          [
+            {
+              version: 4,
+              value: [
+                {
+                  name: "updateBucketPartial" as const,
+                  value: {
+                    actionTracingId: layerName,
+                    position: affected,
+                    additionalCoordinates: null,
+                    mag: [1, 1, 1] as Vector3,
+                    voxelRunsBase64,
+                    actionTimestamp: 0,
+                  },
+                },
+              ],
+            },
+            {
+              version: 5,
+              value: [
+                {
+                  name: "invalidateUpdateActionsFromVersion" as const,
+                  value: { actionTracingId: layerName, invalidatedVersion: 4, actionTimestamp: 0 },
+                },
+              ],
+            },
+          ],
+          false,
+          null,
+        );
+      }).toPromise();
+
+      // The journal has v4's changes, so it reverts them without fetching the bucket again (the
+      // backend would answer with newCellId).
+      expect(result?.success).toBe(true);
+      expect(mocks.getUpdateActionLog).not.toHaveBeenCalled();
+      expect(await api.data.getDataValue(layerName, affected)).toBe(oldCellId);
+      expect(await api.data.getDataValue(layerName, [5, 0, 0])).toBe(oldCellId);
+      expect(await api.data.getDataValue(layerName, unaffected)).toBe(oldCellId);
+    });
+
+    it<WebknossosTestContext>("leaves the buckets alone for the user's own pending undo", async ({
+      api,
+      mocks,
+    }) => {
+      const oldCellId = 11;
+      const layerName = api.data.getVolumeTracingLayerIds()[0];
+      vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+        createBucketResponseFunction(layerNameToElementClass, oldCellId, 5),
+      );
+      await api.data.reloadAllBuckets();
+      expect(await api.data.getDataValue(layerName, [0, 0, 0])).toBe(oldCellId);
+      vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+        createBucketResponseFunction(layerNameToElementClass, 2, 5),
+      );
+      mocks.getUpdateActionLog.mockClear();
+
+      const result = await incorporateActions(
+        [markerOf("invalidateUpdateActionsFromVersion", layerName, 3)],
+        5,
+        true,
+      );
+
+      // The undo saga fetches them again once the undo is saved.
+      expect(result?.success).toBe(true);
+      expect(mocks.getUpdateActionLog).not.toHaveBeenCalled();
+      expect(await api.data.getDataValue(layerName, [0, 0, 0])).toBe(oldCellId);
+    });
+
+    it<WebknossosTestContext>("doesn't read the group of a version that loaded data can't contain", async ({
+      api,
+      mocks,
+    }) => {
+      const layerName = api.data.getVolumeTracingLayerIds()[0];
+      Store.dispatch(setVersionNumberAction(4));
+      await api.data.reloadAllBuckets();
+      // Loads the bucket.
+      await api.data.getDataValue(layerName, [0, 0, 0]);
+      mocks.getUpdateActionLog.mockClear();
+
+      // Version 5 is newer than all loaded data, and the journal has no entry of it.
+      const result = await incorporateActions(
+        [markerOf("invalidateUpdateActionsFromVersion", layerName, 5)],
+        6,
+      );
+
+      expect(result?.success).toBe(true);
+      expect(mocks.getUpdateActionLog).not.toHaveBeenCalled();
+    });
+
+    it<WebknossosTestContext>("locks the session if the buckets of another user's undone version can't be read", async ({
+      api,
+      mocks,
+    }) => {
+      const layerName = api.data.getVolumeTracingLayerIds()[0];
+      Store.dispatch(setVersionNumberAction(4));
+      await api.data.reloadAllBuckets();
+      // Loads the bucket.
+      await api.data.getDataValue(layerName, [0, 0, 0]);
+      vi.mocked(Toast.error).mockClear();
+      // The log doesn't contain the version.
+      mocks.getUpdateActionLog.mockImplementation(async () => ({ ok: true as const, value: [] }));
+
+      const result = await incorporateActions(
+        [markerOf("invalidateUpdateActionsFromVersion", layerName, 3)],
+        5,
+      );
+
+      expect(result?.success).toBe(false);
+      expect(Store.getState().annotation.isUpdatingCurrentlyAllowed).toBe(false);
+      expect(Toast.error).toHaveBeenCalledWith(
+        expect.stringContaining("undid or redid a change to the segmentation"),
+        expect.objectContaining({ sticky: true, customFooter: expect.anything() }),
+      );
     });
 
     it<WebknossosTestContext>("evicts and reloads the affected bucket for deleteSegmentData", async ({
@@ -704,13 +954,19 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
       mockInitialBucketAndAgglomerateData(context, [], Store.getState());
       const { tracingId } = Store.getState().annotation.volumes[0];
 
-      let result: ApplyingUpdateResults | undefined;
+      let result: ApplyingUpdatesResult | undefined;
+      const meshRefreshes = new MeshRefreshCollector();
       const task = startSaga(function* () {
         yield* initializeMappingAndTool(context, tracingId);
         yield* expectMapping(tracingId, initialMapping);
         yield loadAgglomerateMeshes([1]);
 
-        result = yield* incorporateActionsEffect([mergeAgglomerate(1n, 4n, 1n, 4n, tracingId)], 1);
+        result = yield* incorporateActionsEffect(
+          [mergeAgglomerate(1n, 4n, 1n, 4n, tracingId)],
+          1,
+          false,
+          meshRefreshes,
+        );
       });
       await task.toPromise();
 
@@ -718,15 +974,16 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
       await startSaga(function* () {
         yield* expectMapping(tracingId, expectedMappingAfterMerge);
       }).toPromise();
-      expect(result?.artifactInfos.meshIdsToRemovePerLayer.get(tracingId)?.has(1n)).toBe(true);
-      expect(result?.artifactInfos.meshesToLoadPerLayer.get(tracingId)?.has(1n)).toBe(true);
+      expect(meshRefreshes.meshIdsToRemovePerLayer.get(tracingId)?.has(1n)).toBe(true);
+      expect(meshRefreshes.displayPropsOfMeshesToLoadPerLayer.get(tracingId)?.has(1n)).toBe(true);
     });
 
     it<WebknossosTestContext>("splits agglomerates and records mesh artifacts for splitAgglomerate", async (context) => {
       const backendMock = mockInitialBucketAndAgglomerateData(context, [], Store.getState());
       const { tracingId } = Store.getState().annotation.volumes[0];
 
-      let result: ApplyingUpdateResults | undefined;
+      let result: ApplyingUpdatesResult | undefined;
+      const meshRefreshes = new MeshRefreshCollector();
       const task = startSaga(function* () {
         yield* initializeMappingAndTool(context, tracingId);
         yield* expectMapping(tracingId, initialMapping);
@@ -744,6 +1001,8 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
         result = yield* incorporateActionsEffect(
           [splitAgglomerate(1n, 2n, 1n, tracingId)],
           backendVersionAfterSplit,
+          false,
+          meshRefreshes,
         );
       });
       await task.toPromise();
@@ -758,8 +1017,10 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
       expect(mapping?.get(1)).toBe(1);
       expect(mapping?.get(2)).not.toBe(1);
       expect(mapping?.get(2)).toBe(mapping?.get(3));
-      expect(result?.artifactInfos.meshIdsToRemovePerLayer.get(tracingId)?.has(1n)).toBe(true);
-      expect(result?.artifactInfos.meshesToLoadPerLayer.get(tracingId)?.size).toBeGreaterThan(0);
+      expect(meshRefreshes.meshIdsToRemovePerLayer.get(tracingId)?.has(1n)).toBe(true);
+      expect(meshRefreshes.displayPropsOfMeshesToLoadPerLayer.get(tracingId)?.size).toBeGreaterThan(
+        0,
+      );
     });
 
     it("resolves updateMappingName against the AGGLOMERATE type and applies isEditable/isLocked", async () => {
@@ -866,6 +1127,181 @@ describe("tryToIncorporateActions (rebase/forwarding incorporation)", () => {
           layerName: "Second Local Rename",
         });
       });
+    });
+
+    it("applies a replayed bookmark creation to local state and does not echo it back", async () => {
+      Store.dispatch(discardSaveQueueAction());
+      const bookmarkState: APIAnnotationBookmarkState = {
+        position: [1, 2, 3],
+        mode: "orthogonal",
+        zoomStep: 1,
+        rotation: [0, 0, 0] as Vector3,
+        clippingDistance: 50,
+        clipSkeletonToCurrentSection: false,
+        layers: [],
+      };
+
+      Store.dispatch(startForwardingUpdateActionsAction());
+      await incorporateActions(
+        [
+          addBookmark({
+            id: 1,
+            created: 123,
+            name: "Replayed Bookmark",
+            description: "A *markdown* description",
+            state: bookmarkState,
+            createdAtVersion: null,
+            thumbnailSavedAtVersion: null,
+            thumbnailViewport: null,
+            metadata: [{ key: "k", stringValue: "v" }],
+            smallThumbnailDataBase64: null,
+            largeThumbnailDataBase64: null,
+            thumbnailId: null,
+          }),
+        ],
+        1,
+      );
+      Store.dispatch(finishForwardingUpdateActionsAction());
+
+      expect(Store.getState().annotation.bookmarks).toEqual([
+        {
+          id: 1,
+          created: 123,
+          name: "Replayed Bookmark",
+          description: "A *markdown* description",
+          state: bookmarkState,
+          createdAtVersion: 1,
+          thumbnailSavedAtVersion: null,
+          thumbnailViewport: null,
+          metadata: [{ key: "k", stringValue: "v" }],
+          smallThumbnailDataBase64: null,
+          largeThumbnailDataBase64: null,
+          thumbnailId: null,
+        },
+      ]);
+      expect(Store.getState().save.queue).toEqual([]);
+    });
+
+    it("applies replayed bookmark metadata updates", async () => {
+      Store.dispatch(discardSaveQueueAction());
+      const bookmark = {
+        id: 1,
+        created: 123,
+        name: null,
+        description: null,
+        state: {
+          position: [1, 2, 3] as Vector3,
+          mode: "orthogonal" as const,
+          zoomStep: 1,
+          rotation: [0, 0, 0] as Vector3,
+          clippingDistance: 50,
+          clipSkeletonToCurrentSection: false,
+          layers: [],
+        },
+        createdAtVersion: null,
+        thumbnailSavedAtVersion: null,
+        thumbnailViewport: null,
+        metadata: [
+          { key: "a", stringValue: "1" },
+          { key: "b", numberValue: 2 },
+          { key: "c", boolValue: true },
+        ],
+        smallThumbnailDataBase64: null,
+        largeThumbnailDataBase64: null,
+        thumbnailId: null,
+      };
+
+      Store.dispatch(startForwardingUpdateActionsAction());
+      await incorporateActions(
+        [
+          addBookmark(bookmark),
+          updateMetadataOfBookmark(
+            1,
+            [
+              { key: "b", numberValue: 3 },
+              { key: "d", stringValue: "4" },
+            ],
+            ["a"],
+          ),
+        ],
+        1,
+      );
+      Store.dispatch(finishForwardingUpdateActionsAction());
+
+      expect(Store.getState().annotation.bookmarks[0].metadata).toEqual([
+        { key: "b", numberValue: 3 },
+        { key: "c", boolValue: true },
+        { key: "d", stringValue: "4" },
+      ]);
+      expect(Store.getState().save.queue).toEqual([]);
+    });
+
+    it("applies replayed bookmark renames, view and thumbnail updates and deletions", async () => {
+      Store.dispatch(discardSaveQueueAction());
+      const bookmark = {
+        id: 1,
+        created: 123,
+        name: "Old Name",
+        description: null,
+        state: {
+          position: [1, 2, 3] as Vector3,
+          mode: "orthogonal" as const,
+          zoomStep: 1,
+          rotation: [0, 0, 0] as Vector3,
+          clippingDistance: 50,
+          clipSkeletonToCurrentSection: false,
+          layers: [],
+        },
+        createdAtVersion: null,
+        thumbnailSavedAtVersion: null,
+        thumbnailViewport: null,
+        metadata: [],
+        smallThumbnailDataBase64: null,
+        largeThumbnailDataBase64: null,
+        thumbnailId: null,
+      };
+
+      Store.dispatch(startForwardingUpdateActionsAction());
+      await incorporateActions([addBookmark(bookmark), updateBookmark(1, { name: "New Name" })], 1);
+      Store.dispatch(finishForwardingUpdateActionsAction());
+      expect(Store.getState().annotation.bookmarks[0].name).toBe("New Name");
+
+      Store.dispatch(startForwardingUpdateActionsAction());
+      await incorporateActions([updateBookmark(1, { name: null })], 2);
+      Store.dispatch(finishForwardingUpdateActionsAction());
+      expect(Store.getState().annotation.bookmarks[0].name).toBeNull();
+      expect(Store.getState().save.queue).toEqual([]);
+
+      Store.dispatch(startForwardingUpdateActionsAction());
+      await incorporateActions([updateBookmark(1, { description: "# Description" })], 2);
+      Store.dispatch(finishForwardingUpdateActionsAction());
+      // The name is not part of the action and therefore unchanged.
+      expect(Store.getState().annotation.bookmarks[0].name).toBeNull();
+      expect(Store.getState().annotation.bookmarks[0].description).toBe("# Description");
+      expect(Store.getState().save.queue).toEqual([]);
+
+      const newState = { ...bookmark.state, position: [4, 5, 6] as Vector3 };
+      Store.dispatch(startForwardingUpdateActionsAction());
+      await incorporateActions([updateBookmarkState(1, newState)], 3);
+      Store.dispatch(finishForwardingUpdateActionsAction());
+      expect(Store.getState().annotation.bookmarks[0].state).toEqual(newState);
+      expect(Store.getState().save.queue).toEqual([]);
+
+      Store.dispatch(startForwardingUpdateActionsAction());
+      // The thumbnailSavedAtVersion of stored actions may point to older thumbnails (e.g. after undo).
+      await incorporateActions(
+        [updateBookmarkThumbnail({ ...bookmark, thumbnailSavedAtVersion: 2 })],
+        4,
+      );
+      Store.dispatch(finishForwardingUpdateActionsAction());
+      expect(Store.getState().annotation.bookmarks[0].thumbnailSavedAtVersion).toBe(2);
+      expect(Store.getState().save.queue).toEqual([]);
+
+      Store.dispatch(startForwardingUpdateActionsAction());
+      await incorporateActions([deleteBookmark(1)], 5);
+      Store.dispatch(finishForwardingUpdateActionsAction());
+      expect(Store.getState().annotation.bookmarks).toEqual([]);
+      expect(Store.getState().save.queue).toEqual([]);
     });
 
     it("applies addSegmentIndex", async () => {

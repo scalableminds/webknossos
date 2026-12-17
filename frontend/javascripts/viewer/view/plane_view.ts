@@ -14,13 +14,7 @@ import {
   Vector2 as ThreeVector2,
   Vector3 as ThreeVector3,
 } from "three";
-import type {
-  OrthoViewMap,
-  OrthoViewWithoutTDMap,
-  Vector2,
-  Vector3,
-  Viewport,
-} from "viewer/constants";
+import type { OrthoViewMap, OrthoViewWithoutTDMap, Vector3, Viewport } from "viewer/constants";
 import Constants, {
   FlightViewport,
   OrthoViewColors,
@@ -31,7 +25,6 @@ import Constants, {
   TDViewPerspectiveCameraName,
   TDViewPerspectiveFov,
 } from "viewer/constants";
-import type { VertexSegmentMapping } from "viewer/controller/mesh_helpers";
 import { getWebGlAnalyticsInformation } from "viewer/controller/renderer";
 import getSceneController, {
   getSceneControllerOrNull,
@@ -71,7 +64,6 @@ const RIM_LIGHT_INTENSITY = 4;
 
 type RaycasterHit = {
   node: MeshSceneNode;
-  indexRange: Vector2 | null;
   unmappedSegmentId: bigint | null;
   point: Vector3;
   // Only in proofreading mode, the hit test highlights the hit (super-voxel) itself.
@@ -285,20 +277,11 @@ class PlaneView {
         intersections.length > 0 ? (intersections[0].object as MeshSceneNode) : null;
       const hitSegmentId = (hitObject?.parent as SceneGroupForMeshes | null)?.segmentId ?? null;
       const isProofreading = storeState.uiInformation.activeTool === AnnotationTool.PROOFREAD;
-      let unmappedSegmentId = null;
-      let highlightEntry = null;
-
-      if (hitObject && face) {
-        if ("vertexSegmentMapping" in hitObject.geometry) {
-          const vertexSegmentMapping = hitObject.geometry
-            .vertexSegmentMapping as VertexSegmentMapping;
-          unmappedSegmentId = vertexSegmentMapping.getUnmappedSegmentIdForPosition(face.a);
-          const indexRange = vertexSegmentMapping.getRangeForUnmappedSegmentId(unmappedSegmentId);
-          if (indexRange) {
-            highlightEntry = { range: indexRange, color: undefined };
-          }
-        }
-      }
+      const vertexSegmentMapping = hitObject?.geometry.vertexSegmentMapping;
+      const unmappedSegmentId =
+        face != null && vertexSegmentMapping != null
+          ? vertexSegmentMapping.getUnmappedSegmentIdForPosition(face.a)
+          : null;
 
       // Check whether we are hitting the same object as before, since we can return early
       // in this case, if not explicitly disabled by the allowMeshReuseOptimization parameter.
@@ -310,6 +293,10 @@ class PlaneView {
           allowMeshReuseOptimization &&
           unmappedSegmentId != null &&
           unmappedSegmentId === oldRaycasterHit?.unmappedSegmentId &&
+          // The meshes of the segment might have been replaced in the meantime, e.g., reloaded
+          // after a proofreading action. The hit is only reused within the same LOD group, whose
+          // meshes the cached highlighting refers to.
+          hitObject?.parent?.parent === oldRaycasterHit.node.parent?.parent &&
           // The cached hit might stem from before switching to the proofreading tool.
           oldRaycasterHit.isHighlightedByHitTest
         ) {
@@ -334,7 +321,6 @@ class PlaneView {
         hitObject != null
           ? {
               node: hitObject,
-              indexRange: highlightEntry?.range || null,
               unmappedSegmentId,
               point: intersections[0].point.toArray(),
               isHighlightedByHitTest: isProofreading,
@@ -344,13 +330,7 @@ class PlaneView {
       if (hitObject != null && hitSegmentId != null) {
         // Outside of proofreading, the hoveredSegmentId store listener highlights the meshes.
         if (isProofreading) {
-          segmentMeshController.updateMeshAppearance(
-            hitObject,
-            true,
-            undefined,
-            undefined,
-            highlightEntry ? [highlightEntry] : "full",
-          );
+          segmentMeshController.highlightHoveredUnmappedSegment(hitObject, unmappedSegmentId);
         }
         Store.dispatch(updateTemporarySettingAction("hoveredSegmentId", hitSegmentId));
         return oldRaycasterHit;
@@ -374,20 +354,11 @@ class PlaneView {
     if (oldRaycasterHit == null) {
       return;
     }
-    // Only update the appearance if the mesh is still part of the scene
-    // graph. In any case, clear the module-level reference as it would
-    // otherwise pin the (potentially huge) geometry of a removed mesh
-    // indefinitely (even across annotation sessions).
-    if (oldRaycasterHit.isHighlightedByHitTest && oldRaycasterHit.node.parent != null) {
-      const sceneController = getSceneControllerOrNull();
-      sceneController?.segmentMeshController.updateMeshAppearance(
-        oldRaycasterHit.node,
-        false,
-        undefined,
-        undefined,
-        null,
-      );
+    if (oldRaycasterHit.isHighlightedByHitTest) {
+      getSceneControllerOrNull()?.segmentMeshController.clearHoveredUnmappedSegmentHighlighting();
     }
+    // Clear the module-level reference as it would otherwise pin the (potentially huge)
+    // geometry of a removed mesh indefinitely (even across annotation sessions).
     oldRaycasterHit = null;
   };
 
@@ -543,6 +514,15 @@ class PlaneView {
           // (not necessarily hovered) segment.
           segmentMeshController.updateActiveUnmappedSegmentIdHighlighting(activeUnmappedSegmentId),
         true,
+      ),
+    );
+    this.unsubscribeFunctions.push(
+      // The cached hit and its highlighting depend on the tool (see performMeshHitTest), so they
+      // are dropped when the tool changes. This listener has to be registered before the
+      // following one, so that it doesn't undo the highlighting of the hovered segment.
+      listenToStoreProperty(
+        (storeState) => storeState.uiInformation.activeTool,
+        () => this.clearLastMeshHitTest(),
       ),
     );
     this.unsubscribeFunctions.push(

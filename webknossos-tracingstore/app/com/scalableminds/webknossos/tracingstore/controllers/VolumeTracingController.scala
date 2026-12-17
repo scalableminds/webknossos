@@ -2,12 +2,14 @@ package com.scalableminds.webknossos.tracingstore.controllers
 
 import com.google.inject.Inject
 import com.scalableminds.util.Msg
+import com.scalableminds.util.accesscontext.TokenContext
 import com.scalableminds.util.collections.SequenceUtils
 import com.scalableminds.util.geometry.{BoundingBox, Vec3Double, Vec3Int}
 import com.scalableminds.util.objectid.ObjectId
 import com.scalableminds.util.tools.StringNumberConversions.toIntOpt
 import com.scalableminds.util.tools.Fox
 import com.scalableminds.util.tools.Fox.toFox
+import com.scalableminds.util.tools.JsonHelper
 import com.scalableminds.util.tools.JsonHelper.optionFormat
 import com.scalableminds.webknossos.datastore.VolumeTracing.{VolumeTracing, VolumeTracingOpt, VolumeTracings}
 import com.scalableminds.webknossos.datastore.controllers.Controller
@@ -22,13 +24,15 @@ import com.scalableminds.webknossos.datastore.helpers.{
 }
 import com.scalableminds.webknossos.datastore.models.datasource.DataLayer
 import com.scalableminds.webknossos.datastore.models.{
+  AdditionalCoordinate,
   LengthUnit,
   VoxelSize,
   WebknossosAdHocMeshRequest,
   WebknossosDataRequest
 }
 import com.scalableminds.webknossos.datastore.services.UserAccessRequest
-import com.scalableminds.webknossos.datastore.services.mesh.{FullMeshRequest, MappingType}
+import com.scalableminds.webknossos.datastore.services.mesh.{FullMeshRequest, MappingType, SegmentSurfaceWithVolume}
+import com.scalableminds.webknossos.datastore.services.segmentstatistics.SegmentStatisticsMath
 import com.scalableminds.webknossos.tracingstore.annotation.{AnnotationTransactionService, TSAnnotationService}
 import com.scalableminds.webknossos.tracingstore.slacknotification.TSSlackNotificationService
 import com.scalableminds.webknossos.tracingstore.tracings.editablemapping.EditableMappingService
@@ -44,7 +48,6 @@ import play.api.libs.json.Json
 import play.api.mvc.{Action, AnyContent, MultipartFormData, PlayBodyParsers}
 
 import java.io.File
-import java.nio.{ByteBuffer, ByteOrder}
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.DurationInt
 
@@ -287,20 +290,29 @@ class VolumeTracingController @Inject() (
             annotationId <- remoteWebknossosClient.getAnnotationIdForTracing(tracingId)
             tracing <- annotationService.findVolume(annotationId, tracingId) ?~> Msg.Annotation.notFound
             currentVersion <- request.body.dataParts("currentVersion").headOption.flatMap(_.toIntOpt).toFox
+            remapSegmentIds = request.body.dataParts.get("remapSegmentIds").flatMap(_.headOption).forall(_ != "false")
+            importedSegmentItemsOpt <- Fox.runOptional(
+              request.body.dataParts.get("segmentItems").flatMap(_.headOption)
+            )(segmentItemsJson =>
+              JsonHelper.parseAs[ImportedSegmentItems](segmentItemsJson).toFox ?~> "Could not parse segment items"
+            )
             zipFile <- request.body.files.headOption.map(f => new File(f.ref.path.toString)).toFox
-            largestSegmentId <- volumeTracingService.importVolumeData(
+            importResult <- volumeTracingService.importVolumeData(
               annotationId,
               tracingId,
               tracing,
               zipFile,
-              currentVersion
+              currentVersion,
+              remapSegmentIds,
+              importedSegmentItemsOpt
             )
+            largestSegmentId = UnsignedLong(importResult.largestSegmentId)
             _ <- annotationTransactionService.handleSingleUpdateAction(
               annotationId,
               tracing.version,
-              ImportVolumeDataVolumeAction(tracingId, Some(UnsignedLong(largestSegmentId)))
+              ImportVolumeDataVolumeAction(tracingId, Some(largestSegmentId), importResult.remappedSegmentItems)
             )
-          } yield Ok(Json.toJson(UnsignedLong(largestSegmentId)))
+          } yield Ok(Json.toJson(largestSegmentId))
         }
       }
     }
@@ -309,22 +321,14 @@ class VolumeTracingController @Inject() (
     Action.fox(validateJson[WebknossosAdHocMeshRequest]) { implicit request =>
       accessTokenService.validateAccessFromTokenContext(UserAccessRequest.readTracing(tracingId)) {
         for {
-          // The client expects the ad-hoc mesh as a flat float-array. Three consecutive floats form a 3D point, three
-          // consecutive 3D points (i.e., nine floats) form a triangle.
-          // There are no shared vertices between triangles.
           annotationId <- remoteWebknossosClient.getAnnotationIdForTracing(tracingId)
           tracing <- annotationService.findVolume(annotationId, tracingId) ?~> Msg.Annotation.notFound
-          (vertices: Array[Float], neighbors: List[Int]) <-
+          mesh <-
             if (tracing.getHasEditableMapping) {
               val editableMappingLayer = annotationService.editableMappingLayer(annotationId, tracingId, tracing)
               editableMappingService.createAdHocMesh(editableMappingLayer, request.body)
             } else volumeTracingService.createAdHocMesh(annotationId, tracingId, tracing, request.body)
-        } yield {
-          // We need four bytes for each float
-          val responseBuffer = ByteBuffer.allocate(vertices.length * 4).order(ByteOrder.LITTLE_ENDIAN)
-          responseBuffer.asFloatBuffer().put(vertices)
-          Ok(responseBuffer.array()).withHeaders(getNeighborIndices(neighbors)*)
-        }
+        } yield Ok(mesh.toBytes).withHeaders(mesh.responseHeaders*)
       }
     }
 
@@ -342,12 +346,6 @@ class VolumeTracingController @Inject() (
         } yield Ok(data)
       }
     }
-
-  private def getNeighborIndices(neighbors: List[Int]) =
-    List("NEIGHBORS" -> formatNeighborList(neighbors), "Access-Control-Expose-Headers" -> "NEIGHBORS")
-
-  private def formatNeighborList(neighbors: List[Int]): String =
-    "[" + neighbors.mkString(", ") + "]"
 
   def findData(tracingId: String): Action[AnyContent] = Action.fox { implicit request =>
     accessTokenService.validateAccessFromTokenContext(UserAccessRequest.readTracing(tracingId)) {
@@ -408,35 +406,75 @@ class VolumeTracingController @Inject() (
       accessTokenService.validateAccessFromTokenContext(UserAccessRequest.readTracing(tracingId)) {
         for {
           annotationId <- remoteWebknossosClient.getAnnotationIdForTracing(tracingId)
-          tracing <- annotationService.findVolume(annotationId, tracingId)
-          baseMappingName <- annotationService.baseMappingName(annotationId, tracingId, tracing)
-          surfaceAreas <- Fox.serialCombined(request.body.segmentIds) { segmentId =>
-            val fullMeshRequest = FullMeshRequest(
-              meshFileName = None, // Cannot use static meshfiles for dynamic volume layers
-              lod = None,
-              segmentId = segmentId,
-              mappingName = baseMappingName,
-              mappingType = baseMappingName.map(_ => MappingType.AGGLOMERATE),
-              editableMappingTracingId =
-                None, // This param is used only when loading meshes from static meshfiles. Here, the underlying load bucket function will apply the editable mapping if there is one.
-              annotationVersion = None,
-              mag = Some(request.body.mag),
-              seedPosition = None,
-              additionalCoordinates = request.body.additionalCoordinates
-            )
-            for {
-              data: Array[Byte] <- fullMeshService.loadFor(
-                annotationId,
-                tracingId,
-                fullMeshRequest,
-                request.body.annotationVersion
-              ) ?~> Msg.Mesh.loadFullFailed
-              surfaceArea <- fullMeshService.surfaceAreaFromStlBytes(data).toFox
-            } yield surfaceArea
-          }
-        } yield Ok(Json.toJson(surfaceAreas))
+          surfaces <- measureSegmentSurfaces(
+            annotationId,
+            tracingId,
+            request.body.segmentIds,
+            request.body.mag,
+            request.body.additionalCoordinates,
+            request.body.annotationVersion
+          )
+        } yield Ok(Json.toJson(surfaces.map(_.area)))
       }
     }
+
+  /** Computed from the surface and voxel count of each segment's ad-hoc mesh, like the sphericities of segment
+    * statistics files.
+    */
+  def getSegmentSphericity(tracingId: String): Action[SegmentStatisticsParameters] =
+    Action.fox(validateJson[SegmentStatisticsParameters]) { implicit request =>
+      accessTokenService.validateAccessFromTokenContext(UserAccessRequest.readTracing(tracingId)) {
+        for {
+          annotationId <- remoteWebknossosClient.getAnnotationIdForTracing(tracingId)
+          surfaces <- measureSegmentSurfaces(
+            annotationId,
+            tracingId,
+            request.body.segmentIds,
+            request.body.mag,
+            request.body.additionalCoordinates,
+            request.body.annotationVersion
+          )
+          voxelSize <- remoteWebknossosClient.voxelSizeForAnnotationWithCache(
+            annotationId
+          ) ?~> Msg.Dataset.voxelSizeFailedToFetch
+          voxelSizeInMag = Vec3Double(request.body.mag) * voxelSize.factor
+        } yield Ok(
+          Json.toJson(
+            surfaces.map(surface => SegmentStatisticsMath.sphericity(surface.area, surface.voxelCount, voxelSizeInMag))
+          )
+        )
+      }
+    }
+
+  private def measureSegmentSurfaces(
+      annotationId: ObjectId,
+      tracingId: String,
+      segmentIds: List[UnsignedLong],
+      mag: Vec3Int,
+      additionalCoordinates: Option[Seq[AdditionalCoordinate]],
+      annotationVersion: Option[Long]
+  )(using tc: TokenContext): Fox[List[SegmentSurfaceWithVolume]] =
+    for {
+      tracing <- annotationService.findVolume(annotationId, tracingId, annotationVersion) ?~> Msg.Annotation.notFound
+      baseMappingName <- annotationService.baseMappingName(annotationId, tracingId, tracing)
+      surfaces <- Fox.serialCombined(segmentIds) { segmentId =>
+        val fullMeshRequest = FullMeshRequest(
+          meshFileName = None, // Cannot use static meshfiles for dynamic volume layers
+          lod = None,
+          segmentId = segmentId,
+          mappingName = baseMappingName,
+          mappingType = baseMappingName.map(_ => MappingType.AGGLOMERATE),
+          editableMappingTracingId =
+            None, // This param is used only when loading meshes from static meshfiles. Here, the underlying load bucket function will apply the editable mapping if there is one.
+          annotationVersion = None,
+          mag = Some(mag),
+          seedPosition = None,
+          additionalCoordinates = additionalCoordinates
+        )
+        fullMeshService.measureSurface(annotationId, tracingId, tracing, fullMeshRequest) ?~>
+          Msg.Mesh.measureSurfaceFailed
+      }
+    } yield surfaces
 
   def getSegmentIndex(tracingId: String, segmentId: Long): Action[GetSegmentIndexParameters] =
     Action.fox(validateJson[GetSegmentIndexParameters]) { implicit request =>

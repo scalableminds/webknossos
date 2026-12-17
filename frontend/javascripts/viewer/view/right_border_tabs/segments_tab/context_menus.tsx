@@ -30,7 +30,6 @@ import { useCallback } from "react";
 import { useDispatch } from "react-redux";
 import Constants, { type Vector3 } from "viewer/constants";
 import {
-  getMappingInfo,
   getMaybeSegmentIndexAvailability,
   getVisibleSegmentationLayer,
 } from "viewer/model/accessors/dataset_accessor";
@@ -52,6 +51,7 @@ import Store from "viewer/store";
 import { getDescendantGroupIds, MISSING_GROUP_ID } from "../shared/tree_hierarchy_view_helpers";
 import {
   getGroupUiNodeKey,
+  getSegmentNodesInGroup,
   getSegmentUiNodeKey,
   type SegmentGroupUiNode,
   type SegmentsHierarchy,
@@ -63,10 +63,8 @@ import type { SegmentGroupOperations } from "./hooks/use_segment_group_operation
 import type { SegmentSelection } from "./hooks/use_segment_selection";
 import { useSegmentStatisticsFile } from "./hooks/use_segment_statistics_file";
 import { LoadMeshMenuItemLabel } from "./load_mesh_menu_item_label";
-import {
-  mayEditVisibleSegmentation,
-  withMappingActivationConfirmation,
-} from "./segments_view_helper";
+import { withMeshFileCompatibilityCheck } from "./mesh_file_compatibility_modal";
+import { mayEditVisibleSegmentation, removeSegmentsFromList } from "./segments_view_helper";
 
 const ALSO_DELETE_SEGMENT_FROM_LIST_KEY = "also-delete-segment-from-list";
 
@@ -74,8 +72,8 @@ export type SegmentContextMenuBuilder = (node: SegmentUiNode) => MenuProps;
 export type GroupContextMenuBuilder = (node: SegmentGroupUiNode) => MenuProps;
 
 /*
- * What the segment statistics modal was opened for. A group is passed by id so that the modal
- * always reflects the group's current contents, whereas an explicit selection is passed as-is.
+ * What the segment statistics should be shown for. A group is passed by id so that the statistics
+ * always reflect the group's current contents, whereas an explicit selection is passed as-is.
  */
 export type SegmentStatisticsTarget =
   | { kind: "group"; groupId: number }
@@ -87,7 +85,7 @@ export type ContextMenuDependencies = {
   groupOperations: SegmentGroupOperations;
   meshOperations: MeshOperations;
   meshFiles: MeshFiles;
-  openStatisticsModal: (target: SegmentStatisticsTarget) => void;
+  showStatistics: (target: SegmentStatisticsTarget) => void;
   hideContextMenu: () => void;
   // Puts the row with this node key into rename mode. The rows no longer carry an edit
   // pencil, so the context menu is the discoverable way to rename (besides double-click).
@@ -107,11 +105,11 @@ function useSegmentListMenuItems({
   groupOperations,
   meshOperations,
   meshFiles,
-  openStatisticsModal,
+  showStatistics,
   hideContextMenu,
 }: Pick<
   ContextMenuDependencies,
-  "groupOperations" | "meshOperations" | "meshFiles" | "openStatisticsModal" | "hideContextMenu"
+  "groupOperations" | "meshOperations" | "meshFiles" | "showStatistics" | "hideContextMenu"
 >) {
   const dispatch = useDispatch();
   const visibleSegmentationLayer = useWkSelector(getVisibleSegmentationLayer);
@@ -144,16 +142,19 @@ function useSegmentListMenuItems({
             key: "segmentStatistics",
             icon: <BarChartOutlined />,
             label: "Show Segment Statistics",
-            onClick: runAndHide(() => openStatisticsModal(statisticsTarget)),
+            onClick: runAndHide(() => showStatistics(statisticsTarget)),
           }
         : null;
 
       const loadPrecomputedItem: ItemType = {
         key: "loadByFile",
-        disabled: meshFiles.currentMeshFile == null,
         icon: <Icon component={MeshIcon} />,
         label: "Load Meshes (precomputed)",
-        onClick: runAndHide(() => meshOperations.loadPrecomputedMeshes(segments)),
+        onClick: withMeshFileCompatibilityCheck(
+          (meshFileName) =>
+            runAndHide(() => meshOperations.loadPrecomputedMeshes(segments, meshFileName))(),
+          visibleSegmentationLayer?.name,
+        ),
       };
 
       const computeAdHocItem: ItemType = {
@@ -234,9 +235,11 @@ function useSegmentListMenuItems({
           if (visibleSegmentationLayer == null) {
             return;
           }
-          for (const segment of segments) {
-            dispatch(removeSegmentAction(segment.id, visibleSegmentationLayer.name));
-          }
+          removeSegmentsFromList(
+            dispatch,
+            visibleSegmentationLayer.name,
+            segments.map((segment) => segment.id),
+          );
         }),
       };
 
@@ -257,7 +260,7 @@ function useSegmentListMenuItems({
       meshOperations,
       meshFiles,
       areSegmentStatisticsAvailable,
-      openStatisticsModal,
+      showStatistics,
       hideContextMenu,
     ],
   );
@@ -276,12 +279,6 @@ export function useSegmentContextMenuBuilder(
   const allowUpdate = useWkSelector(mayEditVisibleSegmentation);
   const visibleSegmentationLayer = useWkSelector(getVisibleSegmentationLayer);
   const activeVolumeTracing = useWkSelector(getActiveSegmentationTracing);
-  const mappingInfo = useWkSelector((state) =>
-    getMappingInfo(
-      state.temporaryConfiguration.activeMappingByLayer,
-      visibleSegmentationLayer?.name,
-    ),
-  );
   const getSegmentListMenuItems = useSegmentListMenuItems(dependencies);
 
   const buildMultiSelectMenu = useCallback((): MenuProps => {
@@ -312,15 +309,17 @@ export function useSegmentContextMenuBuilder(
         hideContextMenu();
       };
 
-      const withKnownPosition = (action: () => void) => () => {
-        if (segment.anchorPosition == null) {
-          Toast.info("Cannot load a mesh for this segment, because its position is unknown.");
+      const withKnownPosition =
+        <Args extends unknown[]>(action: (...args: Args) => void) =>
+        (...args: Args) => {
+          if (segment.anchorPosition == null) {
+            Toast.info("Cannot load a mesh for this segment, because its position is unknown.");
+            hideContextMenu();
+            return;
+          }
+          action(...args);
           hideContextMenu();
-          return;
-        }
-        action();
-        hideContextMenu();
-      };
+        };
 
       const updateThisSegment = (updates: Partial<Segment>, createsNewUndoState: boolean) => {
         if (layerName != null) {
@@ -471,14 +470,12 @@ export function useSegmentContextMenuBuilder(
           { key: "meshActionDivider", type: "divider" },
           {
             key: "loadPrecomputedMesh",
-            disabled: currentMeshFile == null,
             icon: <Icon component={MeshIcon} />,
-            onClick: withMappingActivationConfirmation(
-              withKnownPosition(() => meshOperations.loadPrecomputedMeshes([segment])),
-              currentMeshFile?.mappingName,
-              "mesh file",
+            onClick: withMeshFileCompatibilityCheck(
+              withKnownPosition((meshFileName: string) =>
+                meshOperations.loadPrecomputedMeshes([segment], meshFileName),
+              ),
               layerName,
-              mappingInfo,
             ),
             label: (
               <LoadMeshMenuItemLabel
@@ -509,7 +506,6 @@ export function useSegmentContextMenuBuilder(
       allowUpdate,
       visibleSegmentationLayer,
       activeVolumeTracing,
-      mappingInfo,
       meshOperations,
       meshFiles,
       hideContextMenu,
@@ -542,8 +538,14 @@ export function useGroupContextMenuBuilder(
     (node: SegmentGroupUiNode): MenuProps => {
       const groupId = node.group.groupId;
       const isEditingDisabled = !allowUpdate;
-      const groupSegments = groupOperations.getSegmentsOfGroupRecursively(groupId);
-      const listItems = getSegmentListMenuItems(groupSegments, { kind: "group", groupId });
+      // While a filter is active, the group actions only affect the shown segments, like the
+      // group's checkbox and count do.
+      const listItems = hierarchy.isFiltered
+        ? getSegmentListMenuItems(getSegmentNodesInGroup(node).map(({ segment }) => segment))
+        : getSegmentListMenuItems(groupOperations.getSegmentsOfGroupRecursively(groupId), {
+            kind: "group",
+            groupId,
+          });
 
       // Expand/collapse are only offered when they would actually change something.
       const expandedKeySet = new Set(hierarchy.expandedKeys);
@@ -635,6 +637,7 @@ export function useGroupContextMenuBuilder(
       allowUpdate,
       segmentGroups,
       hierarchy.expandedKeys,
+      hierarchy.isFiltered,
       selection.selectedSegmentIds,
       groupOperations,
       getSegmentListMenuItems,

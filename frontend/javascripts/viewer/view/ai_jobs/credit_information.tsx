@@ -283,7 +283,8 @@ const CreditInformation: React.FC<CreditInformationProps> = ({
         selectedJobType!,
         computeArrayFromBoundingBox(selectedBoundingBox!.boundingBox),
       ),
-    enabled: Boolean(selectedBoundingBox && selectedJobType),
+    // The backend rejects empty bounding boxes, and the job cannot be started with one anyway.
+    enabled: Boolean(selectedBoundingBox && selectedJobType) && boundingBoxVolume > 0,
   });
 
   const getBoundingBoxinVoxels = useCallback((): string => {

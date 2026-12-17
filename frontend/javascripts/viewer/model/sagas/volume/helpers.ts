@@ -19,7 +19,10 @@ import {
   getTransformsForLayer,
 } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import { enforceActiveVolumeTracing } from "viewer/model/accessors/volumetracing_accessor";
-import { pushSaveQueueTransaction } from "viewer/model/actions/save_actions";
+import {
+  type PushSaveQueueTransaction,
+  pushSaveQueueTransaction,
+} from "viewer/model/actions/save_actions";
 import BoundingBox from "viewer/model/bucket_data_handling/bounding_box";
 import type DataCube from "viewer/model/bucket_data_handling/data_cube";
 import { createSendBucketInfo } from "viewer/model/bucket_data_handling/wkstore_adapter";
@@ -66,32 +69,40 @@ export function* getVolumeSaveMode(): Saga<SaveMode> {
 }
 
 /**
- * The update actions that save an edit's committed bucket diffs as partial bucket updates.
- * They must be pushed to the save queue right away: each one counts as unsaved for its
- * bucket (see DataBucket.partialUpdateState.unsavedCount) until its save is acknowledged.
+ * Commits an edit: the save queue transaction that saves its committed bucket diffs as
+ * partial bucket updates, or null if there is nothing to save. The journal records the diffs
+ * as the transaction's unsaved edit (see VolumeJournal.commitOpenWrites). The transaction must be
+ * pushed to the save queue right away: each update counts as unsaved for its bucket (see
+ * DataBucket.partialUpdateState.unsavedCount) until its save is acknowledged.
  */
-export function createPartialBucketUpdates(
+export function createPartialBucketUpdatesTransaction(
   bucketDiffs: BucketDiff[],
   cube: DataCube,
   tracingId: string,
   runAxis: RunAxis,
-): UpdateBucketPartialUpdateAction[] {
+): PushSaveQueueTransaction | null {
   // Diffs can address buckets the layer doesn't have: outside of its bounding box,
   // or in a mag that is missing between two existing ones (mag propagation passes
   // through it). Their writes were skipped, so they are not sent.
   // The core's BucketAddress is structurally the viewer's, additional
   // coordinates included, so it goes into createSendBucketInfo as-is.
-  return bucketDiffs
-    .filter((diff) => cube.isBucketWithinLayer(diff.address))
-    .map((diff) => {
-      const bucket = cube.getBucket(diff.address);
-      if (bucket.type === "data") bucket.partialUpdateState.unsavedCount++;
-      return updateBucketPartial(
-        createSendBucketInfo(diff.address, cube.magInfo),
-        encodeBucketDiffBase64(diff, runAxis),
-        tracingId,
-      );
-    });
+  const diffsInLayer = bucketDiffs.filter((diff) => cube.isBucketWithinLayer(diff.address));
+  if (diffsInLayer.length === 0) {
+    cube.getJournalIfExists()?.cancelOpenWrites();
+    return null;
+  }
+  const updates: UpdateBucketPartialUpdateAction[] = diffsInLayer.map((diff) => {
+    const bucket = cube.getBucket(diff.address);
+    if (bucket.type === "data") bucket.partialUpdateState.unsavedCount++;
+    return updateBucketPartial(
+      createSendBucketInfo(diff.address, cube.magInfo),
+      encodeBucketDiffBase64(diff, runAxis),
+      tracingId,
+    );
+  });
+  const transaction = pushSaveQueueTransaction(updates);
+  cube.getJournal().commitOpenWrites(transaction.transactionId, diffsInLayer);
+  return transaction;
 }
 
 /** Sends an edit's committed bucket diffs as partial bucket updates, if it is saved that way. */
@@ -103,9 +114,8 @@ export function* pushPartialBucketUpdates(
   runAxis: RunAxis,
 ): Saga<void> {
   if (saveMode !== "partialUpdates") return;
-  const updates = createPartialBucketUpdates(bucketDiffs, cube, tracingId, runAxis);
-  if (updates.length === 0) return;
-  yield* put(pushSaveQueueTransaction(updates));
+  const transaction = createPartialBucketUpdatesTransaction(bucketDiffs, cube, tracingId, runAxis);
+  if (transaction != null) yield* put(transaction);
 }
 
 export function* getBoundingBoxForViewport(

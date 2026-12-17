@@ -78,8 +78,12 @@ object UpdateAction {
         case "updateActiveNode" => deserialize[UpdateActiveNodeSkeletonAction](jsonValue)
 
         // Volume
-        case "updateBucket"                     => deserialize[EagerUpdateBucketVolumeAction](jsonValue)
-        case "updateBucketPartial"              => deserialize[UpdateBucketPartialVolumeAction](jsonValue)
+        case "updateBucket"                       => deserialize[EagerUpdateBucketVolumeAction](jsonValue)
+        case "updateBucketPartial"                => deserialize[UpdateBucketPartialVolumeAction](jsonValue)
+        case "invalidateUpdateActionsFromVersion" =>
+          deserialize[InvalidateUpdateActionsFromVersionVolumeAction](jsonValue)
+        case "revalidateUpdateActionsFromVersion" =>
+          deserialize[RevalidateUpdateActionsFromVersionVolumeAction](jsonValue)
         case "updateVolumeTracing"              => deserialize[UpdateTracingVolumeAction](jsonValue)
         case "updateLargestSegmentId"           => deserialize[UpdateLargestSegmentIdVolumeAction](jsonValue)
         case "updateVolumeBucketDataHasChanged" =>
@@ -125,6 +129,12 @@ object UpdateAction {
         case "resetToBase"                => deserialize[ResetToBaseAnnotationAction](jsonValue)
         case "updateTdCamera"             => deserialize[UpdateTdCameraAnnotationAction](jsonValue)
         case "updateCamera"               => deserialize[UpdateCameraAnnotationAction](jsonValue)
+        case "addBookmark"                => deserialize[AddBookmarkAnnotationAction](jsonValue)
+        case "updateBookmark"             => deserialize[UpdateBookmarkAnnotationAction](jsonValue)
+        case "deleteBookmark"             => deserialize[DeleteBookmarkAnnotationAction](jsonValue)
+        case "updateMetadataOfBookmark"   => deserialize[UpdateMetadataOfBookmarkAnnotationAction](jsonValue)
+        case "updateBookmarkState"        => deserialize[UpdateBookmarkStateAnnotationAction](jsonValue)
+        case "updateBookmarkThumbnail"    => deserialize[UpdateBookmarkThumbnailAnnotationAction](jsonValue)
 
         case unknownAction: String => JsError(s"Invalid update action '$unknownAction'")
       }
@@ -231,6 +241,10 @@ object UpdateAction {
         Json.obj("name" -> "updateBucket", "value" -> Json.toJson(s))
       case s: UpdateBucketPartialVolumeAction =>
         Json.obj("name" -> "updateBucketPartial", "value" -> Json.toJson(s))
+      case s: InvalidateUpdateActionsFromVersionVolumeAction =>
+        Json.obj("name" -> "invalidateUpdateActionsFromVersion", "value" -> Json.toJson(s))
+      case s: RevalidateUpdateActionsFromVersionVolumeAction =>
+        Json.obj("name" -> "revalidateUpdateActionsFromVersion", "value" -> Json.toJson(s))
       case s: UpdateTracingVolumeAction =>
         Json.obj("name" -> "updateVolumeTracing", "value" -> Json.toJson(s))
       case s: UpdateLargestSegmentIdVolumeAction =>
@@ -384,6 +398,18 @@ object UpdateAction {
         Json.obj("name" -> "updateTdCamera", "value" -> Json.toJson(s))
       case s: UpdateCameraAnnotationAction =>
         Json.obj("name" -> "updateCamera", "value" -> Json.toJson(s))
+      case s: AddBookmarkAnnotationAction =>
+        Json.obj("name" -> "addBookmark", "value" -> Json.toJson(s))
+      case s: UpdateBookmarkAnnotationAction =>
+        Json.obj("name" -> "updateBookmark", "value" -> Json.toJson(s)(using UpdateBookmarkAnnotationAction.jsonFormat))
+      case s: DeleteBookmarkAnnotationAction =>
+        Json.obj("name" -> "deleteBookmark", "value" -> Json.toJson(s))
+      case s: UpdateMetadataOfBookmarkAnnotationAction =>
+        Json.obj("name" -> "updateMetadataOfBookmark", "value" -> Json.toJson(s))
+      case s: UpdateBookmarkStateAnnotationAction =>
+        Json.obj("name" -> "updateBookmarkState", "value" -> Json.toJson(s))
+      case s: UpdateBookmarkThumbnailAnnotationAction =>
+        Json.obj("name" -> "updateBookmarkThumbnail", "value" -> Json.toJson(s))
     }
   }
 }

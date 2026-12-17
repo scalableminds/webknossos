@@ -10,30 +10,30 @@ import {
 } from "dashboard/folders/metadata_table";
 import { memo } from "react";
 import { type APIMetadataEntry, APIMetadataEnum, type MetadataEntryProto } from "types/api_types";
+import { getMetadataEntryValueType } from "viewer/model/helpers/metadata_helpers";
 import { InputWithUpdateOnBlur } from "../components/input_with_update_on_blur";
 
 function isBoolMetadataEntry(prop: MetadataEntryProto): boolean {
-  return (
-    prop.boolValue != null &&
-    prop.stringValue == null &&
-    prop.numberValue == null &&
-    (prop.stringListValue == null || prop.stringListValue.length === 0)
-  );
+  return getMetadataEntryValueType(prop) === "bool";
 }
 
 export function toAPIMetadataEntry(prop: MetadataEntryProto): APIMetadataEntry {
-  if (prop.stringValue != null) {
-    return { key: prop.key, type: APIMetadataEnum.STRING, value: prop.stringValue };
+  switch (getMetadataEntryValueType(prop)) {
+    case "text":
+      return { key: prop.key, type: APIMetadataEnum.STRING, value: prop.stringValue ?? "" };
+    case "number":
+      return { key: prop.key, type: APIMetadataEnum.NUMBER, value: prop.numberValue ?? 0 };
+    case "bool":
+      // There is no boolean type for the shared metadata table. The value is
+      // rendered as a checkbox instead (see getValueInput).
+      return { key: prop.key, type: APIMetadataEnum.STRING, value: String(prop.boolValue) };
+    case "textList":
+      return {
+        key: prop.key,
+        type: APIMetadataEnum.STRING_ARRAY,
+        value: prop.stringListValue ?? [],
+      };
   }
-  if (prop.numberValue != null) {
-    return { key: prop.key, type: APIMetadataEnum.NUMBER, value: prop.numberValue };
-  }
-  if (isBoolMetadataEntry(prop)) {
-    // There is no boolean type for the shared metadata table. The value is
-    // rendered as a checkbox instead (see getValueInput).
-    return { key: prop.key, type: APIMetadataEnum.STRING, value: String(prop.boolValue) };
-  }
-  return { key: prop.key, type: APIMetadataEnum.STRING_ARRAY, value: prop.stringListValue ?? [] };
 }
 
 const getKeyInputIdForIndex = (index: number) => `metadata-key-input-id-${index}`;

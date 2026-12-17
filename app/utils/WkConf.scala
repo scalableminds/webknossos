@@ -90,6 +90,12 @@ class WkConf @Inject() (configuration: Configuration, certificateValidationServi
         get[FiniteDuration]("webKnossos.alignmentProjects.inputDataCleanupInterval")
     }
 
+    object StorageWarningEmails {
+      val enabled: Boolean = get[Boolean]("webKnossos.storageWarningEmails.enabled")
+      val thresholdsPercent: List[Int] = getList[Int]("webKnossos.storageWarningEmails.thresholdsPercent")
+      val rearmAfterScans: Int = get[Int]("webKnossos.storageWarningEmails.rearmAfterScans")
+    }
+
     object SampleOrganization {
       val enabled: Boolean = get[Boolean]("webKnossos.sampleOrganization.enabled")
 
@@ -108,6 +114,8 @@ class WkConf @Inject() (configuration: Configuration, certificateValidationServi
       val rescanInterval: FiniteDuration = get[FiniteDuration]("webKnossos.fetchUsedStorage.rescanInterval")
       val tickerInterval: FiniteDuration = get[FiniteDuration]("webKnossos.fetchUsedStorage.tickerInterval")
       val scansPerTick: Int = get[Int]("webKnossos.fetchUsedStorage.scansPerTick")
+      val keepUnmeasurablePathsFor: FiniteDuration =
+        get[FiniteDuration]("webKnossos.fetchUsedStorage.keepUnmeasurablePathsFor")
     }
 
     object TermsOfService {
@@ -141,6 +149,7 @@ class WkConf @Inject() (configuration: Configuration, certificateValidationServi
         Cache,
         PricingPlanExpiryReminder,
         AlignmentProjects,
+        StorageWarningEmails,
         SampleOrganization,
         FetchUsedStorage,
         TermsOfService,
@@ -182,6 +191,7 @@ class WkConf @Inject() (configuration: Configuration, certificateValidationServi
     val editableMappingsEnabled: Boolean = get[Boolean]("features.editableMappingsEnabled")
     val segmentAnythingEnabled: Boolean = get[Boolean]("features.segmentAnythingEnabled")
     val passkeysEnabled: Boolean = get[Boolean]("features.passkeysEnabled")
+    val passwordMinLength: Int = get[Int]("features.passwordMinLength")
     val registerToDefaultOrgaEnabled: Boolean = get[Boolean]("features.registerToDefaultOrgaEnabled")
     val supportAiAgentUrl: Option[String] = getOptional[String]("features.supportAiAgentUrl")
   }
@@ -318,10 +328,8 @@ class WkConf @Inject() (configuration: Configuration, certificateValidationServi
     val uri: String = get[String]("segmentAnything.uri")
     val user: String = get[String]("segmentAnything.user")
     val password: String = get[String]("segmentAnything.password")
-  }
-
-  object ExternalPathDeletionService {
-    val key: String = get[String]("externalPathDeletionService.key")
+    val apiKey: String = get[String]("segmentAnything.apiKey")
+    val maxRequestSizeBytes: Int = get[Int]("segmentAnything.maxRequestSizeBytes")
   }
 
   val children: List[Object] =
@@ -339,8 +347,7 @@ class WkConf @Inject() (configuration: Configuration, certificateValidationServi
       BackendAnalytics,
       Slick,
       Voxelytics,
-      SegmentAnything,
-      ExternalPathDeletionService
+      SegmentAnything
     )
 
 }

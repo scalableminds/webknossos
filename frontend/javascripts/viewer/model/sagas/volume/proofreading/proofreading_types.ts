@@ -34,6 +34,10 @@ export type GatheredInfos =
 export type PreservedMeshDisplayProps = {
   opacity?: number;
   isVisible?: boolean;
+  // Only for ad-hoc meshes: the index of the mag they were computed in. If the reloaded mesh is
+  // computed ad-hoc as well, it uses the same mag, so that a higher quality chosen by the user
+  // is kept.
+  adHocMagIndex?: number;
 };
 
 // A single old-agglomerate-id -> new-agglomerate-id change that a proofreading action (or

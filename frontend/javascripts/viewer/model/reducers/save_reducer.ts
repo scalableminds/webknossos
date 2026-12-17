@@ -8,7 +8,10 @@ import { getStats, type TracingStats } from "viewer/model/accessors/annotation_a
 import type { Action } from "viewer/model/actions/actions";
 import { getActionLog } from "viewer/model/helpers/action_logger_middleware";
 import { updateKey, updateKey2 } from "viewer/model/helpers/deep_update";
-import { MAXIMUM_ACTION_COUNT_PER_BATCH } from "viewer/model/sagas/saving/save_saga_constants";
+import {
+  MAX_REMEMBERED_TRANSACTION_VERSIONS,
+  MAXIMUM_ACTION_COUNT_PER_BATCH,
+} from "viewer/model/sagas/saving/save_saga_constants";
 import type { SaveState, WebknossosState } from "viewer/store";
 
 // These update actions are not idempotent. Having them
@@ -159,6 +162,22 @@ function SaveReducer(state: WebknossosState, action: Action): WebknossosState {
         save: {
           queue: {
             $set: action.newSaveQueue,
+          },
+        },
+      });
+    }
+
+    case "NOTIFY_ABOUT_SAVED_TRANSACTIONS": {
+      // Object keys that aren't integer-like keep their insertion order, so the oldest
+      // entries come first.
+      const entries = [
+        ...Object.entries(state.save.versionByTransactionId),
+        ...action.versionByTransactionId.entries(),
+      ];
+      return update(state, {
+        save: {
+          versionByTransactionId: {
+            $set: Object.fromEntries(entries.slice(-MAX_REMEMBERED_TRANSACTION_VERSIONS)),
           },
         },
       });

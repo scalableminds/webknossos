@@ -7,6 +7,7 @@ import Icon, {
   EditOutlined,
   EyeOutlined,
   FolderOpenOutlined,
+  ForwardOutlined,
   NumberOutlined,
   PictureOutlined,
   PlusOutlined,
@@ -27,6 +28,7 @@ import { isConcurrentCollaborationMode } from "viewer/model/accessors/annotation
 import { formatUserName, getContributorById } from "viewer/model/accessors/user_accessor";
 import { getReadableNameByVolumeTracingId } from "viewer/model/accessors/volumetracing_accessor";
 import type {
+  AddBookmarkUpdateAction,
   AddLayerToAnnotationUpdateAction,
   AddSegmentIndexUpdateAction,
   AddUserBoundingBoxInSkeletonTracingAction,
@@ -36,6 +38,7 @@ import type {
   CreateNodeUpdateAction,
   CreateSegmentUpdateAction,
   DeleteAnnotationLayerUpdateAction,
+  DeleteBookmarkUpdateAction,
   DeleteEdgeUpdateAction,
   DeleteNodeUpdateAction,
   DeleteSegmentDataUpdateAction,
@@ -44,6 +47,7 @@ import type {
   DeleteTreeUpdateAction,
   DeleteUserBoundingBoxInSkeletonTracingAction,
   DeleteUserBoundingBoxInVolumeTracingAction,
+  InvalidateUpdateActionsFromVersionUpdateAction,
   LEGACY_MergeTreeUpdateAction,
   LEGACY_UpdateSegmentGroupsUpdateAction,
   LEGACY_UpdateSegmentUpdateAction,
@@ -52,18 +56,23 @@ import type {
   MergeAgglomerateUpdateAction,
   MergeSegmentItemsUpdateAction,
   MoveTreeComponentUpdateAction,
+  RevalidateUpdateActionsFromVersionUpdateAction,
   RevertToVersionUpdateAction,
   ServerUpdateAction,
   SplitAgglomerateUpdateAction,
   UpdateActiveNodeUpdateAction,
   UpdateActiveSegmentIdUpdateAction,
   UpdateAnnotationLayerNameUpdateAction,
+  UpdateBookmarkStateUpdateAction,
+  UpdateBookmarkThumbnailUpdateAction,
+  UpdateBookmarkUpdateAction,
   UpdateBucketPartialUpdateAction,
   UpdateBucketUpdateAction,
   UpdateCameraAnnotationAction,
   UpdateLargestSegmentIdVolumeAction,
   UpdateMappingNameUpdateAction,
   UpdateMetadataOfAnnotationUpdateAction,
+  UpdateMetadataOfBookmarkUpdateAction,
   UpdateMetadataOfSegmentUpdateAction,
   UpdateNodeUpdateAction,
   UpdateSegmentGroupsExpandedStateUpdateAction,
@@ -212,6 +221,44 @@ const descriptionFns: Record<
     description: `Reverted to version ${action.value.sourceVersion}.`,
     icon: <BackwardOutlined />,
   }),
+  // Listed early, so that it labels the batch also if it contains other actions, e.g. the
+  // segment list changes that are undone along with the segmentation.
+  invalidateUpdateActionsFromVersion: (
+    firstAction: AsServerAction<InvalidateUpdateActionsFromVersionUpdateAction>,
+    actionCount: number,
+    annotation: StoreAnnotation,
+  ): Description => {
+    const layerName = maybeGetReadableVolumeTracingName(
+      annotation,
+      firstAction.value.actionTracingId,
+    );
+    const versions =
+      actionCount > 1
+        ? `version ${firstAction.value.invalidatedVersion} and ${actionCount - 1} more`
+        : `version ${firstAction.value.invalidatedVersion}`;
+    return {
+      description: `Undid the segmentation changes of ${versions} in layer ${layerName}.`,
+      icon: <BackwardOutlined />,
+    };
+  },
+  revalidateUpdateActionsFromVersion: (
+    firstAction: AsServerAction<RevalidateUpdateActionsFromVersionUpdateAction>,
+    actionCount: number,
+    annotation: StoreAnnotation,
+  ): Description => {
+    const layerName = maybeGetReadableVolumeTracingName(
+      annotation,
+      firstAction.value.actionTracingId,
+    );
+    const versions =
+      actionCount > 1
+        ? `version ${firstAction.value.revalidatedVersion} and ${actionCount - 1} more`
+        : `version ${firstAction.value.revalidatedVersion}`;
+    return {
+      description: `Redid the segmentation changes of ${versions} in layer ${layerName}.`,
+      icon: <ForwardOutlined />,
+    };
+  },
   createNode: (action: AsServerAction<CreateNodeUpdateAction>): Description => ({
     description: `Created the node with id ${action.value.id}.`,
     icon: <PlusOutlined />,
@@ -517,6 +564,37 @@ const descriptionFns: Record<
       icon: <EditOutlined />,
     };
   },
+  addBookmark: (action: AsServerAction<AddBookmarkUpdateAction>): Description => ({
+    description: `Added the bookmark ${action.value.name ?? action.value.id}.`,
+    icon: <PlusOutlined />,
+  }),
+  updateBookmark: (action: AsServerAction<UpdateBookmarkUpdateAction>): Description => ({
+    description:
+      action.value.name != null
+        ? `Renamed the bookmark with id ${action.value.id} to ${action.value.name}.`
+        : `Updated the bookmark with id ${action.value.id}.`,
+    icon: <EditOutlined />,
+  }),
+  updateMetadataOfBookmark: (
+    action: AsServerAction<UpdateMetadataOfBookmarkUpdateAction>,
+  ): Description => ({
+    description: `Updated metadata of the bookmark with id ${action.value.id}.`,
+    icon: <EditOutlined />,
+  }),
+  updateBookmarkState: (action: AsServerAction<UpdateBookmarkStateUpdateAction>): Description => ({
+    description: `Updated the view of the bookmark with id ${action.value.id}.`,
+    icon: <EditOutlined />,
+  }),
+  updateBookmarkThumbnail: (
+    action: AsServerAction<UpdateBookmarkThumbnailUpdateAction>,
+  ): Description => ({
+    description: `Switched the thumbnail of the bookmark with id ${action.value.id}.`,
+    icon: <EditOutlined />,
+  }),
+  deleteBookmark: (action: AsServerAction<DeleteBookmarkUpdateAction>): Description => ({
+    description: `Deleted the bookmark with id ${action.value.id}.`,
+    icon: <DeleteOutlined />,
+  }),
   updateActiveNode: (action: AsServerAction<UpdateActiveNodeUpdateAction>): Description => {
     return {
       description: `Updated the active node id to ${action.value.activeNode}`,

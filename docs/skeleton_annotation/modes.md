@@ -14,19 +14,19 @@ Switch between different annotation modes using the buttons in the toolbar
 Orthogonal mode shows the dataset from three orthogonal views along the x, y, and z axes.
 Additionally, a fourth viewport shows the data and skeleton from a 3D perspective.
 You can move the camera along any of the main axes.
-This view lets you inspect your data at highest quality along the main imaging axis (usually XY).
+This view lets you inspect your data at the highest quality along the main imaging axis (usually XY).
 You can view your dataset slice by slice.
 
-Most skeleton annotation operations and [keyboard shortcuts](https://docs.webknossos.org/webknossos/ui/keyboard_shortcuts.html#orthogonal-mode) are tailored for the Orthogonal Mode.
+Most skeleton annotation operations and [keyboard shortcuts](../ui/keyboard_shortcuts.md#orthogonal-mode) are tailored for the Orthogonal Mode.
 
 ## Flight Mode
 
 Flight mode gives you another way to slice the data.
-It projects the data onto a sphere around the camera. For controls, see the [mouse and keyboard shortcuts](https://docs.webknossos.org/webknossos/ui/keyboard_shortcuts.html#flight-mode).
+It projects the data onto a sphere around the camera. For controls, see the [mouse and keyboard shortcuts](../ui/keyboard_shortcuts.md#flight-mode).
 
-![Annotate processes, e.g. neurites, efficiently in Flight mode](../images/tracing_ui_flightmode.jpeg)
+![Annotate processes, e.g., neurites, efficiently in Flight mode](../images/tracing_ui_flightmode.jpeg)
 /// caption
-Annotate processes, e.g. neurites, efficiently in Flight mode
+Annotate processes, e.g., neurites, efficiently in Flight mode
 ///
 
 Spherical projection makes it easier to rotate the camera, because the pixels near the center of the screen stay in place.

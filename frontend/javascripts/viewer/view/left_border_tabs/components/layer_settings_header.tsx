@@ -8,6 +8,7 @@ import Icon, {
   EllipsisOutlined,
   LockOutlined,
   MergeCellsOutlined,
+  NodeIndexOutlined,
   ReloadOutlined,
   ScanOutlined,
   UnlockOutlined,
@@ -77,6 +78,11 @@ import type { DatasetLayerConfiguration, StoreDataset, VolumeTracing } from "vie
 import Store from "viewer/store";
 import ButtonComponent from "viewer/view/components/button_component";
 import EditableTextLabel from "viewer/view/components/editable_text_label";
+import {
+  canRegisterLayers,
+  getLayerRegistrationListUrl,
+  isLayerRegistrationLandmarkIframe,
+} from "viewer/view/layer_registration/layer_registration_protocol";
 import { validateReadableLayerName } from "../modals/add_volume_layer_modal";
 import { DragHandle, DummyDragHandle } from "./drag_handle";
 import LayerInfoIconWithTooltip from "./layer_info_icon_with_tooltip";
@@ -205,6 +211,10 @@ export default function LayerSettingsHeader({
   const isSegmentIndexFileJobAvailable = useIsJobAvailable(
     dataset.dataStore,
     APIJobCommand.COMPUTE_SEGMENT_INDEX_FILE,
+  );
+  const isMaterializeVolumeAnnotationJobAvailable = useIsJobAvailable(
+    dataset.dataStore,
+    APIJobCommand.MATERIALIZE_VOLUME_ANNOTATION,
   );
   const annotation = useWkSelector((state) => state.annotation);
   const controlMode = useWkSelector((state) => state.temporaryConfiguration.controlMode);
@@ -392,8 +402,8 @@ export default function LayerSettingsHeader({
 
   const getEditMinMaxItem = (): ItemType => {
     const tooltipText = isInEditMode
-      ? "Stop editing the possible range of the histogram."
-      : "Manually set the possible range of the histogram.";
+      ? "Stop editing the range of the histogram's x-axis."
+      : "Manually set the range of the histogram's x-axis (and of the contrast slider).";
     return {
       key: "editMinMax",
       icon: (
@@ -492,6 +502,18 @@ export default function LayerSettingsHeader({
     onClick: () => setIsTransformPopoverOpen(true),
   });
 
+  // Opens a new tab, so that the annotation in this tab stays open.
+  const getRegisterLayersItem = (): ItemType => ({
+    key: "registerLayers",
+    icon: <NodeIndexOutlined />,
+    label: "Register Layers…",
+    onClick: () => window.open(getLayerRegistrationListUrl(dataset), "_blank", "noopener"),
+  });
+  // Volume annotation layers are not part of the dataset, so they can't be registered. The views
+  // of a layer registration show the layers already.
+  const showRegisterLayersItem =
+    !isAnnotationLayer && canRegisterLayers(dataset) && !isLayerRegistrationLandmarkIframe();
+
   // --- Visibility logic ---
 
   const setSingleLayerVisibility = useCallback(
@@ -542,7 +564,11 @@ export default function LayerSettingsHeader({
   // --- Build menu items ---
 
   const possibleItems: MenuProps["items"] = [
-    isVolumeTracing && !isDisabled && maybeFallbackLayer != null && isAdminOrManager
+    isVolumeTracing &&
+    !isDisabled &&
+    maybeFallbackLayer != null &&
+    isAdminOrManager &&
+    isMaterializeVolumeAnnotationJobAvailable
       ? getMergeWithFallbackLayerItem()
       : null,
     dataset.isEditable ? getReloadDataItem() : null,
@@ -551,6 +577,7 @@ export default function LayerSettingsHeader({
     isHistogramAvailable && !isDisabled ? getEditMinMaxItem() : null,
     hasHistogram && !isDisabled ? getClipItem() : null,
     !isLayerWithoutTransformationConfigSupport(layer) ? getEditLayerTransformsItem() : null,
+    showRegisterLayersItem ? getRegisterLayersItem() : null,
     dataset.dataStore.jobsEnabled && isSegmentIndexFileJobAvailable
       ? getComputeSegmentIndexFileItem()
       : null,

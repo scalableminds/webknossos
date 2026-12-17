@@ -7,20 +7,30 @@ import type {
 } from "viewer/model/sagas/volume/update_actions";
 import type { SaveQueueEntry } from "viewer/store";
 
+/*
+ * Whether the entry consists of one update action that compaction may remove or merge. Entries of
+ * a transaction that was split into several entries (see PUSH_SAVE_QUEUE_TRANSACTION) are never
+ * removed: the tracingstore commits such a transaction only once all of its entries arrived (see
+ * AnnotationTransactionService.handleUpdateGroupOfTransaction).
+ */
+function isSingleActionEntry(entry: SaveQueueEntry): boolean {
+  return entry.actions.length === 1 && entry.transactionGroupCount === 1;
+}
+
 function removeAllButLastUpdateActiveItemAndCameraAction(
   updateActionsBatches: Array<SaveQueueEntry>,
 ) {
   // This part of the code removes all entries from the save queue that consist only of
   // one update{ActiveNode,ActiveSegmentId,Camera} update action, except for the last one
   const updateActiveNodeOnlyBatches = updateActionsBatches.filter(
-    (batch) => batch.actions.length === 1 && batch.actions[0].name === "updateActiveNode",
+    (batch) => isSingleActionEntry(batch) && batch.actions[0].name === "updateActiveNode",
   );
   const updateActiveSegmentIdOnlyBatches = updateActionsBatches.filter(
-    (batch) => batch.actions.length === 1 && batch.actions[0].name === "updateActiveSegmentId",
+    (batch) => isSingleActionEntry(batch) && batch.actions[0].name === "updateActiveSegmentId",
   );
 
   const updateCameraOnlyBatches = updateActionsBatches.filter(
-    (batch) => batch.actions.length === 1 && batch.actions[0].name === "updateCamera",
+    (batch) => isSingleActionEntry(batch) && batch.actions[0].name === "updateCamera",
   );
 
   return without(
@@ -35,7 +45,7 @@ function removeAllButLastUpdateTdCameraAction(updateActionsBatches: Array<SaveQu
   // This part of the code removes all entries from the save queue that consist only of
   // one updateTdCamera update action, except for the last one
   const updateTracingOnlyBatches = updateActionsBatches.filter(
-    (batch) => batch.actions.length === 1 && batch.actions[0].name === "updateTdCamera",
+    (batch) => isSingleActionEntry(batch) && batch.actions[0].name === "updateTdCamera",
   );
   return without(updateActionsBatches, ...updateTracingOnlyBatches.slice(0, -1));
 }
@@ -45,17 +55,19 @@ function removeSubsequentUpdateTreeActions(updateActionsBatches: Array<SaveQueue
 
   // If two updateTree update actions for the same treeId follow one another, the first one is obsolete
   for (let i = 0; i < updateActionsBatches.length - 1; i++) {
-    const actions1 = updateActionsBatches[i].actions;
-    const actions2 = updateActionsBatches[i + 1].actions;
+    const currentBatch = updateActionsBatches[i];
+    const nextBatch = updateActionsBatches[i + 1];
+    const currentActions = currentBatch.actions;
+    const nextActions = nextBatch.actions;
 
     if (
-      actions1.length === 1 &&
-      actions1[0].name === "updateTree" &&
-      actions2.length === 1 &&
-      actions2[0].name === "updateTree" &&
-      actions1[0].value.id === actions2[0].value.id
+      isSingleActionEntry(currentBatch) &&
+      currentActions[0].name === "updateTree" &&
+      isSingleActionEntry(nextBatch) &&
+      nextActions[0].name === "updateTree" &&
+      currentActions[0].value.id === nextActions[0].value.id
     ) {
-      obsoleteUpdateActions.push(updateActionsBatches[i]);
+      obsoleteUpdateActions.push(currentBatch);
     }
   }
 
@@ -67,17 +79,19 @@ function removeSubsequentUpdateNodeActions(updateActionsBatches: Array<SaveQueue
 
   // If two updateNode update actions for the same nodeId follow one another, the first one is obsolete
   for (let i = 0; i < updateActionsBatches.length - 1; i++) {
-    const actions1 = updateActionsBatches[i].actions;
-    const actions2 = updateActionsBatches[i + 1].actions;
+    const currentBatch = updateActionsBatches[i];
+    const nextBatch = updateActionsBatches[i + 1];
+    const currentActions = currentBatch.actions;
+    const nextActions = nextBatch.actions;
 
     if (
-      actions1.length === 1 &&
-      actions1[0].name === "updateNode" &&
-      actions2.length === 1 &&
-      actions2[0].name === "updateNode" &&
-      actions1[0].value.id === actions2[0].value.id
+      isSingleActionEntry(currentBatch) &&
+      currentActions[0].name === "updateNode" &&
+      isSingleActionEntry(nextBatch) &&
+      nextActions[0].name === "updateNode" &&
+      currentActions[0].value.id === nextActions[0].value.id
     ) {
-      obsoleteUpdateActions.push(updateActionsBatches[i]);
+      obsoleteUpdateActions.push(currentBatch);
     }
   }
 
@@ -94,9 +108,10 @@ export function removeSubsequentUpdateBBoxActions(updateActionsBatches: Array<Sa
 
   const relevantActions = [];
   for (let i = updateActionsBatches.length - 1; i >= 0; i--) {
-    const currentActions = updateActionsBatches[i].actions;
+    const currentBatch = updateActionsBatches[i];
+    const currentActions = currentBatch.actions;
     if (
-      currentActions.length === 1 &&
+      isSingleActionEntry(currentBatch) &&
       ["updateUserBoundingBoxInSkeletonTracing", "updateUserBoundingBoxInVolumeTracing"].includes(
         currentActions[0].name,
       )
@@ -114,11 +129,11 @@ export function removeSubsequentUpdateBBoxActions(updateActionsBatches: Array<Sa
           new Set(Object.keys(currentAction.value)),
         )
       ) {
-        relevantActions.unshift(updateActionsBatches[i]);
+        relevantActions.unshift(currentBatch);
       }
       previousActionsById[currentAction.value.actionTracingId] = currentAction;
     } else {
-      relevantActions.unshift(updateActionsBatches[i]);
+      relevantActions.unshift(currentBatch);
     }
   }
   return relevantActions;
@@ -144,17 +159,18 @@ function removeSubsequentUpdateSegmentActions(
     // Merging of subsequent update actions is only done
     // when a batch contains exactly one updateSegmentPartial action.
     const currentAction = currentActions[0];
-    if (currentActions.length === 1 && currentAction.name === "updateSegmentPartial") {
+    if (isSingleActionEntry(currentBatch) && currentAction.name === "updateSegmentPartial") {
       let mergedValue = { ...currentAction.value };
       let j = i + 1;
 
       // Merge all following same-id updates
       while (j < updateActionsBatches.length) {
-        const nextActions = updateActionsBatches[j].actions;
+        const nextBatch = updateActionsBatches[j];
+        const nextActions = nextBatch.actions;
         const nextAction = nextActions[0];
 
         if (
-          nextActions.length === 1 &&
+          isSingleActionEntry(nextBatch) &&
           nextAction.name === "updateSegmentPartial" &&
           nextAction.value.id === currentAction.value.id &&
           nextAction.value.actionTracingId === currentAction.value.actionTracingId
@@ -198,9 +214,11 @@ const compactAll = flow([
 export default function compactSaveQueue(
   updateActionsBatches: Array<SaveQueueEntry>,
 ): Array<SaveQueueEntry> {
-  // Remove empty batches
+  // Remove empty batches, except for those of split transactions, which keep their indices and
+  // count (see removeEmptySaveQueueEntries).
   const result = updateActionsBatches.filter(
-    (updateActionsBatch) => updateActionsBatch.actions.length > 0,
+    (updateActionsBatch) =>
+      updateActionsBatch.actions.length > 0 || updateActionsBatch.transactionGroupCount > 1,
   );
 
   return compactAll(result);

@@ -22,7 +22,10 @@ import com.typesafe.scalalogging.LazyLogging
 import scala.collection.mutable
 import scala.concurrent.ExecutionContext
 
+// Segment index key format: $tracingId/$segmentId/$mag[/$additionalCoordinates]
 trait SegmentIndexKeyHelper extends AdditionalCoordinateKey {
+  protected def segmentIndexKeyPrefix(tracingId: String): String = s"$tracingId/"
+
   protected def segmentIndexKey(
       tracingId: String,
       segmentId: Long,
@@ -30,7 +33,21 @@ trait SegmentIndexKeyHelper extends AdditionalCoordinateKey {
       additionalCoordinates: Option[Seq[AdditionalCoordinate]],
       axes: Option[Seq[AdditionalAxis]]
   ): String =
-    s"$tracingId/$segmentId/${mag.toMagLiteral(allowScalar = false)}${additionalCoordinatesKeyPart(additionalCoordinates.getOrElse(Seq()), axes.getOrElse(Seq()), "/")}"
+    s"${segmentIndexKeyPrefix(tracingId)}$segmentId/${mag.toMagLiteral(allowScalar = false)}${additionalCoordinatesKeyPart(additionalCoordinates.getOrElse(Seq()), axes.getOrElse(Seq()), "/")}"
+
+  protected def magFromSegmentIndexKey(key: String): Option[Vec3Int] =
+    key.split("/").lift(2).flatMap(Vec3Int.fromMagLiteral(_))
+
+  // Returns the same key (same segment id, mag and additional coordinates) for another tracing id
+  protected def segmentIndexKeyWithTracingId(
+      key: String,
+      sourceTracingId: String,
+      newTracingId: String
+  ): Option[String] = {
+    val sourcePrefix = segmentIndexKeyPrefix(sourceTracingId)
+    if (key.startsWith(sourcePrefix)) Some(segmentIndexKeyPrefix(newTracingId) + key.stripPrefix(sourcePrefix))
+    else None
+  }
 }
 
 // To introduce buffering for updating the segment-to-bucket index for a volume tracing

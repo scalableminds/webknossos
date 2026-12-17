@@ -18,8 +18,8 @@ import { getDisabledInfoForTools } from "viewer/model/accessors/disabled_tool_ac
 import { getActiveMagIndexForLayer } from "viewer/model/accessors/flycam_accessor";
 import { AnnotationTool, Toolkit } from "viewer/model/accessors/tool_accessor";
 import { enforceActiveVolumeTracing } from "viewer/model/accessors/volumetracing_accessor";
-import { dispatchGetNewIdAsync } from "viewer/model/actions/actions";
 import { addUserBoundingBoxAction } from "viewer/model/actions/annotation_actions";
+import { dispatchGetNewIdAsync } from "viewer/model/actions/id_reservation_actions";
 import {
   type FloodFillAction,
   finishAnnotationStrokeAction,

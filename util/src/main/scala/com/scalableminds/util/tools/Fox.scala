@@ -144,6 +144,13 @@ object Fox {
       } yield batchResults.toList.flatten
     }
 
+  // Run in parallel batches if inParallel is true, otherwise serially.
+  def batchCombinedIf[A, B](inParallel: Boolean, seq: Seq[A], parallelity: Int)(f: A => Fox[B])(implicit
+      ec: ExecutionContext
+  ): Fox[List[B]] =
+    if (inParallel) batchCombined(seq, parallelity)(f)
+    else serialCombined(seq)(f)
+
   def foldLeft[A, B](l: List[A], initial: B)(f: (B, A) => Fox[B])(implicit ec: ExecutionContext): Fox[List[B]] =
     serialCombined(l.iterator)(a => f(initial, a))
 
@@ -333,6 +340,17 @@ class Fox[+A](val futureBox: Future[Box[A]])(implicit ec: ExecutionContext) {
    * Use to access the box.
    */
   def shiftBox: Fox[Box[A]] = Fox.fromFuture(futureBox)
+
+  /*
+   * Returns a Fox[Unit] that is always successful. If this Fox fails or is empty, onFailure receives a description
+   * of it, e.g. to log it. Use for side tasks whose failure must not fail the surrounding operation.
+   */
+  def logFailureAndRecover(onFailure: String => Unit): Fox[Unit] =
+    shiftBox.map {
+      case Full(_)    => ()
+      case f: Failure => onFailure(f.toString)
+      case Empty      => onFailure("Empty")
+    }
 
   def toFutureOption: Future[Option[A]] =
     futureBox.map(box => box.toOption)

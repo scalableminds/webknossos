@@ -13,11 +13,13 @@ export type KeyboardShortcutId =
   | "SAVE"
   | "UNDO"
   | "REDO"
+  | "ADD_BOOKMARK"
   | "MAXIMIZE"
   | "TOGGLE_LEFT_BORDER"
   | "TOGGLE_RIGHT_BORDER"
   | "NEXT_COMMENT"
   | "PREVIOUS_COMMENT"
+  | "REMOVE_SELECTED_SEGMENTS"
   // Flight mode
   | "MOVE_FORWARD_WITH_RECORDING"
   | "MOVE_BACKWARD_WITH_RECORDING"
@@ -178,6 +180,11 @@ export const ALL_KEYBOARD_SHORTCUT_META_INFOS: Record<
     [[["Meta", "y"]], [["Control", "y"]]],
     "GENERAL_EDITING",
   ),
+  ADD_BOOKMARK: new KeyboardShortcutMetaInfo(
+    "Add a Bookmark for the Current View",
+    [[["Meta", "b"]], [["Control", "b"]]],
+    "GENERAL_EDITING",
+  ),
   MAXIMIZE: new KeyboardShortcutMetaInfo(
     "Toggle Viewport Maximization",
     [[["."]]],
@@ -202,6 +209,11 @@ export const ALL_KEYBOARD_SHORTCUT_META_INFOS: Record<
     "Select Previous Comment",
     [[["p"]]],
     "GENERAL_COMMENT_TAB",
+  ),
+  REMOVE_SELECTED_SEGMENTS: new KeyboardShortcutMetaInfo(
+    "Remove Selected Segments From List (While the Segment List Is Focused)",
+    [[["Delete"]], [["Backspace"]]],
+    "GENERAL_SEGMENTS_TAB",
   ),
 
   // ===================== GENERAL.FLIGHT =====================

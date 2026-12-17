@@ -24,6 +24,7 @@ import ucar.ma2.Array as MultiArray
 import com.scalableminds.webknossos.datastore.models.requests.DataReadInstruction
 import com.scalableminds.webknossos.datastore.storage.DataVaultService
 import com.scalableminds.webknossos.tracingstore.annotation.TSAnnotationService
+import com.scalableminds.webknossos.tracingstore.tracings.RemoteFallbackLayer
 import com.typesafe.scalalogging.LazyLogging
 
 import scala.concurrent.ExecutionContext
@@ -38,22 +39,12 @@ class EditableMappingBucketProvider(layer: EditableMappingLayer)
   )(implicit ec: ExecutionContext, tc: TokenContext): Fox[Array[Byte]] = {
     val bucket: BucketPosition = readInstruction.bucket
     val editableMappingService = layer.editableMappingService
-    // The layer version is always current because EditableMappingBucketProvider is not cached across versions.
-    // This is different from volumeTracingVersion, because we need a non-optional version here so the caching
-    // in editableMappingService works properly.
-    val version = layer.version
     for {
       _ <- Fox.fromBool(layer.doesContainBucket(bucket))
       remoteFallbackLayer <- editableMappingService.remoteFallbackLayerForVolumeTracing(
         layer.tracing,
         layer.annotationId
       )
-      // called here to ensure updates are applied
-      editableMappingInfo <- layer.annotationService.findEditableMappingInfo(
-        layer.annotationId,
-        layer.tracingId,
-        Some(version)
-      )(using ec, tc)
       dataRequest: WebknossosDataRequest = WebknossosDataRequest(
         position = Vec3Int(bucket.topLeft.mag1X, bucket.topLeft.mag1Y, bucket.topLeft.mag1Z),
         mag = bucket.mag,
@@ -67,14 +58,20 @@ class EditableMappingBucketProvider(layer: EditableMappingLayer)
         ec,
         tc
       )
+      data <-
+        if (layer.applyMapping) applyEditableMapping(unmappedData, remoteFallbackLayer)
+        else Fox.successful(unmappedData)
+    } yield data
+  }
+
+  private def applyEditableMapping(unmappedData: Array[Byte], remoteFallbackLayer: RemoteFallbackLayer)(implicit
+      ec: ExecutionContext,
+      tc: TokenContext
+  ): Fox[Array[Byte]] = {
+    val editableMappingService = layer.editableMappingService
+    for {
       segmentIds <- editableMappingService.collectSegmentIds(unmappedData, layer.elementClass).toFox
-      relevantMapping <- editableMappingService.generateCombinedMappingForSegmentIds(
-        segmentIds,
-        editableMappingInfo,
-        version,
-        layer.tracingId,
-        remoteFallbackLayer
-      )(using tc)
+      relevantMapping <- layer.agglomerateIdsForSegmentIds(segmentIds, remoteFallbackLayer)
       mappedData <- editableMappingService.mapData(unmappedData, relevantMapping, layer.elementClass).toFox
     } yield mappedData
   }
@@ -89,7 +86,9 @@ case class EditableMappingLayer(
     tracing: VolumeTracing,
     annotationId: ObjectId,
     annotationService: TSAnnotationService,
-    editableMappingService: EditableMappingService
+    editableMappingService: EditableMappingService,
+    // If false, the layer delivers the unmapped data of the fallback layer.
+    applyMapping: Boolean = true
 ) extends SegmentationLayer {
 
   override def coordinateTransformations: Option[List[CoordinateTransformation]] = None
@@ -102,7 +101,9 @@ case class EditableMappingLayer(
     new EditableMappingBucketProvider(layer = this)
 
   // Do not cache EditableMappingBucketProviders across versions. This way, load can use the passed layer’s version.
-  override def bucketProviderCacheKey: String = s"${this.name}-v${this.version}"
+  // Providers of unmapped data are cached separately, as they deliver different data for the same buckets.
+  override def bucketProviderCacheKey: String =
+    if (applyMapping) s"${this.name}-v${this.version}" else s"${this.name}-v${this.version}-unmapped"
 
   override def mappings: Option[Set[String]] = None
 
@@ -117,4 +118,24 @@ case class EditableMappingLayer(
   def version: Long = tracing.version
 
   def tracingId: String = name
+
+  // Looks up the agglomerate ids of the given unmapped segment ids in the editable mapping at the layer's version.
+  // The layer version is always current because EditableMappingBucketProvider is not cached across versions.
+  // This is different from volumeTracingVersion, because we need a non-optional version here so the caching
+  // in editableMappingService works properly.
+  def agglomerateIdsForSegmentIds(segmentIds: Set[Long], remoteFallbackLayer: RemoteFallbackLayer)(using
+      ec: ExecutionContext,
+      tc: TokenContext
+  ): Fox[Map[Long, Long]] =
+    for {
+      // called here to ensure updates are applied
+      editableMappingInfo <- annotationService.findEditableMappingInfo(annotationId, tracingId, Some(version))
+      agglomerateIds <- editableMappingService.generateCombinedMappingForSegmentIds(
+        segmentIds,
+        editableMappingInfo,
+        version,
+        tracingId,
+        remoteFallbackLayer
+      )
+    } yield agglomerateIds
 }

@@ -24,14 +24,14 @@ trait ByteUtils {
   /** @param i
     *   a 32 bit number
     * @return
-    *   i as array of 8 bytes, little endian
+    *   i as array of 4 bytes, little endian
     */
   def intToBytes(i: Int): Array[Byte] = {
     var w = i
     val result = new Array[Byte](4)
     for (i <- 3 to 0 by -1) {
       result(i) = (w & 0xff).toByte
-      w >>= 4
+      w >>= 8
     }
     result.reverse
   }

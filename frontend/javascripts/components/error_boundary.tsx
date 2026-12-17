@@ -1,7 +1,7 @@
 import { Alert, ConfigProvider, Typography } from "antd";
 import ErrorHandling from "libs/error_handling";
 import React, { type ErrorInfo } from "react";
-import { getActiveTheme, getAntdTheme } from "theme";
+import { getActiveTheme, getActiveThemeVariant, getAntdTheme } from "theme";
 import type { ArbitraryObject } from "types/type_utils";
 import { Store } from "viewer/singletons";
 
@@ -33,9 +33,10 @@ export default class ErrorBoundary extends React.Component<
       const errorMessage = (error || "").toString();
       const errorDescription = componentStack;
       const userTheme = getActiveTheme(Store.getState());
+      const themeVariant = getActiveThemeVariant(Store.getState());
 
       return (
-        <ConfigProvider theme={getAntdTheme(userTheme)}>
+        <ConfigProvider theme={getAntdTheme(userTheme, themeVariant)}>
           <div style={{ margin: 32 }}>
             <Typography.Title>WEBKNOSSOS encountered an error</Typography.Title>
 

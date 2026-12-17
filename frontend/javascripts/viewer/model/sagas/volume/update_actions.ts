@@ -1,6 +1,8 @@
 import { computeBoundingBoxObjectFromBoundingBox } from "libs/utils";
 import type {
   AdditionalCoordinate,
+  APIAnnotationBookmark,
+  APIAnnotationBookmarkState,
   APIMagRestrictions,
   MetadataEntryProto,
   TreeAgglomerateInfo,
@@ -108,6 +110,19 @@ export type UpdateUserBoundingBoxVisibilityInVolumeTracingAction = ReturnType<
 >;
 export type UpdateBucketUpdateAction = ReturnType<typeof updateBucket>;
 export type UpdateBucketPartialUpdateAction = ReturnType<typeof updateBucketPartial>;
+export type InvalidateUpdateActionsFromVersionUpdateAction = ReturnType<
+  typeof invalidateUpdateActionsFromVersion
+>;
+export type RevalidateUpdateActionsFromVersionUpdateAction = ReturnType<
+  typeof revalidateUpdateActionsFromVersion
+>;
+// The update actions of undo and redo. They mark the update actions of an earlier version as
+// invalid or valid again, so they are called (invalidation and revalidation) markers for short. A
+// transaction with markers contains nothing else (see pushValidityMarkerTransaction), so that a
+// rejection by the server can be attributed to it.
+export type UpdateActionsValidityAction =
+  | InvalidateUpdateActionsFromVersionUpdateAction
+  | RevalidateUpdateActionsFromVersionUpdateAction;
 export type LEGACY_UpdateSegmentGroupsUpdateAction = ReturnType<typeof LEGACY_updateSegmentGroups>;
 export type UpdateSegmentGroupsExpandedStateUpdateAction = ReturnType<
   typeof updateSegmentGroupsExpandedState
@@ -127,14 +142,22 @@ export type AddLayerToAnnotationUpdateAction = ReturnType<typeof addLayerToAnnot
 export type DeleteAnnotationLayerUpdateAction = ReturnType<typeof deleteAnnotationLayer>;
 export type UpdateAnnotationLayerNameUpdateAction = ReturnType<typeof updateAnnotationLayerName>;
 export type UpdateMetadataOfAnnotationUpdateAction = ReturnType<typeof updateMetadataOfAnnotation>;
+export type AddBookmarkUpdateAction = ReturnType<typeof addBookmark>;
+export type UpdateBookmarkUpdateAction = ReturnType<typeof updateBookmark>;
+export type UpdateMetadataOfBookmarkUpdateAction = ReturnType<typeof updateMetadataOfBookmark>;
+export type DeleteBookmarkUpdateAction = ReturnType<typeof deleteBookmark>;
+export type UpdateBookmarkStateUpdateAction = ReturnType<typeof updateBookmarkState>;
+export type UpdateBookmarkThumbnailUpdateAction = ReturnType<typeof updateBookmarkThumbnail>;
 export type SplitAgglomerateUpdateAction = ReturnType<typeof splitAgglomerate>;
 export type MergeAgglomerateUpdateAction = ReturnType<typeof mergeAgglomerate>;
 
-// There are two types of UpdateActions. The ones that *need* to be in a separate transaction
-// group. And the ones that don't have this requirement.
+// There are three types of UpdateActions. The ones that *need* to be in a separate transaction
+// group, the undo/redo markers, which need a transaction with only markers, and the ones that
+// don't have such a requirement.
 export type UpdateAction =
   | UpdateActionWithoutIsolationRequirement
-  | UpdateActionWithIsolationRequirement;
+  | UpdateActionWithIsolationRequirement
+  | UpdateActionsValidityAction;
 
 type _ApplicableSkeletonUpdateAction =
   | UpdateTreeUpdateAction
@@ -225,6 +248,31 @@ export type ApplicableVolumeUpdateAction =
   | UpdateUserBoundingBoxInVolumeTracingAction
   | UpdateSegmentGroupsExpandedStateUpdateAction;
 
+// See ApplicableSkeletonUpdateActionNamesHelper for why this helper dict exists.
+const ApplicableVolumeUpdateActionNamesHelper: Record<ApplicableVolumeUpdateAction["name"], true> =
+  {
+    updateLargestSegmentId: true,
+    updateVolumeBucketDataHasChanged: true,
+    updateSegmentPartial: true,
+    updateMetadataOfSegment: true,
+    upsertSegmentGroup: true,
+    deleteSegmentGroup: true,
+    createSegment: true,
+    mergeSegmentItems: true,
+    deleteSegment: true,
+    addUserBoundingBoxInVolumeTracing: true,
+    updateUserBoundingBoxInVolumeTracing: true,
+    deleteUserBoundingBoxInVolumeTracing: true,
+    updateSegmentGroupsExpandedState: true,
+    updateUserBoundingBoxVisibilityInVolumeTracing: true,
+    updateActiveSegmentId: true,
+    updateSegmentVisibility: true,
+    updateSegmentGroupVisibility: true,
+  };
+export const ApplicableVolumeUpdateActionNamesHelperNamesList = Object.keys(
+  ApplicableVolumeUpdateActionNamesHelper,
+);
+
 export type UpdateActionWithIsolationRequirement =
   | RevertToVersionUpdateAction
   | AddLayerToAnnotationUpdateAction;
@@ -281,6 +329,12 @@ export type UpdateActionWithoutIsolationRequirement =
   | DeleteAnnotationLayerUpdateAction
   | UpdateAnnotationLayerNameUpdateAction
   | UpdateMetadataOfAnnotationUpdateAction
+  | AddBookmarkUpdateAction
+  | UpdateBookmarkUpdateAction
+  | UpdateMetadataOfBookmarkUpdateAction
+  | DeleteBookmarkUpdateAction
+  | UpdateBookmarkStateUpdateAction
+  | UpdateBookmarkThumbnailUpdateAction
   | SplitAgglomerateUpdateAction
   | MergeAgglomerateUpdateAction;
 
@@ -1024,6 +1078,74 @@ export function updateBucketPartial(
   } as const;
 }
 
+// Undoes the segmentation changes (the updateBucketPartial actions) of exactly one earlier version
+// of this layer, keeping all later changes. Read the name as "the update actions from version v",
+// not "from v onwards". See design/volume_annotation_architecture.md §7.7.
+// While the version isn't known yet, the marker can refer to the edit's save queue transaction
+// instead (markedTransactionId, frontend only). The save queue resolves it when sending (see
+// resolveMarkedTransactions).
+export function invalidateUpdateActionsFromVersion(
+  invalidatedVersion: number | null,
+  actionTracingId: string,
+  markedTransactionId?: string,
+) {
+  return {
+    name: "invalidateUpdateActionsFromVersion",
+    value: {
+      actionTracingId,
+      invalidatedVersion: invalidatedVersion ?? UNRESOLVED_VERSION,
+      ...(markedTransactionId != null ? { markedTransactionId } : {}),
+    },
+  } as { name: "invalidateUpdateActionsFromVersion"; value: MarkerValue<"invalidatedVersion"> };
+}
+
+// Whether the action is an invalidateUpdateActionsFromVersion or revalidateUpdateActionsFromVersion
+// marker (see UpdateActionsValidityAction). They are sent in a request of their own (see sliceAppropriateBatchCount).
+export function isValidityMarker(action: { name: string }): action is UpdateActionsValidityAction {
+  return (
+    action.name === "invalidateUpdateActionsFromVersion" ||
+    action.name === "revalidateUpdateActionsFromVersion"
+  );
+}
+
+// Redoes the segmentation changes of exactly one earlier version of this layer, which were undone
+// by invalidateUpdateActionsFromVersion. For a version, the last of the two actions wins.
+export function revalidateUpdateActionsFromVersion(
+  revalidatedVersion: number | null,
+  actionTracingId: string,
+  markedTransactionId?: string,
+) {
+  return {
+    name: "revalidateUpdateActionsFromVersion",
+    value: {
+      actionTracingId,
+      revalidatedVersion: revalidatedVersion ?? UNRESOLVED_VERSION,
+      ...(markedTransactionId != null ? { markedTransactionId } : {}),
+    },
+  } as { name: "revalidateUpdateActionsFromVersion"; value: MarkerValue<"revalidatedVersion"> };
+}
+
+// The version of a marker that refers to a transaction (see markedTransactionId).
+export const UNRESOLVED_VERSION = -1;
+type MarkerValue<VersionKey extends string> = { actionTracingId: string } & {
+  [K in VersionKey]: number;
+} & {
+  // Frontend only: the save queue transaction of the marked edit, while its version is
+  // UNRESOLVED_VERSION. Never sent.
+  markedTransactionId?: string;
+};
+
+// The version a marker marks, or UNRESOLVED_VERSION.
+export function markedVersionOf(
+  action:
+    | InvalidateUpdateActionsFromVersionUpdateAction
+    | RevalidateUpdateActionsFromVersionUpdateAction,
+): number {
+  return action.name === "invalidateUpdateActionsFromVersion"
+    ? action.value.invalidatedVersion
+    : action.value.revalidatedVersion;
+}
+
 export function LEGACY_updateSegmentGroups(
   segmentGroups: Array<SegmentGroup>,
   actionTracingId: string,
@@ -1274,6 +1396,90 @@ export function updateMetadataOfAnnotation(description: string) {
   return {
     name: "updateMetadataOfAnnotation",
     value: { description },
+  } as const;
+}
+
+// A saved thumbnail is referenced by its version, so that no image data has to be sent again
+// (e.g. when a deleted bookmark is restored by undo). Otherwise, the local thumbnails are sent
+// and their thumbnailSavedAtVersion is set to the version of the save request, see addVersionNumbers.
+// The server validates the versions and strips the image data from the stored update actions.
+function getThumbnailUpdate(bookmark: APIAnnotationBookmark) {
+  return bookmark.thumbnailSavedAtVersion != null
+    ? {
+        largeThumbnailDataBase64: null,
+        smallThumbnailDataBase64: null,
+        thumbnailSavedAtVersion: bookmark.thumbnailSavedAtVersion,
+        thumbnailViewport: bookmark.thumbnailViewport,
+      }
+    : {
+        largeThumbnailDataBase64: bookmark.largeThumbnailDataBase64,
+        smallThumbnailDataBase64: bookmark.smallThumbnailDataBase64,
+        thumbnailSavedAtVersion: null as number | null,
+        thumbnailViewport: bookmark.thumbnailViewport,
+      };
+}
+
+export function addBookmark(bookmark: APIAnnotationBookmark) {
+  return {
+    name: "addBookmark",
+    value: {
+      id: bookmark.id,
+      created: bookmark.created,
+      name: bookmark.name,
+      description: bookmark.description,
+      state: bookmark.state,
+      // Set to the version of the save request when it is sent, see addVersionNumbers.
+      createdAtVersion: null as number | null,
+      metadata: enforceValidMetadata(bookmark.metadata),
+      ...getThumbnailUpdate(bookmark),
+    },
+  } as const;
+}
+
+// Only the passed properties are changed. null clears them.
+export function updateBookmark(
+  id: number,
+  changes: { name?: string | null; description?: string | null },
+) {
+  return {
+    name: "updateBookmark",
+    value: { id, ...changes },
+  } as const;
+}
+
+export function updateMetadataOfBookmark(
+  id: number,
+  upsertEntriesByKey: Array<MetadataEntryProto>,
+  removeEntriesByKey: Array<string>,
+) {
+  return {
+    name: "updateMetadataOfBookmark",
+    value: {
+      id,
+      upsertEntriesByKey: enforceValidMetadata(upsertEntriesByKey),
+      removeEntriesByKey,
+    },
+  } as const;
+}
+
+export function updateBookmarkState(id: number, state: APIAnnotationBookmarkState) {
+  return {
+    name: "updateBookmarkState",
+    value: { id, state },
+  } as const;
+}
+
+export function updateBookmarkThumbnail(bookmark: APIAnnotationBookmark) {
+  return {
+    name: "updateBookmarkThumbnail",
+    value: { id: bookmark.id, ...getThumbnailUpdate(bookmark) },
+  } as const;
+}
+
+export function deleteBookmark(id: number) {
+  return {
+    name: "deleteBookmark",
+    value: { id },
   } as const;
 }
 

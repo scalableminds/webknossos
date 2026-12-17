@@ -15,6 +15,7 @@ import com.scalableminds.webknossos.datastore.Annotation.{
   AnnotationLayerTypeProto,
   AnnotationProto
 }
+import com.scalableminds.webknossos.datastore.AnnotationBookmark.AnnotationBookmarkProto
 import com.scalableminds.webknossos.datastore.EditableMappingInfo.EditableMappingInfo
 import com.scalableminds.webknossos.datastore.SkeletonTracing.{SkeletonTracing, Tree, TreeBody}
 import com.scalableminds.webknossos.datastore.VolumeTracing.VolumeTracing
@@ -35,6 +36,7 @@ import com.scalableminds.webknossos.tracingstore.tracings.skeleton.updating.Skel
 import com.scalableminds.webknossos.tracingstore.tracings.volume.*
 import com.scalableminds.webknossos.tracingstore.{TSRemoteDatastoreClient, TSRemoteWebknossosClient}
 import com.typesafe.scalalogging.LazyLogging
+import play.api.http.Status.UNPROCESSABLE_ENTITY
 import play.api.libs.json.{JsObject, JsValue, Json}
 
 import javax.inject.Inject
@@ -49,8 +51,10 @@ class TSAnnotationService @Inject() (
     skeletonTracingMigrationService: SkeletonTracingMigrationService,
     volumeTracingMigrationService: VolumeTracingMigrationService,
     temporaryTracingService: TemporaryTracingService,
+    annotationBookmarkService: AnnotationBookmarkService,
     val remoteDatastoreClient: TSRemoteDatastoreClient,
-    tracingDataStore: TracingDataStore
+    tracingDataStore: TracingDataStore,
+    invalidationRefoldService: InvalidationRefoldService
 ) extends KeyValueStoreConversions
     with FallbackDataHelper
     with ProtoGeometryConversions
@@ -213,11 +217,21 @@ class TSAnnotationService @Inject() (
         Fox.failure("Received updateVolumeBucketDataHasChanged action with value=false, which is not allowed.")
       case a: UpdateBucketPartialVolumeAction =>
         annotationWithTracings.applyUpdateBucketPartialVolumeAction(a)
+      case a: UpdateActionsValidityVolumeAction =>
+        applyValidityMarker(annotationId, annotationWithTracings, a, targetVersion) ?~>
+          s"Failed to apply the ${InvalidationRefoldPlanner.markerName(a)} for v${a.markedVersion}."
       case a: DeleteSegmentDataVolumeAction =>
         applyDeleteSegmentDataVolumeAction(annotationId, annotationWithTracings, a, targetVersion) ?~>
           "Failed to delete segment data."
       case a: ApplyableVolumeUpdateAction =>
         annotationWithTracings.applyVolumeAction(a).toFox ?~> Msg.Annotation.ApplyUpdate.volumeActionFailed
+      case a: AddBookmarkAnnotationAction =>
+        Fox.successful(annotationWithTracings.addBookmark(a))
+      case a: ApplyableBookmarkUpdateAction =>
+        updateBookmark(annotationId, annotationWithTracings, a.id)(a.applyOn) ?~>
+          Msg.Annotation.ApplyUpdate.updateBookmarkFailed
+      case a: DeleteBookmarkAnnotationAction =>
+        Fox.successful(annotationWithTracings.deleteBookmark(a))
       case a: EditableMappingUpdateAction =>
         annotationWithTracings.applyEditableMappingAction(a) ?~> Msg.Annotation.ApplyUpdate.editableMappingActionFailed
       case a: RevertToVersionAnnotationAction =>
@@ -275,6 +289,35 @@ class TSAnnotationService @Inject() (
       }
     } yield withNewLayerAndBuffer
 
+  private def updateBookmark(
+      annotationId: ObjectId,
+      annotationWithTracings: AnnotationWithTracings,
+      bookmarkId: Int
+  )(transform: AnnotationBookmarkProto => AnnotationBookmarkProto)(implicit
+      ec: ExecutionContext
+  ): Fox[AnnotationWithTracings] =
+    if (!annotationWithTracings.annotation.bookmarkIds.contains(bookmarkId)) Fox.successful(annotationWithTracings)
+    else
+      for {
+        bookmark <- annotationWithTracings.updatedBookmarks.get(bookmarkId) match {
+          case Some(updatedBookmark) => Fox.successful(updatedBookmark)
+          case None                  =>
+            annotationBookmarkService.findBookmark(annotationId, bookmarkId, annotationWithTracings.version)
+        }
+      } yield annotationWithTracings.withUpdatedBookmarks(Seq(transform(bookmark)))
+
+  // After a revert, the bookmarks of the source version have to be written again at the new version.
+  private def markAllBookmarksAsChanged(annotationId: ObjectId, sourceAnnotation: AnnotationWithTracings)(implicit
+      ec: ExecutionContext
+  ): Fox[AnnotationWithTracings] =
+    for {
+      bookmarks <- annotationBookmarkService.findBookmarks(
+        annotationId,
+        sourceAnnotation.annotation.bookmarkIds,
+        sourceAnnotation.version
+      )
+    } yield sourceAnnotation.withUpdatedBookmarks(bookmarks)
+
   private def revertToVersion(
       annotationId: ObjectId,
       annotationWithTracings: AnnotationWithTracings,
@@ -301,11 +344,12 @@ class TSAnnotationService @Inject() (
         revertAction.sourceVersion,
         newVersion
       ) ?~> Msg.Annotation.Revert.revertDistributedElementsFailed
+      withBookmarks <- markAllBookmarksAsChanged(annotationId, sourceAnnotation)
       _ = Instant.logSince(
         before,
         s"Reverting annotation $annotationId from v${annotationWithTracings.version} to v${revertAction.sourceVersion}"
       )
-    } yield sourceAnnotation.markAllTreeBodiesAsChanged
+    } yield withBookmarks.withLargestBookmarkIdOf(annotationWithTracings.annotation).markAllTreeBodiesAsChanged
 
   private def resetToBase(
       annotationId: ObjectId,
@@ -318,8 +362,9 @@ class TSAnnotationService @Inject() (
     for {
       sourceAnnotation: AnnotationWithTracings <- getWithTracings(annotationId, Some(sourceVersion))
       _ <- revertDistributedElements(annotationId, annotationWithTracings, sourceAnnotation, sourceVersion, newVersion)
+      withBookmarks <- markAllBookmarksAsChanged(annotationId, sourceAnnotation)
       _ = Instant.logSince(before, s"Resetting annotation $annotationId to base (v$sourceVersion)")
-    } yield sourceAnnotation.markAllTreeBodiesAsChanged
+    } yield withBookmarks.withLargestBookmarkIdOf(annotationWithTracings.annotation).markAllTreeBodiesAsChanged
   }
 
   def saveAnnotationProto(
@@ -459,6 +504,51 @@ class TSAnnotationService @Inject() (
       bufferedBucketPositions = bucketBuffer.bucketPositionsWithPendingAddition(action.id.toLong)
       bucketPositions = (indexedBucketPositions ++ bufferedBucketPositions).distinct
       _ <- bucketBuffer.applyDeleteSegmentDataAction(bucketPositions, action.id.toLong)
+    } yield annotationWithTracings
+
+  /*
+   * Markers (invalidation and revalidation markers) are applied by re-folding the layer's buckets in its bucket buffer,
+   * which only exists for persisted volume layers without an editable mapping. Checked when saving, on the newest
+   * version before the markers (InvalidationRefoldPlanner.validate covers changes between the marked version and the
+   * marker).
+   */
+  def assertCanApplyValidityMarkers(annotationId: ObjectId, tracingIds: Set[String])(using
+      ec: ExecutionContext,
+      tc: TokenContext
+  ): Fox[Unit] =
+    for {
+      isTemporaryAnnotation <- temporaryTracingService.isTemporaryAnnotation(annotationId)
+      _ <- Fox.fromBool(!isTemporaryAnnotation) ?~>
+        "Cannot invalidate or revalidate update actions of temporary annotations." ~> UNPROCESSABLE_ENTITY
+      annotation <- getWithTracings(annotationId, None)
+      _ <- Fox.serialCombined(tracingIds.toSeq) { tracingId =>
+        for {
+          tracing <- annotation.getVolume(tracingId).toFox ?~>
+            s"Cannot invalidate or revalidate update actions: no volume layer $tracingId." ~> UNPROCESSABLE_ENTITY
+          _ <- Fox.fromBool(!tracing.getHasEditableMapping) ?~>
+            s"Cannot invalidate or revalidate update actions of volume layer $tracingId, it has an editable mapping." ~>
+            UNPROCESSABLE_ENTITY
+        } yield ()
+      }
+    } yield ()
+
+  private def applyValidityMarker(
+      annotationId: ObjectId,
+      annotationWithTracings: AnnotationWithTracings,
+      action: UpdateActionsValidityVolumeAction,
+      targetVersion: Long
+  )(using ec: ExecutionContext): Fox[AnnotationWithTracings] =
+    for {
+      _ <- annotationWithTracings.getVolume(action.actionTracingId).toFox
+      bucketBuffer <- annotationWithTracings.volumeBucketBuffersByTracingId.get(action.actionTracingId).toFox ?~>
+        "Cannot invalidate or revalidate update actions of volume layers with an editable mapping."
+      _ <- invalidationRefoldService.applyMarker(
+        annotationId,
+        bucketBuffer,
+        action,
+        materializedVersion = annotationWithTracings.version,
+        targetVersion
+      )
     } yield annotationWithTracings
 
   private def applyPendingUpdates(
@@ -768,11 +858,17 @@ class TSAnnotationService @Inject() (
         _ <- updatedWithNewVersion.flushVolumeBucketBuffers()
         _ <- updateSegmentIndicesFromBucketBuffers(updatedWithNewVersion, annotationId) ?~>
           "Failed to update segment index from volume bucket buffers."
+        // Bookmarks are flushed before the annotation proto that references them.
+        _ <- annotationBookmarkService.saveBookmarks(
+          annotationId,
+          targetVersion,
+          updatedWithNewVersion.updatedBookmarks.values
+        ) ?~> Msg.Annotation.flushBookmarksFailed
         _ <- flushAnnotationInfo(annotationId, updatedWithNewVersion) ?~> Msg.Annotation.flushAnnotationInfoFailed
         _ <- Fox.runIf(reportChangesToWk && annotationWithTracings.annotation != updated.annotation)(
           remoteWebknossosClient.updateAnnotation(annotationId, updatedWithNewVersion.annotation)
         ) ?~> Msg.Annotation.updateRemoteFailed
-      } yield updatedWithNewVersion
+      } yield updatedWithNewVersion.withoutUpdatedBookmarks
     }
   }
 
@@ -793,10 +889,19 @@ class TSAnnotationService @Inject() (
       case a: AddLayerAnnotationAction => a.tracingId // tracingId is an option, but filled on save. Drop Nones
       case _                           => None
     }.toSet
+    // Cached bucket providers of the volume tracing store must not outlive a mapping change, because the mapping is
+    // applied to the fallback data. A revert or reset may change it as well.
+    val tracingIdsWithMappingChange: Set[String] = updates.collect { case a: UpdateMappingNameVolumeAction =>
+      a.actionTracingId
+    }.toSet
     for {
       _ <- Fox.serialCombined(annotationWithTracings.getVolumes) {
         case (volumeTracingId, volumeTracing) if allMayHaveUpdates || tracingIdsWithUpdates.contains(volumeTracingId) =>
-          volumeTracingService.saveVolume(volumeTracingId, volumeTracing.version, volumeTracing)
+          for {
+            _ <- volumeTracingService.saveVolume(volumeTracingId, volumeTracing.version, volumeTracing)
+            _ = if (allMayHaveUpdates || tracingIdsWithMappingChange.contains(volumeTracingId))
+              volumeTracingService.clearBucketProviderCache(volumeTracingId)
+          } yield ()
         case _ => Fox.successful(())
       }
       _ <- Fox.serialCombined(annotationWithTracings.getSkeletons) {
@@ -1022,6 +1127,21 @@ class TSAnnotationService @Inject() (
       }
     }
 
+  // Bookmark ids and versions are kept, only their references to the duplicated tracings change.
+  private def duplicateBookmarks(
+      annotationId: ObjectId,
+      newAnnotationId: ObjectId,
+      annotation: AnnotationProto,
+      tracingIdMap: Map[String, String]
+  )(implicit ec: ExecutionContext): Fox[Unit] =
+    for {
+      bookmarks <- annotationBookmarkService.findBookmarks(annotationId, annotation.bookmarkIds, annotation.version)
+      tracingRemapping = BookmarkTracingRemapping.forDuplicate(tracingIdMap)
+      remappedBookmarks = bookmarks.map(bookmark => bookmark.withState(tracingRemapping(bookmark.state)))
+      _ <- annotationBookmarkService.saveBookmarks(newAnnotationId, annotation.version, remappedBookmarks)
+      _ <- annotationBookmarkService.duplicateThumbnails(annotationId, newAnnotationId, bookmarks)
+    } yield ()
+
   def duplicate(
       annotationId: ObjectId,
       newAnnotationId: ObjectId,
@@ -1062,6 +1182,7 @@ class TSAnnotationService @Inject() (
         earliestAccessibleVersion = v0Annotation.version
       )
 
+      _ <- duplicateBookmarks(annotationId, newAnnotationId, v0Annotation, tracingIdMap)
       _ <- saveAnnotationProto(newAnnotationId, v0Annotation.version, v0DuplicatedAnnotation)
 
       // Duplicate current
@@ -1085,12 +1206,14 @@ class TSAnnotationService @Inject() (
               annotationLayers = newLayers,
               earliestAccessibleVersion = currentAnnotation.version
             )
+            _ <- duplicateBookmarks(annotationId, newAnnotationId, currentAnnotation, tracingIdMap)
             _ <- saveAnnotationProto(newAnnotationId, currentAnnotation.version, currentDuplicatedAnnotation)
           } yield currentDuplicatedAnnotation
         } else Fox.successful(v0DuplicatedAnnotation)
 
     } yield duplicatedAnnotation
 
+  // Only needed to merge editable mappings (replays their updates), so only actionTracingIds are remapped.
   private def duplicateUpdates(
       annotationId: ObjectId,
       newAnnotationId: ObjectId,

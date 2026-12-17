@@ -33,6 +33,9 @@ class VolumeBucketBuffer(
   private lazy val segmentRemovalsBuffer: mutable.Map[BucketPosition, Set[Long]] =
     new mutable.HashMap[BucketPosition, Set[Long]]()
 
+  // Position of the last invalidation or revalidation marker applied with this buffer (see InvalidationRefoldService).
+  var lastAppliedMarkerPosition: Option[InvalidationRefoldPlanner.StreamPosition] = None
+
   def segmentAdditions: Map[BucketPosition, Set[Long]] = segmentAdditionsBuffer.toMap
   def segmentRemovals: Map[BucketPosition, Set[Long]] = segmentRemovalsBuffer.toMap
 
@@ -99,6 +102,35 @@ class VolumeBucketBuffer(
         } yield ()
       }
     } yield ()
+
+  // Loads bucket states at an older version, as bases for re-folding. Not buffered.
+  def loadBasesWithVersions(
+      bucketPositions: Seq[BucketPosition],
+      baseVersion: Long
+  ): Fox[Seq[(Option[Long], Array[Byte])]] =
+    for {
+      versionsAndBoxes <- loadBucketsWithVersions(volumeLayer, bucketPositions, baseVersion)
+      versionsAndBytes <- Fox.serialCombined(versionsAndBoxes) { case (versionOpt, bytesBox) =>
+        bytesWithEmptyFallback(bytesBox).toFox.map(bytes => (versionOpt, bytes))
+      }
+    } yield versionsAndBytes
+
+  // Replaces the bucket's content by the result of the steps applied to base. See InvalidationRefoldPlanner.
+  def refold(
+      bucketPosition: BucketPosition,
+      base: Array[Byte],
+      steps: Seq[InvalidationRefoldPlanner.RefoldStep]
+  ): Fox[Unit] =
+    applyBucketMutation(bucketPosition) { _ =>
+      steps.foldLeft[Box[Array[Byte]]](Full(base)) { (bytesBox, step) =>
+        bytesBox.flatMap { bytes =>
+          step match {
+            case InvalidationRefoldPlanner.ApplyVoxelRunsStep(action)   => applyVoxelRuns(bytes, action)
+            case InvalidationRefoldPlanner.DeleteSegmentStep(segmentId) => deleteSegmentFromBucket(bytes, segmentId)
+          }
+        }
+      }
+    }
 
   def applyUpdateBucketPartialAction(action: UpdateBucketPartialVolumeAction): Fox[Unit] =
     applyBucketMutation(action.bucketPosition)(previous => applyVoxelRuns(previous, action))

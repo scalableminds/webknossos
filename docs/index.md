@@ -12,12 +12,12 @@ WEBKNOSSOS is also a platform for [showcasing datasets](https://webknossos.org) 
 ## Features
 
 - Exploration of large 2D, 3D, 4D image datasets as found in electron-microscopy, synchrotron, CT, MRI, Micro/Nano-CT, and light microscopy
-- Fully browser-based user experience. No installation required
+- Fully browser-based user experience, no installation required
 - Efficient 3D data streaming for quick loading speeds
 - Creation/editing of [skeleton (line-segments)](./skeleton_annotation/index.md) and [3D volumetric annotations](./volume_annotation/index.md)
 - [Innovative flight mode for fast skeleton annotation](https://www.nature.com/articles/nmeth.4331)
 - User and task management for high-throughput collaboration in the lab or crowdsourcing
-- Easy Sharing. Share your [datasets](./sharing/dataset_sharing.md) and [annotations](./sharing/annotation_sharing.md) securely with others using web links
+- Easy sharing: share your [datasets](./sharing/dataset_sharing.md) and [annotations](./sharing/annotation_sharing.md) securely with others using web links
 - [Fine-grained access permission](./users/access_rights.md) and user roles for secure collaboration
 - [AI Quick Select tool](./volume_annotation/tools.md#quick-select-tool) to speed up segmentation
 - [Standalone datastore component](https://github.com/scalableminds/webknossos/tree/master/webknossos-datastore) for flexible deployments
@@ -41,12 +41,12 @@ WEBKNOSSOS is also a platform for [showcasing datasets](https://webknossos.org) 
 ![Working on Tasks](./images/dashboard_tasks.jpeg)
 ![Showcasing Datasets](./images/dashboard_featured_publications.png)
 
-# Built for Science
+## Built for Science
 
-WEBKNOSSOS is built for scientists with support by scientists. Our goal is to make image analysis and data exploration accessible and easy to use.
-While originally designed for the annotation of electron microscopy of neural circuits, we have seen great projects using it to analyze MRI/CT scans, fluorescences microscopy images, and synchrotron datasets.
+WEBKNOSSOS is built for scientists, together with scientists. Our goal is to make image analysis and data exploration accessible and easy to use.
+While originally designed for the annotation of electron microscopy of neural circuits, we have seen great projects using it to analyze MRI/CT scans, fluorescence microscopy images, and synchrotron datasets.
 
-WEBKNOSSOS' impact on data annotation in neuroscience and Connectomics has been published in Nature Methods, 2017 and many other [publications](./publications.md):
+WEBKNOSSOS' impact on data annotation in neuroscience and connectomics was published in Nature Methods (2017) and in many other [publications](./publications.md):
 
 > Boergens, Berning, Bocklisch, Bräunlein, Drawitsch, Frohnhofen, Herold, Otto, Rzepka, Werkmeister, Werner, Wiese, Wissler and Helmstaedter
 > webKnossos: efficient online 3D data annotation for connectomics.
@@ -60,6 +60,7 @@ If you need help with WEBKNOSSOS, feel free to contact us at [support@webknossos
 scalable minds also offers [commercial support, managed hosting, and image analysis services](https://webknossos.org/pricing).
 
 ### Ask a Question
+
 When you are logged in, you can ask questions directly from within WEBKNOSSOS: Select `Help` > `Ask a Question` in the navigation bar, or click the `Help` tab at the right edge of the screen.
 
 - **AI Assistant**: Type your question and click `Send` to get an immediate answer from an AI assistant. Your conversation is kept until you close the browser tab. Click the `+` button (`New conversation`) to start over.

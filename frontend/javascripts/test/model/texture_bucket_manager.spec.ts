@@ -45,6 +45,7 @@ function makeMockCubeBase() {
     additionalAxes: {} as Record<string, { bounds: [number, number]; index: number; name: string }>,
     usesTRecycling: false,
     getEffectiveBucketVoxelCount: () => 32 ** 3,
+    getJournalIfExists: () => null,
   };
 }
 
@@ -62,7 +63,7 @@ const buildBucket = (zoomedAddress: Vector4, firstByte: number) => {
   bucket.markAsRequested();
   const data = new Uint8Array(32 ** 3);
   data[0] = firstByte;
-  bucket.receiveData(data);
+  bucket.receiveData(data, 0);
   return bucket;
 };
 
@@ -169,6 +170,7 @@ describe("TextureBucketManager", () => {
     const shrunkMockedCube = makeMockCube({
       effectiveBucketDepth: 1,
       getEffectiveBucketVoxelCount: () => bucketVoxelCount,
+      getJournalIfExists: () => null,
     });
     const buildShrunkBucket = (zoomedAddress: Vector4, firstByte: number) => {
       const bucket = new DataBucket(
@@ -184,7 +186,7 @@ describe("TextureBucketManager", () => {
       // slices it down to the layer's effective (here: shrunk) footprint.
       const data = new Uint8Array(32 ** 3);
       data[0] = firstByte;
-      bucket.receiveData(data);
+      bucket.receiveData(data, 0);
       return bucket;
     };
 
@@ -244,6 +246,7 @@ describe("TextureBucketManager", () => {
       usesTRecycling: true,
       // CPU-side data for a t-recycling layer stays shrunk to one z-slice.
       getEffectiveBucketVoxelCount: () => sliceVoxelCount,
+      getJournalIfExists: () => null,
     });
 
     const bucket = new DataBucket(
@@ -261,7 +264,7 @@ describe("TextureBucketManager", () => {
     const zSlot = t % 32;
     const rawBatchBuffer = new Uint8Array(32 ** 3);
     rawBatchBuffer[zSlot * sliceVoxelCount] = 77;
-    bucket.receiveData(rawBatchBuffer, false, zSlot * sliceVoxelCount);
+    bucket.receiveData(rawBatchBuffer, 0, false, zSlot * sliceVoxelCount);
 
     const pool = createPool(textureWidth, 1);
     const tbm = new TextureBucketManager(
@@ -305,6 +308,7 @@ describe("TextureBucketManager", () => {
       additionalAxes: { t: { name: "t", bounds: [0, 1000], index: 3 } },
       usesTRecycling: true,
       getEffectiveBucketVoxelCount: () => sliceVoxelCount,
+      getJournalIfExists: () => null,
     });
 
     // Simulates the real PullQueue flow: one network response for the whole batch,
@@ -324,7 +328,7 @@ describe("TextureBucketManager", () => {
       );
       bucket._fallbackBucket = NULL_BUCKET;
       bucket.markAsRequested();
-      bucket.receiveData(rawBatchBuffer, false, (t % 32) * sliceVoxelCount);
+      bucket.receiveData(rawBatchBuffer, 0, false, (t % 32) * sliceVoxelCount);
       return bucket;
     };
 
@@ -380,6 +384,7 @@ describe("TextureBucketManager", () => {
       additionalAxes: { t: { name: "t", bounds: [0, 1000], index: 3 } },
       usesTRecycling: true,
       getEffectiveBucketVoxelCount: () => sliceVoxelCount,
+      getJournalIfExists: () => null,
     });
 
     const bucket = new DataBucket(
@@ -434,6 +439,7 @@ describe("TextureBucketManager", () => {
       additionalAxes: { t: { name: "t", bounds: [0, 1000], index: 3 } },
       usesTRecycling: true,
       getEffectiveBucketVoxelCount: () => sliceVoxelCount,
+      getJournalIfExists: () => null,
     });
 
     const batch1Buffer = new Uint8Array(32 ** 3);
@@ -451,7 +457,7 @@ describe("TextureBucketManager", () => {
       );
       bucket._fallbackBucket = NULL_BUCKET;
       bucket.markAsRequested();
-      bucket.receiveData(rawBatchBuffer, false, (t % 32) * sliceVoxelCount);
+      bucket.receiveData(rawBatchBuffer, 0, false, (t % 32) * sliceVoxelCount);
       return bucket;
     };
 

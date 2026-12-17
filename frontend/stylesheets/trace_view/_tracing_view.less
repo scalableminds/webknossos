@@ -386,7 +386,7 @@
       font-weight: bold;
 
       &:hover {
-        color: var(--color-blue-zircon);
+        color: var(--color-mint);
       }
     }
 
@@ -412,13 +412,10 @@
 }
 
 .flex-layout-container {
-  // Small gap between the navbar and the viewer panels. The render canvas behind the layout
-  // still starts at the top, but viewport positions are measured relative to it, so this is safe.
-  @navbar-gap: 4px;
   left: 0px;
-  top: @navbar-gap;
+  top: 0px;
   right: 0px;
-  height: calc(100% - var(--footer-height) - @navbar-gap);
+  height: calc(100% - var(--footer-height));
   position: absolute;
   overflow: hidden;
 }
@@ -459,16 +456,14 @@
   z-index: 110;
 }
 
-.segment-list-context-menu-overlay,
-.bbox-list-context-menu-overlay {
-  // The parent has a padding of 10px on all sides which we need to subtract here.
-  width: calc(100% - 20px) !important;
-  height: calc(100% - 20px) !important;
-}
-
-.tree-list-context-menu-overlay {
-  width: calc(100% - 20px) !important;
-  height: calc(100% - var(--navbar-height) - var(--footer-height) - 30px) !important;
+// Sidebar context menus are portaled into document.body. Pin their overlays to the top-left
+// corner, since their static position would be below the page content. Starting at the top,
+// only the footer needs to be subtracted from the height. The navbar and footer stay clickable
+// since they have a higher z-index than the overlay.
+.sidebar-context-menu-overlay {
+  top: 0;
+  left: 0;
+  height: calc(100% - var(--footer-height)) !important;
 }
 
 #main-tooltip {

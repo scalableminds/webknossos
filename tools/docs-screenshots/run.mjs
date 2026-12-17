@@ -89,6 +89,38 @@ async function loadFixtures(file) {
   };
 }
 
+// Reads one bucket per layer at the viewer position, as the viewer does. Unreadable data (e.g.
+// missing storage credentials) is reported in the failure-bucket-indices header, not as an error.
+async function checkDataAccess(api, dataset, position) {
+  const { token } = await api("/api/userToken/generate", "POST");
+  const failed = [];
+  for (const layer of dataset.dataSource.dataLayers) {
+    const mag = layer.mags[0].mag;
+    const response = await fetch(
+      `${dataset.dataStore.url}/data/datasets/${dataset.id}/layers/${encodeURIComponent(layer.name)}/data?token=${token}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify([
+          {
+            position: position.map((value, i) => value - (value % (32 * mag[i]))),
+            mag,
+            cubeSize: 32,
+            fourBit: false,
+          },
+        ]),
+        signal: AbortSignal.timeout(60000),
+      },
+    );
+    const failures = JSON.parse(response.headers.get("failure-bucket-indices") ?? "[]");
+    if (!response.ok || failures.length) failed.push(layer.name);
+  }
+  if (failed.length)
+    throw new Error(
+      `The datastore cannot read layer(s) ${failed.join(", ")} of ${dataset.name}. Check the datastore log for the cause.`,
+    );
+}
+
 async function run() {
   const coverage = await checkCoverage(recipes);
   if (coverage.errors.length) throw new Error(coverage.errors.join("\n"));
@@ -140,6 +172,8 @@ async function run() {
     throw new Error(
       `${datasetName} has no available layers. Make the dataset available to the local instance first.`,
     );
+  // Fail in seconds rather than after a data-loading timeout in every viewer recipe.
+  await checkDataAccess(api, dataset, fixtures.viewer.position);
   const output = path.resolve(root, values.output);
   if (
     output === root ||

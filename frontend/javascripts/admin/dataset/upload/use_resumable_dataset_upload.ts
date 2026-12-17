@@ -26,7 +26,7 @@ import { generateResumableUploadId, useResumableUpload } from "./use_resumable_u
 const REPORT_THROTTLE_THRESHOLD = 1 * 60 * 1000; // 1 min
 
 const logRetryToAnalytics = throttle((datasetName: string) => {
-  ErrorHandling.notify(new Error(`Warning: Upload of dataset ${datasetName} was retried.`));
+  ErrorHandling.notify(new Error(`Upload of dataset ${datasetName} was retried.`), {}, "warning");
 }, REPORT_THROTTLE_THRESHOLD);
 
 const PROGRESS_THROTTLE_INTERVAL = 200; // ms

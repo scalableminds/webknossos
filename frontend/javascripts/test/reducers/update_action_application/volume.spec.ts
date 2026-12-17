@@ -187,7 +187,7 @@ describe("Update Action Application for VolumeTracing", () => {
     ),
     mergeSegmentItemsAction(3n, 2n, 30n, 20n, tracingId),
     removeSegmentAction(3n, tracingId),
-    setLargestSegmentIdAction(10000n),
+    setLargestSegmentIdAction(10000n, tracingId),
     setVolumeBucketDataHasChangedAction(tracingId),
     setSegmentGroupsAction([makeBasicGroupObject(3, "group 3 - renamed")], tracingId),
   ];
@@ -278,6 +278,31 @@ describe("Update Action Application for VolumeTracing", () => {
       });
     },
   );
+
+  it("should keep segments that were added to a newly created group in the same diff", () => {
+    // E.g., in live collaboration, a user creates a group and moves a segment into it before the
+    // changes are saved. Other clients apply the resulting update actions in their order.
+    const state1 = applyActions(initialState, []);
+    const state2 = applyActions(state1, [
+      setSegmentGroupsAction(
+        [makeBasicGroupObject(5, "new group 5"), makeBasicGroupObject(6, "new group 6")],
+        tracingId,
+      ),
+      updateSegmentAction(7n, { groupId: 5, name: "segment in group 5" }, tracingId),
+      updateSegmentAction(8n, { groupId: 6, name: "segment in group 6" }, tracingId),
+    ]);
+
+    const updateActions = addMissingTimestampProp(
+      Array.from(diffVolumeTracing(enforceVolumeTracing(state1), enforceVolumeTracing(state2))),
+    );
+    const reappliedNewState = transformStateAsReadOnly(state1, (state) =>
+      applyActions(state, [applyVolumeUpdateActionsFromServerAction(updateActions)]),
+    );
+
+    const reappliedSegments = reappliedNewState.annotation.volumes[0].segments;
+    expect(reappliedSegments.getNullable(7n)?.groupId).toBe(5);
+    expect(reappliedSegments.getNullable(8n)?.groupId).toBe(6);
+  });
 
   it("should be able to apply basic group editing actions", () => {
     const state1 = applyActions(initialState, [setSegmentGroupsAction(SEGMENT_GROUPS, tracingId)]);

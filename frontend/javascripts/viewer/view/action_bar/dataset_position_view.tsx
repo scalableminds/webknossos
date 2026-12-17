@@ -12,12 +12,14 @@ import { useCallback } from "react";
 import { useDispatch } from "react-redux";
 import { LongUnitToShortUnitMap, type Vector3 } from "viewer/constants";
 import { getDatasetExtentInVoxel } from "viewer/model/accessors/dataset_accessor";
+import { getGlobalVoxelSizeFromState } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import { getPosition } from "viewer/model/accessors/flycam_accessor";
 import { setPositionAction } from "viewer/model/actions/flycam_actions";
 import { convertVoxelSizeToUnit } from "viewer/model/scaleinfo";
 import Store from "viewer/store";
 import { ShareButton } from "viewer/view/action_bar/share_modal_view";
 import ButtonComponent from "viewer/view/components/button_component";
+import { getViewerCapabilities } from "viewer/viewer_capabilities";
 import DatasetRotationPopoverButtonView from "./dataset_rotation_popover_view";
 
 const warningColors: React.CSSProperties = {
@@ -36,7 +38,7 @@ const positionInputWarningStyle: React.CSSProperties = {
 function DatasetPositionView() {
   const flycam = useWkSelector((state) => state.flycam);
   const dataset = useWkSelector((state) => state.dataset);
-  const voxelSize = useWkSelector((state) => state.dataset.dataSource.scale);
+  const voxelSize = useWkSelector(getGlobalVoxelSizeFromState);
   const task = useWkSelector((state) => state.task);
   const dispatch = useDispatch();
 
@@ -149,7 +151,9 @@ function DatasetPositionView() {
           />
         </FastTooltip>
         <DatasetRotationPopoverButtonView style={iconColoringStyle} />
-        <ShareButton dataset={dataset} style={iconColoringStyle} />
+        {getViewerCapabilities().showShareAndCopyActions ? (
+          <ShareButton dataset={dataset} style={iconColoringStyle} />
+        ) : null}
       </Space.Compact>
     </FastTooltip>
   );

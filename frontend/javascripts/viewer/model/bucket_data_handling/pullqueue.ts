@@ -4,6 +4,7 @@ import ErrorHandling from "libs/error_handling";
 import { asAbortable, sleep } from "libs/utils";
 import type { BucketAddress } from "viewer/constants";
 import constants from "viewer/constants";
+import { getStoredAnnotationVersion } from "viewer/model/accessors/annotation_accessor";
 import { getLayerByName } from "viewer/model/accessors/dataset_accessor";
 import type DataCube from "viewer/model/bucket_data_handling/data_cube";
 import { requestWithFallback } from "viewer/model/bucket_data_handling/wkstore_adapter";
@@ -176,9 +177,13 @@ class PullQueue {
 
     let hasErrored = false;
     const failures: Array<BucketFailure> = [];
+    // The annotation version the request reads, which the journal needs to know (see
+    // VolumeJournal.foldOntoFetched). While only some of a transaction's groups are saved (see
+    // transactionGroupIndex), that's the version before the transaction.
+    const dataVersion = getStoredAnnotationVersion(Store.getState());
     try {
       const bucketResults = await asAbortable(
-        requestWithFallback(layerInfo, wireBatch),
+        requestWithFallback(layerInfo, wireBatch, dataVersion),
         this.abortController.signal,
         PULL_ABORTION_ERROR,
       );
@@ -196,6 +201,7 @@ class PullQueue {
                 bucketResult.type === "data" ? bucketResult.data : null,
                 renderMissingDataBlack,
                 batchItems[index].priority,
+                dataVersion,
               );
               break;
             }
@@ -293,14 +299,15 @@ class PullQueue {
   private handleBucket(
     bucket: DataBucket,
     bucketData: Uint8Array<ArrayBuffer> | null | undefined,
-    voxelOffsetInWireData: number = 0,
+    voxelOffsetInWireData: number,
+    dataVersion: number,
   ): void {
     // If we assume that the value set of the bucket is needed often (for proofreading),
     // we compute it here eagerly and then send the data to the bucket.
     // That way, the computations of the value set are spread out over time instead of being
     // clustered when DataCube.getValueSetForAllNeededBuckets is called. This improves the FPS rate.
     const eagerlyComputeValueSet = this.cube.shouldEagerlyMaintainUsedValueSet();
-    bucket.receiveData(bucketData, eagerlyComputeValueSet, voxelOffsetInWireData);
+    bucket.receiveData(bucketData, dataVersion, eagerlyComputeValueSet, voxelOffsetInWireData);
   }
 
   // Applies one wire response to every sibling address it covers (see
@@ -313,6 +320,7 @@ class PullQueue {
     renderMissingDataBlack: boolean,
     // The priority with which the requested bucket was queued.
     priority: number,
+    dataVersion: number,
   ): void {
     const isBatched = siblingAddresses.length > 1;
 
@@ -336,9 +344,9 @@ class PullQueue {
         if (bucketData == null) {
           if (renderMissingDataBlack) {
             // Render empty buckets as black (zeroed) data.
-            this.handleBucket(sibling, null);
+            this.handleBucket(sibling, null, 0, dataVersion);
           } else {
-            sibling.markAsMissing();
+            sibling.markAsMissing(dataVersion);
           }
           continue;
         }
@@ -348,7 +356,7 @@ class PullQueue {
         const voxelOffsetInWireData = isBatched
           ? (sibling.getT() % constants.BUCKET_WIDTH) * this.cube.getEffectiveBucketVoxelCount()
           : 0;
-        this.handleBucket(sibling, bucketData, voxelOffsetInWireData);
+        this.handleBucket(sibling, bucketData, voxelOffsetInWireData, dataVersion);
       } catch (error) {
         // Undoing our own transition is up to us: pullBatch only knows the originally requested
         // address, and a bucket left in REQUESTED is stuck for good. One that was already REQUESTED

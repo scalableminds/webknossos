@@ -53,3 +53,14 @@ export function moveOriginalErrorToNoticeErrors(notice: INotice): INotice {
   }
   return notice;
 }
+
+// Airbrake displays the type of an error in front of its message. For a plain `new Error(...)`,
+// this would be "Error: ", even if the notice only has the severity "warning".
+// More specific types (e.g., TypeError) are kept, because they carry information.
+export function setWarningTypeForWarnings(notice: INotice): INotice {
+  const firstError = notice.errors?.[0];
+  if (notice.context?.severity === "warning" && firstError?.type === "Error") {
+    firstError.type = "Warning";
+  }
+  return notice;
+}

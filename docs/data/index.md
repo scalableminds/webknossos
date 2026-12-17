@@ -1,6 +1,12 @@
 # Data Sources and Upload / Download
 
-WEBKNOSSOS uses several file formats for reading large-scale volumetric image data and storing skeleton and volume annotations. This section will provide technical background on these file formats, list examples, and explain concepts and details.
+WEBKNOSSOS uses several file formats for reading large-scale volumetric image data and storing skeleton and volume annotations. This section provides technical background on these formats, lists examples, and explains how to get data into and out of WEBKNOSSOS:
+
+- [High-level concepts](./concepts.md) of datasets, layers, and magnifications
+- [Uploading datasets](./upload_ui.md) through the web UI or Python
+- [Streaming datasets](./streaming.md) from remote servers and the cloud
+- [Exporting data](./export_ui.md) through the web UI, Python, or Zarr links
+- The [NML file format](./nml.md) for skeleton annotations
 
 WEBKNOSSOS natively supports loading and streaming data in the following formats:
 
@@ -10,8 +16,8 @@ WEBKNOSSOS natively supports loading and streaming data in the following formats
 - [N5](./n5.md)
 - [Image Stacks (through Conversion)](./image_stacks.md)
 
-The Zarr3 format is used for all internal voxel data representations - both for the raw (microscopy) image datasets and segmentations. Skeleton annotations are saved as NML files. 
+WEBKNOSSOS uses Zarr3 for all internal voxel data, both for the raw (microscopy) image data and for segmentations. Skeleton annotations are saved as NML files.
 
-Any dataset uploaded to webknossos.org will automatically be converted to Zarr3 on upload - given its source file format is supported by WEBKNOSSOS. Alternatively, you can manually convert your datasets using the [WEBKNOSSOS CLI tool](https://docs.webknossos.org/cli/) or use a custom script based on the [WEBKNOSSOS Python library](https://docs.webknossos.org/webknossos-py/).
+Datasets uploaded to webknossos.org are automatically converted to Zarr3 if their file format is supported. Alternatively, you can manually convert your datasets using the [WEBKNOSSOS CLI tool](https://docs.webknossos.org/cli/) or use a custom script based on the [WEBKNOSSOS Python library](https://docs.webknossos.org/webknossos-py/).
 
-Read more about uploading and configuring datasets on the [datasets page](../datasets/settings.md).
+Read more about configuring datasets in the [dataset settings](../datasets/settings.md).

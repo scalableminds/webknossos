@@ -108,7 +108,9 @@ export const annotation: APIAnnotation = {
   tracingTime: 0,
   contributors: [],
   collaborationMode: "OwnerOnly",
+  layerRegistration: null,
   isLockedByOwner: false,
+  bookmarks: [],
 };
 
 export const annotationProto: APITracingStoreAnnotation = {
@@ -123,4 +125,5 @@ export const annotationProto: APITracingStoreAnnotation = {
     },
   ],
   userStates: [],
+  bookmarkIds: [],
 };

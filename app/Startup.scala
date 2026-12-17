@@ -19,7 +19,7 @@ import utils.sql.{SlickPoolHealthLogger, SqlClient}
 
 import javax.inject.*
 import scala.collection.mutable
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.{Await, ExecutionContext, Future, TimeoutException}
 import scala.concurrent.duration.*
 import scala.sys.process.*
 
@@ -104,13 +104,22 @@ class Startup @Inject() (
     Future(checkPostgresSchema())
   }
 
-  initialDataService.insert.futureBox.map {
+  private val initialDataInsertion = initialDataService.insert.futureBox.map {
     case Full(_) =>
       Instant.logSince(beforeStartup, "WEBKNOSSOS startup complete. Start hooks", logger)
     case Failure(msg, _, _) =>
       logger.info("No initial data inserted: " + msg)
       Instant.logSince(beforeStartup, "WEBKNOSSOS startup complete. Start hooks", logger)
     case _ => ()
+  }
+
+  // Requests are only answered after this constructor is done. Without waiting, the first page load could
+  // find no organization yet and redirect to the onboarding.
+  if (conf.WebKnossos.SampleOrganization.enabled) {
+    try Await.ready(initialDataInsertion, 30 seconds)
+    catch {
+      case _: TimeoutException => logger.warn("Inserting the initial data takes long. Continuing startup without it.")
+    }
   }
 
   slackNotificationService.noticeStartup(webknossos.BuildInfo.version)

@@ -177,6 +177,6 @@ async function initApp() {
     );
   } catch (e) {
     console.error("Failed to load WEBKNOSSOS due to the following error", e);
-    reactRoot.render(<FailedToLoadView />);
+    reactRoot.render(<FailedToLoadView error={e} />);
   }
 }

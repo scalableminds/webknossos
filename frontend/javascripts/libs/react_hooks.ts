@@ -444,6 +444,23 @@ export function useMediaQuery(query: string): boolean {
   );
 }
 
+/**
+ * The current device pixel ratio. Updates when it changes, e.g., when zooming or moving
+ * the window to a screen with a different pixel density.
+ */
+export function useDevicePixelRatio(): number {
+  const [pixelRatio, setPixelRatio] = useState(() => window.devicePixelRatio || 1);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    // The query only matches the current ratio, so it has to be renewed after each change.
+    const mediaQueryList = window.matchMedia(`(resolution: ${pixelRatio}dppx)`);
+    const onChange = () => setPixelRatio(window.devicePixelRatio || 1);
+    mediaQueryList.addEventListener("change", onChange);
+    return () => mediaQueryList.removeEventListener("change", onChange);
+  }, [pixelRatio]);
+  return pixelRatio;
+}
+
 const MIN_WIDTH_TOKEN_BY_BREAKPOINT = {
   sm: "screenSMMin",
   md: "screenMDMin",

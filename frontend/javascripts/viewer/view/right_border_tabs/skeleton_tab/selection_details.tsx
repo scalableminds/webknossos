@@ -53,6 +53,7 @@ function TreeDetails({ tree }: { tree: Tree }) {
             />
           }
         />
+        <SimpleRow label="Node Count" value={tree.nodes.size()} />
         <MetadataEntryTableRows item={tree} setMetadata={setMetadata} readOnly={readOnly} />
       </tbody>
     </table>
@@ -110,7 +111,7 @@ function GroupDetails({ groupId }: { groupId: number }) {
 }
 
 /*
- * Details (name, metadata, tree counts) for the currently selected trees or
+ * Details (name, metadata, node/tree counts) for the currently selected trees or
  * the active group, shown below the tree hierarchy.
  */
 export const SelectionDetails = memo(({ selectedTreeIds }: { selectedTreeIds: number[] }) => {

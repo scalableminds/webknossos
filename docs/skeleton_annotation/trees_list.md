@@ -118,7 +118,7 @@ The search is case-insensitive and matches any part of the name.
 Below the list, a details panel shows information about the current selection.
 Drag the divider above it to resize it.
 
-- If **one tree** is selected, the panel shows its ID, its name, and its [metadata](#tree-metadata).
+- If **one tree** is selected, the panel shows its ID, its name, its number of nodes, and its [metadata](#tree-metadata).
 - If **several trees** are selected, it shows how many.
 - If **a group** is active, it shows the group's ID, its name, and the number of trees it contains. For groups with subgroups, both the number of direct children and the total number including all subgroups are shown.
 
@@ -130,7 +130,7 @@ You can attach your own key-value properties to a tree, for example to record a 
 Trees with metadata are marked with a tag icon in the list.
 Select a single tree to edit its metadata in the [details panel](#details-panel):
 
-1. Click the `+` button below the name (`Add a new metadata property`) and choose the type of the value:
+1. Click the `+` button at the end of the table (`Add a new metadata property`) and choose the type of the value:
     - `Text`: a single string
     - `Number`: a numeric value
     - `Multi-Item Text`: a list of strings, entered as tags. Tags that are already used in other properties of the same tree are suggested.

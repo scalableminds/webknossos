@@ -698,6 +698,14 @@ body:has(.no-navbar) {
   }
 }
 
+/** Background of the public legal pages (imprint, privacy statement), same as for the login. */
+.legal-page {
+  min-height: calc(100vh - var(--navbar-height));
+  background: var(--background-blue-neurons);
+  // The privacy statement is long. Without this, the image would be scaled up to its full height.
+  background-attachment: fixed;
+}
+
 /** Fixed width for the project and annotation type dropdown. */
 .project-and-annotation-type-dropdown {
   width: 200px;

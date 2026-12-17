@@ -636,3 +636,17 @@ export function formatMilliCreditsString(milliCredits: number): string {
     Math.round(milliCredits) / 1000,
   );
 }
+
+// Removes surrounding blank lines and the indentation that all non-blank lines have in common.
+export function dedent(text: string): string {
+  const lines = text.split(/\r?\n/);
+  const indentations = lines
+    .filter((line) => line.trim() !== "")
+    .map((line) => line.length - line.trimStart().length);
+  const commonIndentation = indentations.length > 0 ? Math.min(...indentations) : 0;
+  return lines
+    .map((line) => line.slice(commonIndentation))
+    .join("\n")
+    .replace(/^\s*\n/, "")
+    .trimEnd();
+}

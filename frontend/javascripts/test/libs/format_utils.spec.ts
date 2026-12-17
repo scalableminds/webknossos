@@ -1,4 +1,5 @@
 import {
+  dedent,
   formatDuration,
   formatNumberToArea,
   formatNumberToLength,
@@ -173,5 +174,21 @@ describe("Format Utils", () => {
     expect(formatTimeInterval(new Date(0), new Date(90 * 1000))).toBe(
       `1${ThinSpace}m 30${ThinSpace}s`,
     );
+  });
+});
+
+describe("dedent", () => {
+  it("removes the common indentation and surrounding blank lines", () => {
+    expect(dedent("\n    **Title**\n\n    Text\n  ")).toBe("**Title**\n\nText");
+  });
+
+  it("keeps relative indentation", () => {
+    expect(dedent("  - a\n    - b")).toBe("- a\n  - b");
+    expect(dedent("Text\n\n    code")).toBe("Text\n\n    code");
+  });
+
+  it("handles empty and blank text", () => {
+    expect(dedent("")).toBe("");
+    expect(dedent("\n   \n")).toBe("");
   });
 });

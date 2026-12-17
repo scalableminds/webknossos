@@ -1,25 +1,21 @@
 import { Flex, Typography } from "antd";
 import type { DefaultOptionType } from "antd/es/select";
+import capitalize from "lodash-es/capitalize";
 import {
-  BUILT_IN_FIELDS,
+  type FilterSortConfig,
+  getDefaultSortDirection,
   getFieldKey,
   getFieldLabel,
+  getSortDirectionLabel,
+  isDefaultSort,
   isFieldSortable,
+  isTimeField,
+  type ListField,
   METADATA_VALUE_TYPE_LABELS,
   type MetadataKeyInfo,
-  type SegmentListField,
-} from "../segment_list_filter_sort";
+} from "./list_filter_sort";
 
-const EMPTY_METADATA_HINT_FOR_SORT = "No metadata keys on this layer yet";
-const EMPTY_METADATA_HINT_FOR_FILTER = "None yet. Add key-value pairs in a segment's details.";
-
-const BUILT_IN_SORT_HINTS: Partial<Record<string, string>> = {
-  "builtin:id": "default",
-  "builtin:name": "A → Z",
-  "builtin:creationTime": "newest first",
-};
-
-export type FieldOption = DefaultOptionType & { field?: SegmentListField };
+export type FieldOption = DefaultOptionType & { field?: ListField };
 
 function OptionLabel({ label, hint }: { label: string; hint?: string }) {
   return (
@@ -30,70 +26,88 @@ function OptionLabel({ label, hint }: { label: string; hint?: string }) {
   );
 }
 
+// What picking a field sorts by. Only shown where it isn't obvious.
+function getSortHint(field: ListField, config: FilterSortConfig<never>): string | undefined {
+  const direction = getDefaultSortDirection(field, config);
+  if (isDefaultSort({ field, direction }, config)) return "default";
+  if (isTimeField(field)) return getSortDirectionLabel(field, direction);
+  return field.kind === "builtin" && field.field === "name" ? "A → Z" : undefined;
+}
+
+function getEmptyMetadataHint(purpose: "sort" | "filter", itemNoun: string): string {
+  return purpose === "sort"
+    ? "No metadata keys in this list yet"
+    : `None yet. Add key-value pairs in a ${itemNoun}'s details.`;
+}
+
 /*
- * The options of a field <Select />: the built-in segment fields first, then the metadata keys
- * of the layer with their type and how many segments carry them. The selected field is always
- * offered, even when no segment carries its metadata key anymore.
+ * The options of a field <Select />: the built-in fields of the list first, then the metadata keys
+ * of its items with their type and how many items carry them. The selected field is always offered,
+ * even when no item carries its metadata key anymore.
  */
 export function getFieldOptions(
+  config: FilterSortConfig<never>,
   keyIndex: MetadataKeyInfo[],
   purpose: "sort" | "filter",
-  selectedField: SegmentListField | null,
+  selectedField: ListField | null,
 ): FieldOption[] {
-  const isOffered = (field: SegmentListField) => purpose === "filter" || isFieldSortable(field);
+  const isOffered = (field: ListField) => purpose === "filter" || isFieldSortable(field);
   const keyCountByName = new Map<string, number>();
   for (const info of keyIndex) {
     keyCountByName.set(info.key, (keyCountByName.get(info.key) ?? 0) + 1);
   }
 
-  const builtInOptions: FieldOption[] = BUILT_IN_FIELDS.map(
-    ({ field }) => ({ kind: "builtin", field }) as const,
-  )
+  const builtInOptions: FieldOption[] = config.builtInFields
+    .map((field) => ({ kind: "builtin", field }) as const)
     .filter(isOffered)
     .map((field) => {
       const key = getFieldKey(field);
       return {
         value: key,
         field,
-        title: getFieldLabel(field),
+        title: getFieldLabel(field, config),
         label: (
           <OptionLabel
-            label={getFieldLabel(field)}
-            hint={purpose === "sort" ? BUILT_IN_SORT_HINTS[key] : undefined}
+            label={getFieldLabel(field, config)}
+            hint={purpose === "sort" ? getSortHint(field, config) : undefined}
           />
         ),
       };
     });
 
-  const metadataFields: Array<{ field: SegmentListField; segmentCount: number | null }> =
-    keyIndex.map((info) => ({
+  const metadataFields: Array<{ field: ListField; itemCount: number | null }> = keyIndex.map(
+    (info) => ({
       field: { kind: "metadata", key: info.key, valueType: info.valueType },
-      segmentCount: info.segmentCount,
-    }));
+      itemCount: info.itemCount,
+    }),
+  );
   if (
     selectedField?.kind === "metadata" &&
     !metadataFields.some(({ field }) => getFieldKey(field) === getFieldKey(selectedField))
   ) {
-    metadataFields.push({ field: selectedField, segmentCount: 0 });
+    metadataFields.push({ field: selectedField, itemCount: 0 });
   }
   const metadataOptions: FieldOption[] = metadataFields
     .filter(({ field }) => isOffered(field))
-    .map(({ field, segmentCount }) => {
+    .map(({ field, itemCount }) => {
       const typeLabel =
         field.kind === "metadata" ? METADATA_VALUE_TYPE_LABELS[field.valueType] : "";
       // A key that holds values of different types is listed once per type.
       const isAmbiguous = field.kind === "metadata" && (keyCountByName.get(field.key) ?? 0) > 1;
-      const label = isAmbiguous ? `${getFieldLabel(field)} (${typeLabel})` : getFieldLabel(field);
+      const label = isAmbiguous
+        ? `${getFieldLabel(field, config)} (${typeLabel})`
+        : getFieldLabel(field, config);
       return {
         value: getFieldKey(field),
         field,
         title: label,
-        label: <OptionLabel label={label} hint={`${typeLabel} · ${segmentCount}`} />,
+        label: <OptionLabel label={label} hint={`${typeLabel} · ${itemCount}`} />,
       };
     });
 
+  const fieldsLabel = `${capitalize(config.itemNoun)} fields`;
   return [
-    { label: "Segment fields", title: "Segment fields", options: builtInOptions },
+    { label: fieldsLabel, title: fieldsLabel, options: builtInOptions },
     {
       label: "Metadata",
       title: "Metadata",
@@ -106,9 +120,7 @@ export function getFieldOptions(
                 disabled: true,
                 label: (
                   <Typography.Text type="secondary" style={{ whiteSpace: "normal" }}>
-                    {purpose === "sort"
-                      ? EMPTY_METADATA_HINT_FOR_SORT
-                      : EMPTY_METADATA_HINT_FOR_FILTER}
+                    {getEmptyMetadataHint(purpose, config.itemNoun)}
                   </Typography.Text>
                 ),
               },

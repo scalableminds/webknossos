@@ -7,16 +7,19 @@ import {
   getHiddenSegmentCount,
 } from "viewer/view/right_border_tabs/segments_tab/hierarchy";
 import {
-  buildMetadataKeyIndex,
   DEFAULT_SEGMENT_LIST_FILTER_SORT,
-  describeSegmentListFilterSort,
+  SEGMENT_LIST_CONFIG,
+} from "viewer/view/right_border_tabs/segments_tab/segment_list_filter_sort";
+import {
+  buildMetadataKeyIndex,
+  describeFilterSort,
   type FilterOperator,
   getActiveFilterCount,
+  type ListField,
+  type ListFilterRow,
+  type ListFilterSort,
   type MetadataValueType,
-  type SegmentListField,
-  type SegmentListFilterRow,
-  type SegmentListFilterSort,
-} from "viewer/view/right_border_tabs/segments_tab/segment_list_filter_sort";
+} from "viewer/view/right_border_tabs/shared/filter_sort/list_filter_sort";
 import { describe, expect, it } from "vitest";
 
 const makeSegment = (id: number, groupId: number | null = null): Segment => ({
@@ -87,23 +90,23 @@ describe("findSegmentToSelectAfterRemoval", () => {
   });
 });
 
-const makeFilterSort = (overrides: Partial<SegmentListFilterSort>): SegmentListFilterSort => ({
+const makeFilterSort = (overrides: Partial<ListFilterSort>): ListFilterSort => ({
   ...DEFAULT_SEGMENT_LIST_FILTER_SORT,
   ...overrides,
 });
 
-const metadataField = (key: string, valueType: MetadataValueType): SegmentListField => ({
+const metadataField = (key: string, valueType: MetadataValueType): ListField => ({
   kind: "metadata",
   key,
   valueType,
 });
 
 const filterRow = (
-  field: SegmentListField | null,
+  field: ListField | null,
   operator: FilterOperator | null,
   value: string | null = null,
   valueTo: string | null = null,
-): SegmentListFilterRow => ({ id: Math.random(), field, operator, value, valueTo });
+): ListFilterRow => ({ id: Math.random(), field, operator, value, valueTo });
 
 const withProps = (segment: Segment, props: Partial<Segment>): Segment => ({
   ...segment,
@@ -113,7 +116,7 @@ const withProps = (segment: Segment, props: Partial<Segment>): Segment => ({
 // The ids of the segments in rendered order, with "g<id>" for groups (the root group is left out).
 const getRenderedOrder = (
   segments: Segment[],
-  filterSort: SegmentListFilterSort,
+  filterSort: ListFilterSort,
   segmentGroups: SegmentGroup[] = [],
 ) =>
   buildSegmentHierarchy(new DiffableMap(segments.map((s) => [s.id, s])), segmentGroups, filterSort)
@@ -276,7 +279,7 @@ describe("buildSegmentHierarchy with filter and sort settings", () => {
       withProps(makeSegment(4), { creationTime: 40 }),
     ];
     // The matching ids, regardless of their rendered order.
-    const order = (row: SegmentListFilterRow) =>
+    const order = (row: ListFilterRow) =>
       getRenderedOrder(segments, makeFilterSort({ filters: [row] }), groups)
         .filter((entry) => typeof entry === "number")
         .sort();
@@ -325,12 +328,7 @@ describe("buildSegmentHierarchy with filter and sort settings", () => {
         ],
       }),
     ];
-    const order = (
-      field: SegmentListField,
-      operator: FilterOperator,
-      value?: string,
-      to?: string,
-    ) =>
+    const order = (field: ListField, operator: FilterOperator, value?: string, to?: string) =>
       getRenderedOrder(
         segments,
         makeFilterSort({ filters: [filterRow(field, operator, value, to)] }),
@@ -387,10 +385,10 @@ describe("segment list filter and sort helpers", () => {
         filterRow(metadataField("volume_um3", "number"), "gt", "50"),
       ],
     });
-    expect(describeSegmentListFilterSort(filterSort, [])).toBe(
+    expect(describeFilterSort(filterSort, SEGMENT_LIST_CONFIG, [])).toBe(
       "2 filters: cell_type is axon, volume_um3 > 50 · Sorted by volume_um3, descending",
     );
-    expect(describeSegmentListFilterSort(DEFAULT_SEGMENT_LIST_FILTER_SORT, [])).toBe(
+    expect(describeFilterSort(DEFAULT_SEGMENT_LIST_FILTER_SORT, SEGMENT_LIST_CONFIG, [])).toBe(
       "Filter and sort",
     );
   });
@@ -411,26 +409,43 @@ describe("segment list filter and sort helpers", () => {
       }),
       withProps(makeSegment(3), { metadata: [{ key: "cell_type", stringValue: "glia" }] }),
     ];
-    const index = buildMetadataKeyIndex(new DiffableMap(segments.map((s) => [s.id, s])));
-    expect(index.map(({ key, valueType, segmentCount }) => [key, valueType, segmentCount])).toEqual(
-      [
-        ["cell_type", "text", 3],
-        ["mixed", "number", 1],
-        ["mixed", "text", 1],
-      ],
-    );
+    const index = buildMetadataKeyIndex(segments, SEGMENT_LIST_CONFIG);
+    expect(index.map(({ key, valueType, itemCount }) => [key, valueType, itemCount])).toEqual([
+      ["cell_type", "text", 3],
+      ["mixed", "number", 1],
+      ["mixed", "text", 1],
+    ]);
     expect(index[0].valueCounts).toEqual([
       { value: "axon", count: 2 },
       { value: "glia", count: 1 },
     ]);
   });
+
+  it("counts items with an empty value, but doesn't suggest the empty value", () => {
+    const segments = [
+      withProps(makeSegment(1), {
+        metadata: [
+          { key: "cell_type", stringValue: "" },
+          { key: "tags", stringListValue: ["", "soma"] },
+        ],
+      }),
+      withProps(makeSegment(2), { metadata: [{ key: "cell_type", stringValue: "  " }] }),
+      withProps(makeSegment(3), { metadata: [{ key: "cell_type", stringValue: "axon" }] }),
+    ];
+    const [cellType, tags] = buildMetadataKeyIndex(segments, SEGMENT_LIST_CONFIG);
+    expect(cellType.itemCount).toBe(3);
+    expect(cellType.valueCounts).toEqual([{ value: "axon", count: 1 }]);
+    expect(tags.valueCounts).toEqual([{ value: "soma", count: 1 }]);
+  });
 });
 
-describe("describeSegmentListFilterSort for ranges", () => {
+describe("describeFilterSort for ranges", () => {
   it("only mentions the bounds that the filter applies", () => {
     const filterSort = makeFilterSort({
       filters: [filterRow({ kind: "builtin", field: "id" }, "between", "10", "abc")],
     });
-    expect(describeSegmentListFilterSort(filterSort, [])).toBe("1 filter: Segment ID ≥ 10");
+    expect(describeFilterSort(filterSort, SEGMENT_LIST_CONFIG, [])).toBe(
+      "1 filter: Segment ID ≥ 10",
+    );
   });
 });

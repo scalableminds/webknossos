@@ -3,15 +3,18 @@ import messages from "messages";
 import { ModalWidth } from "theme";
 
 type Props = {
-  // The number of segments in the group that the active filter of the segment list hides.
-  hiddenSegmentCount?: number;
+  // How the items of the list are called, e.g., "segment".
+  itemNoun: string;
+  // The number of items in the group that the active filter of the list hides.
+  hiddenItemCount: number;
   onJustDeleteGroup: () => void;
   onDeleteGroupAndChildren: () => void;
   onCancel: () => void;
 };
 
 export default function DeleteGroupModalView({
-  hiddenSegmentCount = 0,
+  itemNoun,
+  hiddenItemCount,
   onJustDeleteGroup,
   onDeleteGroupAndChildren,
   onCancel,
@@ -35,14 +38,14 @@ export default function DeleteGroupModalView({
     >
       When selecting &quot;Remove group and keep children&quot;, the children will be moved to the
       level of the original group.
-      {hiddenSegmentCount > 0 ? (
+      {hiddenItemCount > 0 ? (
         <Typography.Paragraph type="warning" style={{ marginTop: token.marginXS, marginBottom: 0 }}>
           This group also contains{" "}
-          {hiddenSegmentCount === 1
-            ? "1 segment that is hidden by the active filter. "
-            : `${hiddenSegmentCount} segments that are hidden by the active filter. `}
+          {hiddenItemCount === 1
+            ? `1 ${itemNoun} that is hidden by the active filter. `
+            : `${hiddenItemCount} ${itemNoun}s that are hidden by the active filter. `}
           &quot;Remove group including all children&quot; removes{" "}
-          {hiddenSegmentCount === 1 ? "it" : "them"}, too.
+          {hiddenItemCount === 1 ? "it" : "them"}, too.
         </Typography.Paragraph>
       ) : null}
     </Modal>

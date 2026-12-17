@@ -10,31 +10,28 @@ import {
   Typography,
   theme,
 } from "antd";
-import { useWkSelector } from "libs/react_hooks";
 import { useMemo, useState } from "react";
-import { getVisibleSegments } from "viewer/model/accessors/volumetracing_accessor";
-import type { SegmentGroup } from "viewer/store";
-import { formatMatchingSegmentCount, type SegmentsHierarchy } from "../hierarchy";
-import type { SegmentListFilterSortState } from "../hooks/use_segment_list_filter_sort";
+import type { TreeGroup } from "viewer/model/types/tree_types";
+import { type FieldOption, findFieldOption, getFieldOptions } from "./field_options";
+import { FilterValueInput } from "./filter_value_input";
 import {
   areFieldsEqual,
   buildMetadataKeyIndex,
-  DEFAULT_SEGMENT_LIST_FILTER_SORT,
+  type FilterSortConfig,
+  type FilterSortState,
+  getDefaultFilterSort,
   getDefaultSortDirection,
   getFieldKey,
   getOperatorInfo,
   getOperatorsForField,
   getSortDirectionLabel,
-  isDefaultSegmentListFilterSort,
+  isDefaultFilterSort,
+  type ListFilterRow,
+  type ListFilterSort,
   type MetadataKeyInfo,
-  QUICK_FILTERS,
   type QuickFilterId,
-  type SegmentListFilterRow,
-  type SegmentListFilterSort,
   type SortDirection,
-} from "../segment_list_filter_sort";
-import { type FieldOption, findFieldOption, getFieldOptions } from "./field_options";
-import { FilterValueInput } from "./filter_value_input";
+} from "./list_filter_sort";
 import { SortDirectionIcon } from "./sort_direction_icon";
 
 const FIELD_SELECT_WIDTH = 104;
@@ -48,16 +45,21 @@ const renderSelectedFieldLabel =
     findFieldOption(options, String(value))?.title ?? null;
 
 function SortSection({
+  config,
   filterSort,
   keyIndex,
   onChange,
 }: {
-  filterSort: SegmentListFilterSort;
+  config: FilterSortConfig<never>;
+  filterSort: ListFilterSort;
   keyIndex: MetadataKeyInfo[];
-  onChange: (filterSort: SegmentListFilterSort) => void;
+  onChange: (filterSort: ListFilterSort) => void;
 }) {
   const { sort } = filterSort;
-  const options = useMemo(() => getFieldOptions(keyIndex, "sort", sort.field), [keyIndex, sort]);
+  const options = useMemo(
+    () => getFieldOptions(config, keyIndex, "sort", sort.field),
+    [config, keyIndex, sort],
+  );
   const directions: SortDirection[] = ["asc", "desc"];
 
   return (
@@ -76,7 +78,7 @@ function SortSection({
             if (field != null && !areFieldsEqual(field, sort.field)) {
               onChange({
                 ...filterSort,
-                sort: { field, direction: getDefaultSortDirection(field) },
+                sort: { field, direction: getDefaultSortDirection(field, config) },
               });
             }
           }}
@@ -105,11 +107,13 @@ function SortSection({
 }
 
 function QuickFilterChips({
+  config,
   filterSort,
   onChange,
 }: {
-  filterSort: SegmentListFilterSort;
-  onChange: (filterSort: SegmentListFilterSort) => void;
+  config: FilterSortConfig<never>;
+  filterSort: ListFilterSort;
+  onChange: (filterSort: ListFilterSort) => void;
 }) {
   const toggle = (id: QuickFilterId) =>
     onChange({
@@ -121,7 +125,7 @@ function QuickFilterChips({
 
   return (
     <Flex wrap gap="small">
-      {QUICK_FILTERS.map(({ id, label, tooltip }) => {
+      {config.quickFilters.map(({ id, label, tooltip }) => {
         const isActive = filterSort.quickFilters.includes(id);
         return (
           <Tooltip key={id} title={tooltip}>
@@ -144,23 +148,25 @@ function QuickFilterChips({
 }
 
 function FilterRowEditor({
+  config,
   row,
   keyIndex,
-  segmentGroups,
+  groups,
   autoOpenField,
   onChange,
   onRemove,
 }: {
-  row: SegmentListFilterRow;
+  config: FilterSortConfig<never>;
+  row: ListFilterRow;
   keyIndex: MetadataKeyInfo[];
-  segmentGroups: SegmentGroup[];
+  groups: TreeGroup[];
   autoOpenField: boolean;
-  onChange: (row: SegmentListFilterRow) => void;
+  onChange: (row: ListFilterRow) => void;
   onRemove: () => void;
 }) {
   const fieldOptions = useMemo(
-    () => getFieldOptions(keyIndex, "filter", row.field),
-    [keyIndex, row.field],
+    () => getFieldOptions(config, keyIndex, "filter", row.field),
+    [config, keyIndex, row.field],
   );
   const keyInfo =
     row.field?.kind === "metadata"
@@ -226,7 +232,7 @@ function FilterRowEditor({
         <FilterValueInput
           row={row}
           keyInfo={keyInfo}
-          segmentGroups={segmentGroups}
+          groups={groups}
           onChange={(change) => onChange({ ...row, ...change })}
         />
       </div>
@@ -243,20 +249,22 @@ function FilterRowEditor({
 }
 
 function FilterRows({
+  config,
   filterSort,
   keyIndex,
-  segmentGroups,
+  groups,
   onChange,
 }: {
-  filterSort: SegmentListFilterSort;
+  config: FilterSortConfig<never>;
+  filterSort: ListFilterSort;
   keyIndex: MetadataKeyInfo[];
-  segmentGroups: SegmentGroup[];
-  onChange: (filterSort: SegmentListFilterSort) => void;
+  groups: TreeGroup[];
+  onChange: (filterSort: ListFilterSort) => void;
 }) {
   // The row that was just added opens its field select right away.
   const [addedRowId, setAddedRowId] = useState<number | null>(null);
 
-  const updateRow = (newRow: SegmentListFilterRow) =>
+  const updateRow = (newRow: ListFilterRow) =>
     onChange({
       ...filterSort,
       filters: filterSort.filters.map((row) => (row.id === newRow.id ? newRow : row)),
@@ -280,9 +288,10 @@ function FilterRows({
       {filterSort.filters.map((row) => (
         <FilterRowEditor
           key={row.id}
+          config={config}
           row={row}
           keyIndex={keyIndex}
-          segmentGroups={segmentGroups}
+          groups={groups}
           autoOpenField={row.id === addedRowId}
           onChange={updateRow}
           onRemove={() => removeRow(row.id)}
@@ -301,27 +310,45 @@ function FilterRows({
   );
 }
 
-type Props = {
-  hierarchy: SegmentsHierarchy;
-  filterSortState: SegmentListFilterSortState;
+export type FilterSortOverlayProps<Item> = {
+  config: FilterSortConfig<Item>;
+  // All items of the list (i.e., also the ones that the filter hides). Their metadata keys are
+  // offered as fields.
+  items: { values: () => Iterable<Item> } | null | undefined;
+  groups: TreeGroup[];
+  filterSortState: FilterSortState;
+  // E.g., "12 of 340 segments".
+  matchingCountLabel: string;
 };
 
 /*
- * The content of the "Filter and sort" overlay of the segment list: the sort field and
- * direction, the quick-filter chips, the filter rows (which must all match) and a footer
- * with the number of matching segments.
+ * The content of the "Filter and sort" overlay of a list: the sort field and direction, the
+ * quick-filter chips, the filter rows (which must all match) and a footer with the number of
+ * matching items.
  */
-export function FilterSortOverlay({ hierarchy, filterSortState }: Props) {
+export function FilterSortOverlay<Item>({
+  config,
+  items,
+  groups,
+  filterSortState,
+  matchingCountLabel,
+}: FilterSortOverlayProps<Item>) {
   const { filterSort, setFilterSort } = filterSortState;
-  const segments = useWkSelector((state) => getVisibleSegments(state).segments);
-  const segmentGroups = useWkSelector((state) => getVisibleSegments(state).segmentGroups);
-  const keyIndex = useMemo(() => buildMetadataKeyIndex(segments), [segments]);
+  const keyIndex = useMemo(
+    () => buildMetadataKeyIndex(items?.values() ?? [], config),
+    [items, config],
+  );
   const { token } = theme.useToken();
   const smallText = { fontSize: token.fontSizeSM };
 
   return (
     <Flex vertical gap="small">
-      <SortSection filterSort={filterSort} keyIndex={keyIndex} onChange={setFilterSort} />
+      <SortSection
+        config={config}
+        filterSort={filterSort}
+        keyIndex={keyIndex}
+        onChange={setFilterSort}
+      />
       <Divider size="small" style={{ margin: 0 }} />
       <Flex justify="space-between" align="center">
         <Typography.Text strong>Show only</Typography.Text>
@@ -329,22 +356,23 @@ export function FilterSortOverlay({ hierarchy, filterSortState }: Props) {
           Match all
         </Typography.Text>
       </Flex>
-      <QuickFilterChips filterSort={filterSort} onChange={setFilterSort} />
+      <QuickFilterChips config={config} filterSort={filterSort} onChange={setFilterSort} />
       <FilterRows
+        config={config}
         filterSort={filterSort}
         keyIndex={keyIndex}
-        segmentGroups={segmentGroups}
+        groups={groups}
         onChange={setFilterSort}
       />
       <Divider size="small" style={{ margin: 0 }} />
       <Flex justify="space-between" align="center" gap="small">
         <Typography.Text type="secondary" style={smallText}>
-          {formatMatchingSegmentCount(hierarchy)} match
+          {matchingCountLabel} match
         </Typography.Text>
         <Typography.Link
           style={smallText}
-          disabled={isDefaultSegmentListFilterSort(filterSort)}
-          onClick={() => setFilterSort(DEFAULT_SEGMENT_LIST_FILTER_SORT)}
+          disabled={isDefaultFilterSort(filterSort, config)}
+          onClick={() => setFilterSort(getDefaultFilterSort(config))}
         >
           Reset all
         </Typography.Link>

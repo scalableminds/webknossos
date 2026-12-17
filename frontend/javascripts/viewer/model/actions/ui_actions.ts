@@ -7,7 +7,7 @@ import type {
   WebknossosState,
 } from "viewer/store";
 import type { StartAiJobDrawerState } from "viewer/view/ai_jobs/constants";
-import type { SegmentListFilterSort } from "viewer/view/right_border_tabs/segments_tab/segment_list_filter_sort";
+import type { ListFilterSort } from "viewer/view/right_border_tabs/shared/filter_sort/list_filter_sort";
 
 type SetDropzoneModalVisibilityAction = ReturnType<typeof setDropzoneModalVisibilityAction>;
 type SetVersionRestoreVisibilityAction = ReturnType<typeof setVersionRestoreVisibilityAction>;
@@ -127,10 +127,7 @@ export const setSegmentStatisticsScopeAction = (scope: SegmentStatisticsScope | 
     type: "SET_SEGMENT_STATISTICS_SCOPE",
     scope,
   }) as const;
-export const setSegmentListFilterSortAction = (
-  layerName: string,
-  filterSort: SegmentListFilterSort,
-) =>
+export const setSegmentListFilterSortAction = (layerName: string, filterSort: ListFilterSort) =>
   ({
     type: "SET_SEGMENT_LIST_FILTER_SORT",
     layerName,

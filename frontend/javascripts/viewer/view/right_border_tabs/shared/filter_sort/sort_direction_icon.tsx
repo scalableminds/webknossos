@@ -1,5 +1,5 @@
 import Icon from "@ant-design/icons";
-import type { SortDirection } from "../segment_list_filter_sort";
+import type { SortDirection } from "./list_filter_sort";
 
 // Three bars of different length. Descending puts the long bar on top, ascending at the bottom.
 function makeBarsSvg(path: string) {

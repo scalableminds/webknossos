@@ -3,20 +3,16 @@ import { useCallback } from "react";
 import { useDispatch } from "react-redux";
 import { getVisibleSegmentationLayer } from "viewer/model/accessors/dataset_accessor";
 import { setSegmentListFilterSortAction } from "viewer/model/actions/ui_actions";
-import {
-  DEFAULT_SEGMENT_LIST_FILTER_SORT,
-  type SegmentListFilterSort,
-} from "../segment_list_filter_sort";
-
-export type SegmentListFilterSortState = {
-  filterSort: SegmentListFilterSort;
-  setFilterSort: (filterSort: SegmentListFilterSort) => void;
-};
+import type {
+  FilterSortState,
+  ListFilterSort,
+} from "viewer/view/right_border_tabs/shared/filter_sort/list_filter_sort";
+import { DEFAULT_SEGMENT_LIST_FILTER_SORT } from "../segment_list_filter_sort";
 
 /*
  * The "Filter and sort" settings of the segment list for the visible segmentation layer.
  */
-export function useSegmentListFilterSort(): SegmentListFilterSortState {
+export function useSegmentListFilterSort(): FilterSortState {
   const dispatch = useDispatch();
   const layerName = useWkSelector((state) => getVisibleSegmentationLayer(state)?.name);
   const filterSort = useWkSelector((state) =>
@@ -26,7 +22,7 @@ export function useSegmentListFilterSort(): SegmentListFilterSortState {
       : DEFAULT_SEGMENT_LIST_FILTER_SORT,
   );
   const setFilterSort = useCallback(
-    (newFilterSort: SegmentListFilterSort) => {
+    (newFilterSort: ListFilterSort) => {
       if (layerName != null) {
         dispatch(setSegmentListFilterSortAction(layerName, newFilterSort));
       }

@@ -18,7 +18,7 @@ import { useSegmentHierarchy } from "./hooks/use_segment_hierarchy";
 import { useSegmentListFilterSort } from "./hooks/use_segment_list_filter_sort";
 import { useSegmentSelection } from "./hooks/use_segment_selection";
 import { useSegmentStatisticsFile } from "./hooks/use_segment_statistics_file";
-import { DEFAULT_SEGMENT_LIST_FILTER_SORT } from "./segment_list_filter_sort";
+import { DEFAULT_SEGMENT_LIST_FILTER_SORT, SEGMENT_LIST_CONFIG } from "./segment_list_filter_sort";
 import { SegmentTreeView } from "./segment_tree_view";
 import { SegmentsToolbar, segmentsTabId } from "./segments_toolbar";
 import { mayEditVisibleSegmentation } from "./segments_view_helper";
@@ -122,7 +122,8 @@ function SegmentsTabContent() {
       </div>
       {groupOperations.groupIdPendingDeletion != null ? (
         <DeleteGroupModalView
-          hiddenSegmentCount={getHiddenSegmentCount(
+          itemNoun={SEGMENT_LIST_CONFIG.itemNoun}
+          hiddenItemCount={getHiddenSegmentCount(
             hierarchy,
             groupOperations.groupIdPendingDeletion,
             groupOperations.getSegmentsOfGroupRecursively(groupOperations.groupIdPendingDeletion)

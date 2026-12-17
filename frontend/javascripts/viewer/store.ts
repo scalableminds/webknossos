@@ -69,7 +69,7 @@ import type { TreeGroup, TreeMap } from "./model/types/tree_types";
 import type { StartAiJobDrawerState } from "./view/ai_jobs/constants";
 import type { LandmarkPairInfo } from "./view/layer_registration/helpers/layer_registration_helpers";
 import type { LayerRegistrationViewState } from "./view/layer_registration/layer_registration_protocol";
-import type { SegmentListFilterSort } from "./view/right_border_tabs/segments_tab/segment_list_filter_sort";
+import type { ListFilterSort } from "./view/right_border_tabs/shared/filter_sort/list_filter_sort";
 
 export type UserBoundingBoxForServer = {
   boundingBox: BoundingBoxObject;
@@ -681,7 +681,7 @@ type UiInformation = {
   readonly segmentStatisticsScope: SegmentStatisticsScope | null;
   // The "Filter and sort" settings of the segment list, per segmentation layer. A layer
   // without an entry uses DEFAULT_SEGMENT_LIST_FILTER_SORT. Not persisted with the annotation.
-  readonly segmentListFilterSortByLayer: Record<LayerNameAsKey, SegmentListFilterSort>;
+  readonly segmentListFilterSortByLayer: Record<LayerNameAsKey, ListFilterSort>;
   // The OS color scheme. Use getActiveTheme() for the theme that is actually in effect.
   readonly systemTheme: Theme;
   readonly isWkInitialized: boolean;

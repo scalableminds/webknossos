@@ -11,25 +11,27 @@ import {
 import type { DefaultOptionType } from "antd/es/select";
 import dayjs, { type Dayjs } from "dayjs";
 import { useMemo } from "react";
-import type { SegmentGroup } from "viewer/store";
-import { toGroupTreeSelectData } from "../../shared/tree_hierarchy_view_helpers";
+import type { TreeGroup } from "viewer/model/types/tree_types";
+import { toGroupTreeSelectData } from "../tree_hierarchy_view_helpers";
 import {
+  getBuiltInFieldType,
   getOperatorInfo,
+  isTimeField,
+  type ListField,
+  type ListFilterRow,
   type MetadataKeyInfo,
-  type SegmentListField,
-  type SegmentListFilterRow,
-} from "../segment_list_filter_sort";
+} from "./list_filter_sort";
 
-type ValueChange = Pick<SegmentListFilterRow, "value" | "valueTo">;
+type ValueChange = Pick<ListFilterRow, "value" | "valueTo">;
 
 type Props = {
-  row: SegmentListFilterRow;
+  row: ListFilterRow;
   keyInfo: MetadataKeyInfo | undefined;
-  segmentGroups: SegmentGroup[];
+  groups: TreeGroup[];
   onChange: (change: ValueChange) => void;
 };
 
-// Values are kept as strings in the filter row (see SegmentListFilterRow).
+// Values are kept as strings in the filter row (see ListFilterRow).
 type ValueInputProps = {
   value: string | null;
   onChange: (value: string | null) => void;
@@ -72,7 +74,7 @@ function TextValueInput({ value, onChange, placeholder }: ValueInputProps) {
 }
 
 /*
- * A text input that suggests the values that occur on the layer, with their counts.
+ * A text input that suggests the values that occur in the list, with their counts.
  */
 function SuggestingTextInput({
   value,
@@ -119,13 +121,13 @@ function SingleValueInput({
   field,
   value,
   keyInfo,
-  segmentGroups,
+  groups,
   onChange,
 }: {
-  field: SegmentListField;
+  field: ListField;
   value: string | null;
   keyInfo: MetadataKeyInfo | undefined;
-  segmentGroups: SegmentGroup[];
+  groups: TreeGroup[];
   onChange: (value: string | null) => void;
 }) {
   if (field.kind === "metadata") {
@@ -134,8 +136,8 @@ function SingleValueInput({
     }
     return <SuggestingTextInput value={value} keyInfo={keyInfo} onChange={onChange} />;
   }
-  switch (field.field) {
-    case "creationTime":
+  switch (getBuiltInFieldType(field.field)) {
+    case "time":
       return (
         <DatePicker
           size="small"
@@ -146,17 +148,17 @@ function SingleValueInput({
           onChange={(date) => onChange(toTimestamp(date))}
         />
       );
-    case "groupId":
+    case "group":
       return (
         <TreeSelect
           size="small"
           style={fullWidth}
           placeholder="Group"
           value={value != null ? Number(value) : undefined}
-          treeData={toGroupTreeSelectData(segmentGroups)}
+          treeData={toGroupTreeSelectData(groups)}
           treeDefaultExpandAll
           popupMatchSelectWidth={POPUP_WIDTH}
-          notFoundContent="This layer has no groups."
+          notFoundContent="There are no groups."
           onChange={(groupId: number | undefined) =>
             onChange(groupId != null ? String(groupId) : null)
           }
@@ -179,13 +181,13 @@ function RangeValueInput({
   valueTo,
   onChange,
 }: {
-  field: SegmentListField;
+  field: ListField;
   value: string | null;
   valueTo: string | null;
   onChange: (change: ValueChange) => void;
 }) {
   const { token } = theme.useToken();
-  if (field.kind === "builtin" && field.field === "creationTime") {
+  if (isTimeField(field)) {
     return (
       <DatePicker.RangePicker
         size="small"
@@ -224,7 +226,7 @@ function RangeValueInput({
  * The value part of a filter row. Its kind depends on the field and the condition: nothing
  * for conditions like "is set", a range for "between", and otherwise one value.
  */
-export function FilterValueInput({ row, keyInfo, segmentGroups, onChange }: Props) {
+export function FilterValueInput({ row, keyInfo, groups, onChange }: Props) {
   const { field, operator } = row;
   if (field == null || operator == null) {
     return <Input size="small" disabled />;
@@ -247,7 +249,7 @@ export function FilterValueInput({ row, keyInfo, segmentGroups, onChange }: Prop
           field={field}
           value={row.value}
           keyInfo={keyInfo}
-          segmentGroups={segmentGroups}
+          groups={groups}
           onChange={(value) => onChange({ value, valueTo: null })}
         />
       );

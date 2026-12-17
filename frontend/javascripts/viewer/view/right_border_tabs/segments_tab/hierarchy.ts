@@ -9,14 +9,14 @@ import {
   MISSING_GROUP_ID,
   UNNAMED_GROUP_LABEL,
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
-import type { SegmentSelection } from "./hooks/use_segment_selection";
 import {
-  compileSegmentFilter,
-  compileSegmentSorter,
-  DEFAULT_SEGMENT_LIST_FILTER_SORT,
-  type SegmentFilterContext,
-  type SegmentListFilterSort,
-} from "./segment_list_filter_sort";
+  compileFilter,
+  compileSorter,
+  type FilterContext,
+  type ListFilterSort,
+} from "../shared/filter_sort/list_filter_sort";
+import type { SegmentSelection } from "./hooks/use_segment_selection";
+import { DEFAULT_SEGMENT_LIST_FILTER_SORT, SEGMENT_LIST_CONFIG } from "./segment_list_filter_sort";
 
 /*
  * The segment hierarchy is modeled as a discriminated union that antd's <Tree />
@@ -196,12 +196,15 @@ export function findSegmentToSelectAfterRemoval(
 export function buildSegmentHierarchy(
   segments: SegmentMap | null | undefined,
   segmentGroups: SegmentGroup[],
-  filterSort: SegmentListFilterSort = DEFAULT_SEGMENT_LIST_FILTER_SORT,
-  meshes: SegmentFilterContext["meshes"] = null,
+  filterSort: ListFilterSort = DEFAULT_SEGMENT_LIST_FILTER_SORT,
+  meshes: FilterContext["meshes"] = null,
 ): SegmentsHierarchy {
   const groupToSegmentsMap = segments != null ? createGroupToSegmentsMap(segments) : {};
-  const matchesFilter = compileSegmentFilter(filterSort, { segmentGroups, meshes });
-  const sortSegments = compileSegmentSorter(filterSort.sort);
+  const matchesFilter = compileFilter(filterSort, SEGMENT_LIST_CONFIG, {
+    groups: segmentGroups,
+    meshes,
+  });
+  const sortSegments = compileSorter(filterSort.sort, SEGMENT_LIST_CONFIG);
   const nodesByKey = new Map<string, SegmentsUiNode>();
   const checkedKeys: string[] = [];
   const expandedKeys: string[] = [];
@@ -235,7 +238,7 @@ export function buildSegmentHierarchy(
     );
     const groupSegments = groupToSegmentsMap[group.groupId] ?? [];
     const segmentNodes = sortSegments(
-      matchesFilter != null ? groupSegments.filter(matchesFilter) : groupSegments.slice(),
+      matchesFilter != null ? groupSegments.filter(matchesFilter) : groupSegments,
     ).map(buildSegmentNode);
 
     const segmentCount = childGroupNodes.reduce(

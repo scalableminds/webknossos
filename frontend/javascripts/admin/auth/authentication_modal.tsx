@@ -10,12 +10,15 @@ import { UserThemeConfigProvider } from "theme_provider";
 import LoginForm from "./login_form";
 import RegistrationFormGeneric from "./registration_form_generic";
 
+export type AuthenticationStep = "Register" | "Login";
+
 type Props = {
   onLoggedIn: (userJustRegistered: boolean) => unknown;
   onCancel: () => void;
   isOpen: boolean;
   alertMessage: string;
   inviteToken?: string;
+  initialStep?: AuthenticationStep;
 };
 export default function AuthenticationModal({
   onLoggedIn,
@@ -23,8 +26,9 @@ export default function AuthenticationModal({
   isOpen,
   alertMessage,
   inviteToken,
+  initialStep = "Register",
 }: Props) {
-  const [step, setStep] = useState("Register");
+  const [step, setStep] = useState<AuthenticationStep>(initialStep);
 
   const showLogin = () => setStep("Login");
 
@@ -49,7 +53,15 @@ export default function AuthenticationModal({
       <RegistrationFormGeneric onRegistered={onRegistered} inviteToken={inviteToken} />
     );
   return (
-    <Modal title={step} onCancel={onCancel} open={isOpen} footer={null} mask={{ closable: false }}>
+    <Modal
+      title={step}
+      onCancel={onCancel}
+      // Forget a switch between the forms, so that the modal always opens on the initial step.
+      afterClose={() => setStep(initialStep)}
+      open={isOpen}
+      footer={null}
+      mask={{ closable: false }}
+    >
       <Alert
         title={alertMessage}
         type="info"

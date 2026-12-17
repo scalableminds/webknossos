@@ -706,6 +706,61 @@ body:has(.no-navbar) {
   background-attachment: fixed;
 }
 
+/** Full-screen invitation view. The waving person sits on the card and rises from behind it on load. */
+.invite-view {
+  --invite-drawing-width: 340px;
+  // Height of the part of the drawing that is visible above the card.
+  --invite-drawing-offset: calc(var(--invite-drawing-width) * 398 / 629 * 0.66);
+
+  padding: var(--ant-padding-lg) var(--ant-padding);
+  overflow: hidden;
+
+  @media @smartphones {
+    --invite-drawing-width: 272px;
+  }
+
+  .invite-content {
+    position: relative;
+    width: 100%;
+    max-width: 560px;
+
+    &.with-drawing {
+      margin-top: var(--invite-drawing-offset);
+    }
+  }
+
+  .invite-drawing {
+    position: absolute;
+    top: calc(-1 * var(--invite-drawing-offset));
+    left: var(--ant-margin-xl);
+    width: var(--invite-drawing-width);
+    aspect-ratio: 629 / 398;
+    animation: invite-drawing-rise 0.7s cubic-bezier(0.2, 0.9, 0.3, 1.15);
+
+    @media @smartphones {
+      left: var(--ant-margin-xs);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  }
+
+  .invite-card {
+    padding: 40px;
+
+    @media @smartphones {
+      padding: var(--ant-padding-xs) 0;
+    }
+  }
+}
+
+@keyframes invite-drawing-rise {
+  from {
+    transform: translateY(64%);
+  }
+}
+
 /** Fixed width for the project and annotation type dropdown. */
 .project-and-annotation-type-dropdown {
   width: 200px;

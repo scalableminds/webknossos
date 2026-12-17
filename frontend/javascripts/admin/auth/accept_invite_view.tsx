@@ -1,20 +1,123 @@
-import { GiftTwoTone } from "@ant-design/icons";
+import drawingWelcomeBack from "@images/backgrounds/login.svg";
+import drawingNiceToMeetYou from "@images/backgrounds/signup.svg";
 import {
   getOrganizationByInvite,
+  getUsersOrganizations,
   joinOrganization,
   switchToOrganization,
 } from "admin/api/organization";
-import AuthenticationModal from "admin/auth/authentication_modal";
-import { Button, Layout, Result, Spin } from "antd";
+import AuthenticationModal, { type AuthenticationStep } from "admin/auth/authentication_modal";
+import { Button, Card, Flex, Row, Typography } from "antd";
 import { AsyncButton } from "components/async_clickables";
 import { useFetch } from "libs/react_helpers";
 import { useWkSelector } from "libs/react_hooks";
 import Toast from "libs/toast";
 import { location } from "libs/window";
-import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { type ReactNode, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router";
 
-const { Content } = Layout;
+type InviteLayoutProps = {
+  drawing?: { src: string; alt: string };
+  isLoading?: boolean;
+  children?: ReactNode;
+};
+
+function InviteLayout({ drawing, isLoading = false, children }: InviteLayoutProps) {
+  return (
+    <Row justify="center" align="middle" className="background-organelles invite-view">
+      <div className={drawing != null ? "invite-content with-drawing" : "invite-content"}>
+        {drawing != null ? (
+          <img className="invite-drawing" src={drawing.src} alt={drawing.alt} />
+        ) : null}
+        <Card className="invite-card" variant="borderless" loading={isLoading}>
+          <Flex vertical gap="large">
+            {children}
+          </Flex>
+        </Card>
+      </div>
+    </Row>
+  );
+}
+
+function InviteText({ title, children }: { title: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      <Typography.Title level={2} style={{ margin: 0, lineHeight: 1.3, textWrap: "balance" }}>
+        {title}
+      </Typography.Title>
+      <Typography.Text style={{ fontSize: 16 }}>{children}</Typography.Text>
+    </>
+  );
+}
+
+function InvitationTitle({ organizationName }: { organizationName: string }) {
+  return (
+    <>
+      <div style={{ fontWeight: 400 }}>You&rsquo;re invited to join</div>
+      {organizationName}
+    </>
+  );
+}
+
+function InvalidInvite() {
+  return (
+    <InviteLayout>
+      <InviteText title="This invitation link doesn’t work">
+        It might have expired. Ask the person who invited you to send a new one.
+      </InviteText>
+      <Link to="/">
+        <Button type="primary" size="large" block>
+          Go to start page
+        </Button>
+      </Link>
+    </InviteLayout>
+  );
+}
+
+type InviteForActiveUserProps = {
+  organizationName: string;
+  email: string;
+  onJoin: () => Promise<void>;
+};
+
+function InviteForActiveUser({ organizationName, email, onJoin }: InviteForActiveUserProps) {
+  return (
+    <InviteLayout drawing={{ src: drawingWelcomeBack, alt: "Waving person: Welcome back!" }}>
+      <InviteText title={<InvitationTitle organizationName={organizationName} />}>
+        Join to see and work on the datasets your team shares.
+      </InviteText>
+      <AsyncButton type="primary" size="large" block onClick={onJoin}>
+        Join organization
+      </AsyncButton>
+      <Typography.Text style={{ color: "var(--ant-color-text-secondary)" }}>
+        You&rsquo;re logged in as {email}.
+      </Typography.Text>
+    </InviteLayout>
+  );
+}
+
+type InviteForNewVisitorProps = {
+  organizationName: string;
+  onAuthenticate: (step: AuthenticationStep) => void;
+};
+
+function InviteForNewVisitor({ organizationName, onAuthenticate }: InviteForNewVisitorProps) {
+  return (
+    <InviteLayout drawing={{ src: drawingNiceToMeetYou, alt: "Waving person: Nice to meet you!" }}>
+      <InviteText title={<InvitationTitle organizationName={organizationName} />}>
+        Explore and annotate large 3D image datasets with your team, right in your browser.
+      </InviteText>
+      <Flex vertical gap="small">
+        <Button type="primary" size="large" block onClick={() => onAuthenticate("Register")}>
+          Create account and join
+        </Button>
+        <Button size="large" block onClick={() => onAuthenticate("Login")}>
+          I already have an account
+        </Button>
+      </Flex>
+    </InviteLayout>
+  );
+}
 
 export default function AcceptInviteView() {
   const activeUser = useWkSelector((state) => state.activeUser);
@@ -22,6 +125,7 @@ export default function AcceptInviteView() {
   const navigate = useNavigate();
 
   const [isAuthenticationModalOpen, setIsAuthenticationModalOpen] = useState(false);
+  const [authenticationStep, setAuthenticationStep] = useState<AuthenticationStep>("Register");
   const [targetOrganization, exception] = useFetch(
     async () => {
       try {
@@ -35,60 +139,54 @@ export default function AcceptInviteView() {
   );
 
   if (exception != null) {
-    return (
-      <Result
-        status="warning"
-        title={<div>An error occurred. The link you clicked might have expired.</div>}
-      />
-    );
+    return <InvalidInvite />;
   }
 
-  const targetOrganizationId =
-    targetOrganization != null ? targetOrganization.name || targetOrganization.id : "unknown";
+  if (targetOrganization == null) {
+    return <InviteLayout isLoading />;
+  }
+
+  const organizationName = targetOrganization.name || targetOrganization.id;
 
   const onSuccessfulJoin = (userJustRegistered: boolean = false) => {
     navigate("/dashboard");
 
     if (userJustRegistered) {
       // Since the user just registered, the organization is already active.
-      Toast.success(`You successfully joined ${targetOrganizationId}.`);
+      Toast.success(`You successfully joined ${organizationName}.`);
       location.reload();
     } else {
-      Toast.success(`You successfully joined ${targetOrganizationId}. Switching to it now...`);
-
-      if (targetOrganization) {
-        switchToOrganization(targetOrganization.id);
-      }
+      Toast.success(`You successfully joined ${organizationName}. Switching to it now...`);
+      switchToOrganization(targetOrganization.id);
     }
   };
 
   const onClickJoin = async () => {
+    // Fetch the memberships here, since the user might have logged in just now.
+    const usersOrganizations = await getUsersOrganizations();
+    if (usersOrganizations.some((organization) => organization.id === targetOrganization.id)) {
+      Toast.info(`You are already a member of ${organizationName}. Switching to it now...`);
+      navigate("/dashboard");
+      await switchToOrganization(targetOrganization.id);
+      return;
+    }
+
     await joinOrganization(token);
     onSuccessfulJoin();
   };
 
-  const authenticateMessage =
-    activeUser != null ? null : <p>Please log in or register to join this organization.</p>;
-  const primaryButton =
-    activeUser != null ? (
-      <AsyncButton type="primary" onClick={onClickJoin} size="large">
-        Join this Organization
-      </AsyncButton>
-    ) : (
-      <Button type="primary" onClick={() => setIsAuthenticationModalOpen(true)} size="large">
-        Log in / Register
-      </Button>
-    );
+  const openAuthenticationModal = (step: AuthenticationStep) => {
+    setAuthenticationStep(step);
+    setIsAuthenticationModalOpen(true);
+  };
+
   return (
-    <Content
-      className="centered-content"
-      style={{
-        padding: "0 50px",
-        marginTop: 64,
-      }}
-    >
+    <>
       <AuthenticationModal
-        alertMessage={`Please register or login to join ${targetOrganizationId}.`}
+        // Remount when the step changes, since the modal only reads initialStep on mount.
+        key={authenticationStep}
+        initialStep={authenticationStep}
+        alertMessage={`Please register or login to join ${organizationName}.`}
         inviteToken={token}
         onLoggedIn={async (userJustRegistered) => {
           setIsAuthenticationModalOpen(false);
@@ -104,18 +202,18 @@ export default function AcceptInviteView() {
         onCancel={() => setIsAuthenticationModalOpen(false)}
         isOpen={isAuthenticationModalOpen}
       />
-      <Spin spinning={targetOrganization == null}>
-        <Result
-          icon={<GiftTwoTone />}
-          title={
-            <div>
-              You have been invited to the organization &ldquo;{targetOrganizationId}&rdquo;!
-              {authenticateMessage}
-            </div>
-          }
-          extra={primaryButton}
+      {activeUser != null ? (
+        <InviteForActiveUser
+          organizationName={organizationName}
+          email={activeUser.email}
+          onJoin={onClickJoin}
         />
-      </Spin>
-    </Content>
+      ) : (
+        <InviteForNewVisitor
+          organizationName={organizationName}
+          onAuthenticate={openAuthenticationModal}
+        />
+      )}
+    </>
   );
 }

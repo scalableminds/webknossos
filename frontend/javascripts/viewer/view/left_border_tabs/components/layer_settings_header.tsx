@@ -180,6 +180,7 @@ export default function LayerSettingsHeader({
   isInEditMode,
   isHistogramAvailable,
   hasLessThanTwoColorLayers = true,
+  isCollapsible,
   isCollapsed,
   onToggleCollapse,
   onShowAddVolumeLayerModal,
@@ -192,6 +193,7 @@ export default function LayerSettingsHeader({
   isInEditMode: boolean;
   isHistogramAvailable: boolean;
   hasLessThanTwoColorLayers?: boolean;
+  isCollapsible: boolean;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
   onShowAddVolumeLayerModal: (preselectedSegmentationLayerName: string) => void;
@@ -691,21 +693,23 @@ export default function LayerSettingsHeader({
           </FastTooltip>
         ) : null}
         {isColorLayer ? null : getOptionalDownsampleVolumeIcon(maybeVolumeTracing)}
-        <FastTooltip title={isCollapsed ? "Expand layer settings" : "Collapse layer settings"}>
-          <ButtonComponent
-            variant="text"
-            color="default"
-            size="small"
-            onClick={onToggleCollapse}
-            icon={
-              isCollapsed ? (
-                <CaretRightOutlined style={COLLAPSE_CARET_STYLE} />
-              ) : (
-                <CaretDownOutlined style={COLLAPSE_CARET_STYLE} />
-              )
-            }
-          />
-        </FastTooltip>
+        {isCollapsible ? (
+          <FastTooltip title={isCollapsed ? "Expand layer settings" : "Collapse layer settings"}>
+            <ButtonComponent
+              variant="text"
+              color="default"
+              size="small"
+              onClick={onToggleCollapse}
+              icon={
+                isCollapsed ? (
+                  <CaretRightOutlined style={COLLAPSE_CARET_STYLE} />
+                ) : (
+                  <CaretDownOutlined style={COLLAPSE_CARET_STYLE} />
+                )
+              }
+            />
+          </FastTooltip>
+        ) : null}
         <Dropdown menu={{ items }} trigger={["hover"]} placement="bottomRight">
           <ButtonComponent
             variant="text"

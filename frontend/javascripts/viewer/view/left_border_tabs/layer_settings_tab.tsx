@@ -106,6 +106,7 @@ class DatasetSettings extends React.PureComponent<DatasetSettingsProps, State> {
     isColorLayer,
     isLastLayer,
     hasLessThanTwoColorLayers = true,
+    isCollapsible,
     shouldCollapseByDefault,
   }: {
     layerName: string;
@@ -113,12 +114,14 @@ class DatasetSettings extends React.PureComponent<DatasetSettingsProps, State> {
     isColorLayer: boolean;
     isLastLayer: boolean;
     hasLessThanTwoColorLayers?: boolean;
+    isCollapsible: boolean;
     shouldCollapseByDefault: boolean;
   }) => {
     const { setNodeRef, transform, transition, isDragging } = useSortable({ id: layerName });
     // null until the user toggles it; until then, the default applies.
     const [isCollapsedOverride, setIsCollapsedOverride] = useState<boolean | null>(null);
-    const isCollapsed = isCollapsedOverride ?? shouldCollapseByDefault;
+    // Layers that aren't collapsible are always expanded.
+    const isCollapsed = isCollapsible && (isCollapsedOverride ?? shouldCollapseByDefault);
 
     // Ensure that every layer needs a layer configuration and that color layers have a color layer.
     if (!layerConfiguration || (isColorLayer && !layerConfiguration.color)) {
@@ -163,6 +166,7 @@ class DatasetSettings extends React.PureComponent<DatasetSettingsProps, State> {
           isHistogramAvailable={isHistogramAvailable}
           hasLessThanTwoColorLayers={hasLessThanTwoColorLayers}
           isCollapsed={isCollapsed}
+          isCollapsible={isCollapsible}
           onToggleCollapse={() => setIsCollapsedOverride(!isCollapsed)}
           onShowAddVolumeLayerModal={(preselectedLayerName) => {
             this.setState({
@@ -356,9 +360,11 @@ class DatasetSettings extends React.PureComponent<DatasetSettingsProps, State> {
       (layerName) => !getIsColorLayer(this.props.dataset, layerName),
     );
     const hasLessThanTwoColorLayers = colorLayerOrder.length < 2;
-    // Expanded settings take up a lot of space, so collapse them when there
-    // are many layers.
-    const shouldCollapseByDefault = colorLayerOrder.length + segmentationLayerNames.length > 4;
+    // Expanded settings take up a lot of space, so they are collapsible when
+    // there are several layers, and initially collapsed when there are many.
+    const layerCount = colorLayerOrder.length + segmentationLayerNames.length;
+    const areLayersCollapsible = layerCount > 4;
+    const shouldCollapseByDefault = layerCount > 10;
     const colorLayerSettings = colorLayerOrder.map((layerName, index) => {
       return (
         <LayerSettings
@@ -368,6 +374,7 @@ class DatasetSettings extends React.PureComponent<DatasetSettingsProps, State> {
           isColorLayer
           isLastLayer={index === colorLayerOrder.length - 1}
           hasLessThanTwoColorLayers={hasLessThanTwoColorLayers}
+          isCollapsible={areLayersCollapsible}
           shouldCollapseByDefault={shouldCollapseByDefault}
         />
       );
@@ -379,6 +386,7 @@ class DatasetSettings extends React.PureComponent<DatasetSettingsProps, State> {
           layerName={layerName}
           isLastLayer={index === segmentationLayerNames.length - 1}
           layerConfiguration={layers[layerName]}
+          isCollapsible={areLayersCollapsible}
           shouldCollapseByDefault={shouldCollapseByDefault}
           isColorLayer={false}
         />

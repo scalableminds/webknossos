@@ -47,14 +47,24 @@ export const setupRenderArea = (
 ) => {
   // In WebGLRenderer.setViewport() and WebGLRenderer.setScissor()
   // (x, y) is the coordinate of the lower left corner of the rectangular region.
-  const overallHeight = renderer.domElement.height;
+  // Both expect CSS pixels (three.js multiplies them with the renderer's pixel ratio),
+  // which is why the canvas height must not be read from the drawing buffer.
+  const overallHeight = renderer.domElement.height / renderer.getPixelRatio();
   renderer.setViewport(x, overallHeight - y - viewportHeight, viewportWidth, viewportHeight);
   renderer.setScissor(x, overallHeight - y - viewportHeight, viewportWidth, viewportHeight);
   renderer.setScissorTest(true);
   renderer.setClearColor(color === 0xffffff ? getBackgroundColor() : color, 1);
 };
 export const clearCanvas = (renderer: WebGLRenderer) => {
-  setupRenderArea(renderer, 0, 0, renderer.domElement.width, renderer.domElement.height, 0xffffff);
+  const pixelRatio = renderer.getPixelRatio();
+  setupRenderArea(
+    renderer,
+    0,
+    0,
+    renderer.domElement.width / pixelRatio,
+    renderer.domElement.height / pixelRatio,
+    0xffffff,
+  );
   renderer.clear();
 };
 export function renderToTexture(

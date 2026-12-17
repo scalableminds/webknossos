@@ -24,6 +24,34 @@ export function destroyRenderer(): void {
   notifyAboutDisposedRenderer();
 }
 
+// The ratio between drawing buffer pixels and CSS pixels of the main render canvas.
+// Rendering at the native device pixel ratio produces sharper output on HiDPI screens,
+// but multiplies the number of rendered fragments (e.g., 4x for a ratio of 2).
+export function getViewportPixelRatio(): number {
+  if (!Store.getState().userConfiguration.hiDpiRendering) return 1;
+  return typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+}
+
+// Calls the callback whenever window.devicePixelRatio changes, e.g., when the browser window is
+// moved between a HiDPI and a regular display. Such a move doesn't change the window size,
+// so no resize event is fired. Returns an unsubscribe function.
+export function listenToDevicePixelRatioChanges(callback: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+  let mediaQuery: MediaQueryList | null = null;
+  const onChange = () => {
+    subscribe();
+    callback();
+  };
+  // A resolution media query only matches a single ratio, so it has to be renewed on every change.
+  const subscribe = () => {
+    mediaQuery?.removeEventListener("change", onChange);
+    mediaQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    mediaQuery.addEventListener("change", onChange);
+  };
+  subscribe();
+  return () => mediaQuery?.removeEventListener("change", onChange);
+}
+
 export function getRenderer(): WebGLRenderer {
   if (renderer != null) return renderer;
   // A fresh context is being created, so any future context loss is genuine again.

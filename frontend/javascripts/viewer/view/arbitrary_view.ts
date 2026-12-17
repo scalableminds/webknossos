@@ -13,6 +13,7 @@ import {
 } from "three";
 import type { OrthoViewMap, Vector3, Viewport } from "viewer/constants";
 import Constants, { FLIGHT_CAM_DISTANCE, FlightViewport, OrthoViews } from "viewer/constants";
+import { getViewportPixelRatio, listenToDevicePixelRatioChanges } from "viewer/controller/renderer";
 import getSceneController, {
   getSceneControllerOrNull,
 } from "viewer/controller/scene_controller_provider";
@@ -141,6 +142,13 @@ class FlightModeView {
           true,
         ),
       );
+      this.unsubscribeFunctions.push(
+        listenToStoreProperty(
+          (storeState) => storeState.userConfiguration.hiDpiRendering,
+          () => this.resizeThrottled(),
+        ),
+      );
+      this.unsubscribeFunctions.push(listenToDevicePixelRatioChanges(() => this.resizeThrottled()));
     }
   }
 
@@ -320,6 +328,7 @@ class FlightModeView {
     }
     // Call this after the canvas was resized to fix the viewport
     const { width, height } = getGroundTruthLayoutRect();
+    sceneController.renderer.setPixelRatio(getViewportPixelRatio());
     sceneController.renderer.setSize(width, height);
     this.draw();
   };

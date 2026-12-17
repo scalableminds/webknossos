@@ -25,7 +25,11 @@ import Constants, {
   TDViewPerspectiveCameraName,
   TDViewPerspectiveFov,
 } from "viewer/constants";
-import { getWebGlAnalyticsInformation } from "viewer/controller/renderer";
+import {
+  getViewportPixelRatio,
+  getWebGlAnalyticsInformation,
+  listenToDevicePixelRatioChanges,
+} from "viewer/controller/renderer";
 import getSceneController, {
   getSceneControllerOrNull,
 } from "viewer/controller/scene_controller_provider";
@@ -386,6 +390,7 @@ class PlaneView {
     // When navigating back to the dashboard, a throttled resize may fire after
     // PlaneView/SceneController teardown, so sceneController can be null.
     if (sceneController != null) {
+      sceneController.renderer.setPixelRatio(getViewportPixelRatio());
       sceneController.renderer.setSize(width, height);
       this.draw();
     }
@@ -495,6 +500,13 @@ class PlaneView {
         true,
       ),
     );
+    this.unsubscribeFunctions.push(
+      listenToStoreProperty(
+        (storeState) => storeState.userConfiguration.hiDpiRendering,
+        () => this.resizeThrottled(),
+      ),
+    );
+    this.unsubscribeFunctions.push(listenToDevicePixelRatioChanges(() => this.resizeThrottled()));
     this.unsubscribeFunctions.push(
       listenToStoreProperty(
         (storeState) => {

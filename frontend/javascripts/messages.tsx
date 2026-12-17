@@ -49,6 +49,7 @@ export const settings: Partial<Record<keyof RecommendedConfiguration, string>> =
   blendMode: "Blend Mode",
   renderWatermark: "Logo in Screenshots",
   antialiasRendering: "Antialiasing",
+  hiDpiRendering: "HiDPI Rendering",
   colorLayerOrder: "Color Layer Order",
 };
 export const settingsTooltips: Partial<Record<keyof RecommendedConfiguration, string>> = {
@@ -85,6 +86,8 @@ export const settingsTooltips: Partial<Record<keyof RecommendedConfiguration, st
     "Set the blend mode for the dataset. The additive mode (default) adds the data values of all color layers. In cover mode, color layers are rendered on top of each other so that the data values of lower color layers are hidden by values of higher layers. Cover (black as transparent) works like cover mode, but black voxels are treated as transparent so they do not occlude lower layers. Cover modes enable reordering of color layers.",
   renderWatermark: "Show a WEBKNOSSOS logo in the lower-left corner of each screenshot.",
   antialiasRendering: "Antialias rendering (can impact performance)",
+  hiDpiRendering:
+    "Render the viewports at the full resolution of high-density (e.g., Retina) displays. This looks sharper, but renders up to 4x as many pixels and can impact performance.",
   colorLayerOrder:
     "Set the order in which color layers are rendered. This setting is only relevant if one of the cover blend modes is active.",
 };

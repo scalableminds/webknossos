@@ -101,6 +101,7 @@ const defaultState: WebknossosState = {
     },
     renderWatermark: true,
     antialiasRendering: false,
+    hiDpiRendering: false,
     activeToolkit: Toolkit.ALL_TOOLS,
     erasePreference: "ERASE_BRUSH",
     writePreference: "BRUSH",

@@ -442,6 +442,7 @@ export type UserConfiguration = {
   readonly quickSelect: QuickSelectConfig;
   readonly renderWatermark: boolean;
   readonly antialiasRendering: boolean;
+  readonly hiDpiRendering: boolean;
   readonly activeToolkit: Toolkit;
   readonly timestampsForTools: Record<AnnotationToolId, number>;
   readonly erasePreference: "ERASE_BRUSH" | "ERASE_TRACE";

@@ -50,6 +50,11 @@ class NodeShader {
       glslVersion: GLSL3,
     });
     shaderEditor.addMaterial("node", this.material);
+    this.material.onBeforeRender = (renderer) => {
+      // Offscreen renderings (picking, screenshots) use render targets sized in CSS pixels.
+      this.uniforms.pixelRatio.value =
+        renderer.getRenderTarget() == null ? renderer.getPixelRatio() : 1;
+    };
   }
 
   setupUniforms(treeColorTexture: DataTexture): void {
@@ -70,6 +75,12 @@ class NodeShader {
         value: state.userConfiguration.particleSize,
       },
       viewportScale: {
+        value: 1,
+      },
+      // Ratio between drawing buffer pixels and CSS pixels of the current render target.
+      // gl_PointSize is measured in drawing buffer pixels, so node sizes have to be scaled
+      // to look the same on HiDPI canvases. Updated before each draw, see onBeforeRender.
+      pixelRatio: {
         value: 1,
       },
       overrideNodeRadius: {
@@ -214,6 +225,7 @@ uniform mat4 projectionMatrix;
 uniform float planeZoomFactor;
 uniform float unitPerPixelAtZoomStep1;
 uniform float viewportScale;
+uniform float pixelRatio;
 uniform float activeNodeId;
 uniform float activeTreeId;
 uniform float overrideParticleSize; // node radius for equally size nodes
@@ -344,6 +356,7 @@ void main() {
         overrideParticleSize
       ) * viewportScale;
     }
+    gl_PointSize *= pixelRatio;
 
     // NODE COLOR FOR PICKING
     if (isPicking == 1) {
@@ -367,7 +380,7 @@ void main() {
 
       v_innerPointSize = gl_PointSize;
       v_outerPointSize = isOrthogonalMode
-        ? v_innerPointSize + 25.0
+        ? v_innerPointSize + 25.0 * pixelRatio
         : v_innerPointSize * 1.5;
       gl_PointSize = v_outerPointSize;
 

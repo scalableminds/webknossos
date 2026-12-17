@@ -416,6 +416,21 @@ class ControlsAndRenderingSettingsTab extends PureComponent<ControlsAndRendering
             </SwitchSetting>
             <SwitchSetting
               label={
+                <FastTooltip title={settingsTooltips.hiDpiRendering}>
+                  {settingsLabels.hiDpiRendering}
+                </FastTooltip>
+              }
+              value={this.props.userConfiguration.hiDpiRendering}
+              onChange={this.onChangeUser.hiDpiRendering}
+            >
+              {this.props.userConfiguration.hiDpiRendering && (
+                <FastTooltip title="Consider disabling HiDPI rendering if you notice degraded rendering performance.">
+                  {PERFORMANCE_WARNING_ICON}
+                </FastTooltip>
+              )}
+            </SwitchSetting>
+            <SwitchSetting
+              label={
                 <FastTooltip title={settingsTooltips.renderMissingDataBlack}>
                   {settingsLabels.renderMissingDataBlack}{" "}
                 </FastTooltip>

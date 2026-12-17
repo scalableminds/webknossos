@@ -199,7 +199,8 @@ function NumberCell({
           showInfo={false}
           size={{ height: 2 }}
           strokeLinecap="butt"
-          strokeColor={token.colorPrimaryBorder}
+          // Has to stay visible on selected rows, whose background equals colorPrimaryBorder.
+          strokeColor={token.colorPrimaryHover}
           style={{ lineHeight: 0, margin: 0 }}
         />
       ) : null}

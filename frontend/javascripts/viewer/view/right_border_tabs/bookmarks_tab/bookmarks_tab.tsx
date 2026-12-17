@@ -747,10 +747,6 @@ export default function BookmarksTab() {
                       cursor: "pointer",
                       // Keeps the thumbnail and the actions at the top of rows with wrapped names.
                       alignItems: "flex-start",
-                      background:
-                        bookmark.id === selectedBookmarkId
-                          ? "var(--ant-color-primary-bg)"
-                          : undefined,
                     }}
                     title="Click to jump to this bookmark and show its details."
                   >

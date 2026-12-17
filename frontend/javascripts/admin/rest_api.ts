@@ -2241,9 +2241,14 @@ export async function getPublications(): Promise<Array<APIPublication>> {
   return publications;
 }
 
-export async function getPublication(id: string): Promise<APIPublication> {
-  const publication = await Request.receiveJSON(`/api/publications/${id}`);
-  return publication;
+export function getPublication(
+  id: string,
+  options?: RequestOptions,
+): Promise<ApiResult<APIPublication>> {
+  return requestResult(
+    (adaptedOptions) => Request.receiveJSON(`/api/publications/${id}`, adaptedOptions),
+    options,
+  );
 }
 
 // #### Datastores

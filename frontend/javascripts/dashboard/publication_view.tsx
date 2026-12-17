@@ -91,7 +91,7 @@ function PublicationView(props: Props) {
   );
 }
 
-export function PublicationsEmptyText({ children }: { children: React.ReactNode }) {
+function PublicationsEmptyText({ children }: { children: React.ReactNode }) {
   return (
     <Typography.Paragraph type="secondary" style={{ textAlign: "center", padding: 16 }}>
       {children}

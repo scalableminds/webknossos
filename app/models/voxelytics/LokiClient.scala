@@ -20,6 +20,37 @@ import scala.concurrent.duration.*
 import scala.concurrent.{ExecutionContext, Future}
 import scala.math.Ordering.Implicits.infixOrderingOps
 
+object LokiClient {
+  private val LOG_TIME_BATCH_INTERVAL = 1 days
+  private val LOG_ENTRY_QUERY_BATCH_SIZE = 5000
+
+  // Pages backwards from endTime to startTime. queryFn gets the start time, end time and limit of a batch and must
+  // return the latest matching entries in ascending order.
+  def queryBatched(startTime: Instant, endTime: Instant, limit: Option[Int])(
+      queryFn: (Instant, Instant, Int) => Fox[List[JsValue]]
+  )(implicit ec: ExecutionContext): Fox[List[JsValue]] = {
+    val batchStartTime = startTime.max(endTime - LOG_TIME_BATCH_INTERVAL)
+    val batchLimit = limit.getOrElse(LOG_ENTRY_QUERY_BATCH_SIZE).min(LOG_ENTRY_QUERY_BATCH_SIZE)
+
+    if (batchLimit > 0) {
+      for {
+        batch <- queryFn(batchStartTime, endTime, batchLimit)
+        nextEndTime <- batch.headOption match {
+          case Some(oldestEntry) => tryo(Instant((oldestEntry \ "timestamp").as[Long])).toFox
+          case None              => Fox.successful(batchStartTime)
+        }
+        // Loki treats the end time as exclusive, except if it equals the start time. Continuing with an empty time range
+        // would thus return an entry that is exactly at startTime over and over again.
+        olderEntries <-
+          if (nextEndTime > startTime)
+            queryBatched(startTime, nextEndTime, limit.map(_ - batch.length))(queryFn)
+          else
+            Fox.successful(List())
+      } yield olderEntries ++ batch
+    } else Fox.successful(List())
+  }
+}
+
 class LokiClient @Inject() (wkConf: WkConf, rpc: RPC, val actorSystem: ActorSystem)(implicit ec: ExecutionContext)
     extends LazyLogging
     with MimeTypes {
@@ -33,8 +64,6 @@ class LokiClient @Inject() (wkConf: WkConf, rpc: RPC, val actorSystem: ActorSyst
   }
 
   private val POLLING_INTERVAL = 1 second
-  private val LOG_TIME_BATCH_INTERVAL = 1 days
-  private val LOG_ENTRY_QUERY_BATCH_SIZE = 5000
   private val LOG_ENTRY_INSERT_BATCH_SIZE = 1000
 
   private lazy val serverStartupFox: Fox[Unit] =
@@ -86,60 +115,10 @@ class LokiClient @Inject() (wkConf: WkConf, rpc: RPC, val actorSystem: ActorSyst
       startTime: Instant,
       endTime: Instant,
       limit: Option[Int]
-  ): Fox[List[JsValue]] = {
-    val currentEndTime = endTime
-    val currentStartTime = startTime.max(endTime - LOG_TIME_BATCH_INTERVAL)
-    val currentLimit = limit.getOrElse(LOG_ENTRY_QUERY_BATCH_SIZE).min(LOG_ENTRY_QUERY_BATCH_SIZE)
-
-    if (currentLimit > 0) {
-      for {
-        headBatch <- queryLogs(
-          runName,
-          organizationId,
-          taskName,
-          minLevel,
-          currentStartTime,
-          currentEndTime,
-          currentLimit
-        )
-        newLimit = limit.map(l => (l - headBatch.length).max(0))
-        buffer <-
-          if (headBatch.isEmpty) {
-            if (currentStartTime == startTime || newLimit.contains(0)) {
-              Fox.successful(List())
-            } else {
-              for {
-                tailBatch <- queryLogsBatched(
-                  runName,
-                  organizationId,
-                  taskName,
-                  minLevel,
-                  startTime,
-                  currentStartTime,
-                  newLimit
-                )
-              } yield tailBatch ++ headBatch
-            }
-          } else {
-            for {
-              batchHead <- headBatch.headOption.toFox
-              batchHeadTime <- tryo(Instant((batchHead \ "timestamp").as[Long])).toFox
-              tailBatch <- queryLogsBatched(
-                runName,
-                organizationId,
-                taskName,
-                minLevel,
-                startTime,
-                batchHeadTime,
-                newLimit
-              )
-            } yield tailBatch ++ headBatch
-          }
-      } yield buffer
-    } else {
-      Fox.successful(List())
-    }
-  }
+  ): Fox[List[JsValue]] =
+    LokiClient.queryBatched(startTime, endTime, limit)(
+      queryLogs(runName, organizationId, taskName, minLevel, _, _, _)
+    )
 
   private def logQLString(value: String): String =
     "\"" + value

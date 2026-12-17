@@ -967,6 +967,7 @@ object Msg {
   object Voxelytics {
     val notEnabled: String =
       "Voxelytics workflow reporting and logging are not enabled for this WEBKNOSSOS instance."
+    val invalidLogTimeRange: String = "Invalid time range for voxelytics logs."
     val noTaskFound: String = "No voxelytics tasks found."
     val noWorkflowFound: String = "No voxelytics workflows found."
     val runNotFound: String = "Voxelytics workflow runs not found."

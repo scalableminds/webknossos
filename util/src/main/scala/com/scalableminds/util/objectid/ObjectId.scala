@@ -1,6 +1,7 @@
 package com.scalableminds.util.objectid
 
 import com.scalableminds.util.Msg
+import com.scalableminds.util.time.Instant
 import com.scalableminds.util.tools.TextUtils.parseCommaSeparated
 import com.scalableminds.util.tools.Fox
 import com.scalableminds.util.tools.Fox.toFox
@@ -15,6 +16,9 @@ import scala.util.Random
 
 case class ObjectId(id: String) {
   override def toString: String = id
+
+  // The first 4 bytes (8 hex chars) are the seconds since Unix epoch
+  def creationTime: Instant = Instant(java.lang.Long.parseLong(id.take(8), 16) * 1000L)
 }
 
 object ObjectId {

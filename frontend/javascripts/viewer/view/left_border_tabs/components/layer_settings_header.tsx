@@ -700,6 +700,8 @@ export default function LayerSettingsHeader({
               color="default"
               size="small"
               onClick={onToggleCollapse}
+              aria-label={`Settings of layer ${readableName}`}
+              aria-expanded={!isCollapsed}
               icon={
                 isCollapsed ? (
                   <CaretRightOutlined style={COLLAPSE_CARET_STYLE} />

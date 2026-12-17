@@ -40,7 +40,8 @@ export function DragHandle({ id, color }: { id: string; color?: string }) {
 
   return (
     <FastTooltip title="Drag to reorder layers">
-      <div {...attributes} {...listeners}>
+      {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: the attributes of useSortable set role="button" */}
+      <div {...attributes} {...listeners} aria-label={`Reorder layer ${id}`}>
         <DragHandleIcon color={color} />
       </div>
     </FastTooltip>

@@ -5,7 +5,7 @@ import Toast from "libs/toast";
 import { getPhraseFromCamelCaseString } from "libs/utils";
 import compact from "lodash-es/compact";
 import noop from "lodash-es/noop";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useDispatch } from "react-redux";
 import { ColorWKBlue } from "theme";
 import { ViewModeValues } from "viewer/constants";
@@ -32,6 +32,7 @@ import { getShortcutDisplayString } from "../keyboard_shortcuts/keyboard_shortcu
 import { LayoutEvents, layoutEmitter } from "../layouting/layout_persistence";
 import { addBookmarkForCurrentViewFromAnywhere } from "../right_border_tabs/bookmarks_tab/add_bookmark";
 import { type CommandWithoutId, setViewerCommands } from "./command_palette";
+import LayerBucketInspector from "./layer_bucket_inspector";
 
 const getLabelForAction = (action: NonNullable<ItemType>) => {
   if ("title" in action && action.title != null) {
@@ -90,6 +91,7 @@ const shortcutIdForTool: Record<AnnotationToolId, KeyboardShortcutId> = {
 // itself is shown on every page and therefore must not import the viewer's code.
 export function CommandPaletteViewerCommands() {
   const dispatch = useDispatch();
+  const [isBucketInspectorOpen, setIsBucketInspectorOpen] = useState(false);
 
   const userConfig = useWkSelector((state) => state.userConfiguration);
   const shortcutsConfig = useWkSelector((state) => state.keyboardConfiguration.shortcutsConfig);
@@ -102,6 +104,7 @@ export function CommandPaletteViewerCommands() {
   const isUiReady = useWkSelector((state) => state.uiInformation.isUiReady);
   const datasetId = useWkSelector((state) => state.dataset.id);
   const isInAnnotationView = useWkSelector((state) => state.uiInformation.isInAnnotationView);
+  const isWkInitialized = useWkSelector((state) => state.uiInformation.isWkInitialized);
   const addBookmarkShortcut = useWkSelector((state) =>
     getShortcutDisplayString(
       state.keyboardConfiguration.shortcutsConfig,
@@ -198,6 +201,18 @@ export function CommandPaletteViewerCommands() {
       return commands;
     };
 
+    const getBucketInspectorEntries = (): CommandWithoutId[] => {
+      // The inspector reads the data layers, which don't exist before the initialization.
+      if (!isWkInitialized) return [];
+      return [
+        {
+          name: "Inspect Layer Bucket Usage (RAM and GPU)",
+          command: () => setIsBucketInspectorOpen(true),
+          color: ColorWKBlue,
+        },
+      ];
+    };
+
     const getCopyIdEntries = () => {
       const commands: CommandWithoutId[] = [];
       // Sandbox annotations aren't stored, so their ID would be useless.
@@ -244,10 +259,12 @@ export function CommandPaletteViewerCommands() {
       ...getBookmarkEntries(),
       ...mapMenuActionsToCommands(menuActions),
       ...getTabsAndSettingsMenuItems(),
+      ...getBucketInspectorEntries(),
       ...getCopyIdEntries(),
     ];
   }, [
     isInAnnotationView,
+    isWkInitialized,
     isViewMode,
     controlMode,
     allowUpdate,
@@ -267,5 +284,7 @@ export function CommandPaletteViewerCommands() {
     return () => setViewerCommands([]);
   }, [commands]);
 
-  return null;
+  return isBucketInspectorOpen ? (
+    <LayerBucketInspector onClose={() => setIsBucketInspectorOpen(false)} />
+  ) : null;
 }

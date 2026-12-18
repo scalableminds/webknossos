@@ -55,6 +55,7 @@ import {
 import UrlManager from "viewer/controller/url_manager";
 import type { WebKnossosModel } from "viewer/model";
 import {
+  getStoredAnnotationVersion,
   getVolumeDescriptors,
   mayEditAnnotation,
 } from "viewer/model/accessors/annotation_accessor";
@@ -89,6 +90,7 @@ import { AnnotationTool, type AnnotationToolId } from "viewer/model/accessors/to
 import {
   enforceActiveVolumeTracing,
   getActiveCellId,
+  getBucketRetrievalSourceFn,
   getNameOfRequestedOrVisibleSegmentationLayer,
   getRequestedOrDefaultSegmentationTracingLayer,
   getRequestedOrVisibleSegmentationLayer,
@@ -101,11 +103,7 @@ import {
   hasVolumeTracings,
   needsLocalHdf5Mapping,
 } from "viewer/model/accessors/volumetracing_accessor";
-import {
-  dispatchGetNewIdAsync,
-  restartSagaAction,
-  wkInitializedAction,
-} from "viewer/model/actions/actions";
+import { restartSagaAction, wkInitializedAction } from "viewer/model/actions/actions";
 import {
   dispatchMaybeFetchMeshFilesAsync,
   refreshMeshesAction,
@@ -116,11 +114,8 @@ import {
 } from "viewer/model/actions/annotation_actions";
 import { setLayerTransformsAction } from "viewer/model/actions/dataset_actions";
 import { setPositionAction, setRotationAction } from "viewer/model/actions/flycam_actions";
-import {
-  disableSavingAction,
-  discardSaveQueueAction,
-  pushSaveQueueTransaction,
-} from "viewer/model/actions/save_actions";
+import { dispatchGetNewIdAsync } from "viewer/model/actions/id_reservation_actions";
+import { disableSavingAction, discardSaveQueueAction } from "viewer/model/actions/save_actions";
 import {
   loadAdHocMeshAction,
   loadPrecomputedMeshAction,
@@ -169,6 +164,7 @@ import {
 } from "viewer/model/actions/volumetracing_actions";
 import BoundingBox from "viewer/model/bucket_data_handling/bounding_box";
 import type { Bucket, DataBucket } from "viewer/model/bucket_data_handling/bucket";
+import { requestWithFallback } from "viewer/model/bucket_data_handling/wkstore_adapter";
 import type DataLayer from "viewer/model/data_layer";
 import dimensions from "viewer/model/dimensions";
 import { MagInfo } from "viewer/model/helpers/mag_info";
@@ -182,11 +178,14 @@ import {
   zoomedAddressToZoomedPosition,
 } from "viewer/model/helpers/position_converter";
 import { flatToNestedMatrix } from "viewer/model/helpers/transformation_helpers";
-import { getConstructorForElementClass } from "viewer/model/helpers/typed_buffer";
+import {
+  getConstructorForElementClass,
+  uint8ToTypedBuffer,
+} from "viewer/model/helpers/typed_buffer";
 import type { OperationContext } from "viewer/model/sagas/operation_context_saga";
 import { getHalfViewportExtentsInVxFromState } from "viewer/model/sagas/saga_selectors";
 import {
-  createPartialBucketUpdates,
+  createPartialBucketUpdatesTransaction,
   getVolumeSaveModeForState,
 } from "viewer/model/sagas/volume/helpers";
 import type { MutableNode, Node, Tree, TreeGroupTypeFlat } from "viewer/model/types/tree_types";
@@ -1950,6 +1949,9 @@ class DataApi {
    * @example
    * // Get the segmentation id for the first volume tracing layer
    * const segmentId = await api.data.getDataValue(api.data.getVolumeTracingLayerIds()[0], position);
+   *
+   * Note that if an agglomerate mapping is applied by the server (e.g., outside of proofreading),
+   * the returned segment id is the mapped id. Use getUnmappedDataValue to always get the unmapped id.
    */
   async getDataValue(
     layerName: string,
@@ -1959,20 +1961,13 @@ class DataApi {
     respectMapping: boolean = false,
     channelIndex: number = 0,
   ): Promise<NumberLike> {
-    let zoomStep;
     const state = Store.getState();
-
-    if (_zoomStep != null) {
-      zoomStep = _zoomStep;
-    } else {
-      const layer = getLayerByName(state.dataset, layerName);
-      const magInfo = getMagInfo(layer.mags);
-      zoomStep = magInfo.getFinestMagIndex();
-    }
-
-    const cube = this.model.getCubeByLayerName(layerName);
-    additionalCoordinates = additionalCoordinates || state.flycam.additionalCoordinates;
-    const bucketAddress = cube.positionToZoomedAddress(position, additionalCoordinates, zoomStep);
+    const {
+      cube,
+      zoomStep,
+      bucketAddress,
+      additionalCoordinates: resolvedAdditionalCoordinates,
+    } = this.getBucketAddressOfPosition(layerName, position, _zoomStep, additionalCoordinates);
     await this.getLoadedBucket(layerName, bucketAddress);
 
     let mapping = null;
@@ -1990,12 +1985,95 @@ class DataApi {
     // Bucket has been loaded by now or was loaded already
     const dataValue = cube.getDataValue(
       position,
-      additionalCoordinates,
+      resolvedAdditionalCoordinates,
       mapping,
       zoomStep,
       channelIndex,
     );
     return dataValue;
+  }
+
+  /**
+   * Returns the unmapped segment id for a given segmentation layer, position and zoom level.
+   * The parameters behave like the ones of getDataValue.
+   *
+   * Unlike getDataValue, the returned id is the unmapped id even if an agglomerate mapping is
+   * applied by the server (e.g., outside of proofreading). In that case, the bucket is requested
+   * again without the mapping (and not cached), because the loaded buckets contain the mapped ids.
+   * Otherwise, the loaded buckets contain the unmapped ids and are used as in getDataValue.
+   *
+   * @example
+   * // Get the unmapped segment id even if an agglomerate mapping is active
+   * const segmentId = await api.data.getUnmappedDataValue("segmentation", position);
+   */
+  async getUnmappedDataValue(
+    layerName: string,
+    position: Vector3, // in layer space
+    _zoomStep: number | null | undefined = null,
+    additionalCoordinates: AdditionalCoordinate[] | null = null,
+    channelIndex: number = 0,
+  ): Promise<NumberLike> {
+    if (getBucketRetrievalSourceFn(layerName)(Store.getState())[0] !== "REQUESTED-WITH-MAPPING") {
+      return this.getDataValue(
+        layerName,
+        position,
+        _zoomStep,
+        additionalCoordinates,
+        false,
+        channelIndex,
+      );
+    }
+    const { cube, zoomStep, bucketAddress } = this.getBucketAddressOfPosition(
+      layerName,
+      position,
+      _zoomStep,
+      additionalCoordinates,
+    );
+    if (!cube.magInfo.hasIndex(zoomStep)) {
+      return 0;
+    }
+    const layerInfo = getLayerByName(Store.getState().dataset, layerName);
+    const [result] = await requestWithFallback(
+      layerInfo,
+      [bucketAddress],
+      getStoredAnnotationVersion(Store.getState()),
+      { applyServerMapping: false },
+    );
+    if (result.type === "failure") {
+      throw new Error(`Could not load the data of layer ${layerName} at position ${position}.`);
+    }
+    if (result.type === "empty") {
+      return 0;
+    }
+    const data = uint8ToTypedBuffer(result.data, layerInfo.elementClass);
+    return data[cube.getVoxelIndex(position.map(Math.floor) as Vector3, zoomStep, channelIndex)];
+  }
+
+  // Resolves the zoom step (defaulting to the finest mag) and the additional coordinates (defaulting
+  // to the current ones) and returns the address of the bucket that contains the position.
+  private getBucketAddressOfPosition(
+    layerName: string,
+    position: Vector3,
+    zoomStep: number | null | undefined,
+    additionalCoordinates: AdditionalCoordinate[] | null,
+  ) {
+    const state = Store.getState();
+    const resolvedZoomStep =
+      zoomStep ?? getMagInfo(getLayerByName(state.dataset, layerName).mags).getFinestMagIndex();
+    const resolvedAdditionalCoordinates =
+      additionalCoordinates || state.flycam.additionalCoordinates;
+    const cube = this.model.getCubeByLayerName(layerName);
+    const bucketAddress = cube.positionToZoomedAddress(
+      position,
+      resolvedAdditionalCoordinates,
+      resolvedZoomStep,
+    );
+    return {
+      cube,
+      zoomStep: resolvedZoomStep,
+      additionalCoordinates: resolvedAdditionalCoordinates,
+      bucketAddress,
+    };
   }
 
   /**
@@ -2453,8 +2531,13 @@ class DataApi {
     );
     if (saveMode === "partialUpdates") {
       // The voxels follow no viewport, so the runs keep the x order.
-      const updates = createPartialBucketUpdates(bucketDiffs, cube, volumeTracing.tracingId, 0);
-      if (updates.length > 0) Store.dispatch(pushSaveQueueTransaction(updates));
+      const transaction = createPartialBucketUpdatesTransaction(
+        bucketDiffs,
+        cube,
+        volumeTracing.tracingId,
+        0,
+      );
+      if (transaction != null) Store.dispatch(transaction);
     }
 
     Store.dispatch(

@@ -301,7 +301,7 @@ A sparse form (a short index list) would beat a 4 KB mask for buckets the stroke
 └──────────────┘
 ```
 
-The diagram above is the *data flow* — what a brush stroke passes through, in order. The one below is the *static structure* — every type in `viewer/model/volumetracing/core` (interfaces, plain records like `BucketDiff`, and real classes alike, all drawn as classes) and how they reference each other. `integration/` (the WK-specific adapters) and `not_yet_integrated/` are deliberately left out; it is thin glue over this structure, not part of it.
+The diagram above is the *data flow* — what a brush stroke passes through, in order. The one below is the *static structure* — every type in `viewer/model/volumetracing/core` (interfaces, plain records like `BucketDiff`, and real classes alike, all drawn as classes) and how they reference each other. `integration/` (the WK-specific adapters) and the test stand-ins are deliberately left out; they are thin glue over this structure, not part of it.
 
 Reading the arrows: a filled diamond (`*--`) is "owns/contains", a dashed arrow (`..>`) is "reads/calls", a solid arrow (`-->`) is "produces/returns", a hollow triangle (`<|--`) is "is a variant of", and a dashed hollow triangle (`..|>`) is "implements".
 
@@ -508,7 +508,7 @@ classDiagram
         +receiveData(address, backendData, version)
         +ensureLoaded(address) awaited bucket data
         +applyWrites(address, write)
-        +install(address, data)
+        +refoldFromJournal(address)
     }
     class FakeBackend {
         <<test double>>
@@ -519,39 +519,44 @@ classDiagram
     WorkingDataCube ..|> LoadingVoxelCube
     WorkingDataCube "1" *-- "*" CubeEntry : buckets
     WorkingDataCube ..> BackendLike : fetchBucket
-    WorkingDataCube ..> BucketJournal : setBase, foldOntoFetched
+    WorkingDataCube ..> VolumeJournal : ensureLog, recordOpenWrite, foldOntoFetched, rebuild
     FakeBackend ..|> BackendLike
 
-    %% ── BucketJournal (§5.7) ───────────────────────────────────────────
-    class BucketLogEntry {
-        +sequence : number
-        +transactionId : TransactionId
-        +runs : VoxelRun list
-        +skipped : boolean
-        +acknowledgedAtVersion : number, optional
+    %% ── VolumeJournal (§5.7) ────────────────────────────────────────────
+    class JournalEdit {
+        one transaction of the user, or one version of another user
+        +version : number, optional while unsaved
+        +transactionId : TransactionId, optional
+        +events : undo and redo markers
+        +isSkipped : boolean
+        +isSkippedOnServerAt(version) boolean
     }
     class BucketLog {
         +address : BucketAddress
         +base : version and data, optional
-        +entries : BucketLogEntry list, by sequence
+        +entries : edit and VoxelRun list, in the backend's order
+        +openWrite : BucketWrite, optional
+        +stale : boolean
     }
-    class BucketJournal {
+    class VolumeJournal {
         the truth; the array is a fold of it
-        +logFor(address) BucketLog
-        +setBase(address, data, version)
-        +append(diff)
+        +ensureLog(address, data, version)
+        +recordOpenWrite(address, write)
+        +commitOpenWrites(transactionId, bucketDiffs)
         +acknowledge(transactionId, version)
-        +foldOntoFetched(address, backendData, dataVersion) folded data
-        +rebuild(address) folded data
-        +undo(transactionId) affected BucketAddress list
-        +redo(transactionId) affected BucketAddress list
-        +unsavedBucketDiffs() BucketDiff list
+        +incorporate(address, version, runs)
+        +addUnsavedMarker(edits, skipped, markerTransactionId) affected BucketAddress list
+        +addIncorporatedMarker(markedVersion, markerVersion, skipped) affected BucketAddress list
+        +foldOntoFetched(address, data, version) FoldResult
+        +predatesSavedMarker(version) boolean
+        +rebuild(address, placeholder) folded data, optional
+        +trim(currentVersion)
     }
-    BucketLogEntry "1" *-- "*" VoxelRun : runs
-    BucketLog "1" *-- "*" BucketLogEntry : entries
-    BucketJournal "1" *-- "*" BucketLog : logs, by BucketKey
-    BucketJournal ..> TransactionDiff : append reads
-    BucketJournal --> BucketDiff : unsavedBucketDiffs produces
+    BucketLog "1" *-- "*" VoxelRun : entries' runs
+    BucketLog ..> JournalEdit : entries' edits
+    VolumeJournal "1" *-- "*" BucketLog : logs, by BucketKey
+    VolumeJournal "1" *-- "*" JournalEdit : edits, by transaction and version
+    VolumeJournal ..> BucketDiff : commitOpenWrites reads
 
     %% ── VolumeEditingSession — the orchestrator ─────────────────────────
     class VolumeEditingSession {
@@ -569,7 +574,7 @@ classDiagram
         +redoById(id)
     }
     VolumeEditingSession "1" *-- "1" WorkingDataCube : cube
-    VolumeEditingSession "1" *-- "1" BucketJournal : journal
+    VolumeEditingSession "1" *-- "1" VolumeJournal : journal
     VolumeEditingSession "1" *-- "1" MagList : mags
     VolumeEditingSession "1" o-- "0..1" VolumeTransaction : open stroke
     VolumeEditingSession ..> Rasterizer : begin/extendBrushStroke, applyMask
@@ -1104,7 +1109,7 @@ For a single client, folding everything would happen to be harmless: the entries
 
 This also means the fetch response must carry the version its data reflects, and `BucketLogEntry` gains an `acknowledgedAtVersion` — set when the save queue receives the ack, `null` while the entry is still unsaved (§5.7).
 
-**How today's implementation avoids the gate.** Volume bucket requests are pinned to the annotation version the client has, so fetched data never contains a write the client hasn't received, and the counterexample above cannot arise. Without a journal, a bucket that isn't loaded keeps its partial changes (`partialUpdateState.pendingChanges`): the user's local writes, others' incorporated updates, and the user's unsaved ones re-applied after them when rebasing. When its data arrives, all of them are folded on top, in that order, and then dropped. Some of them may already be contained in the data, which is harmless: the list holds every change since the bucket was created, in an order whose last copy of each write matches the backend's, so each voxel ends with the backend's last write to it. A bucket with unsaved partial updates is not evicted (§5.5's first constraint), as a new one would lack them. The version gate becomes necessary once data can be newer than the client's version, or once entries outlive the arrival of the data, as they do in the journal.
+**As implemented (live collaboration).** Volume bucket requests are pinned to the annotation version the client has, read when the request is sent, and the pull queue hands that version to the bucket with the response. The journal (`VolumeJournal`, §5.7) folds exactly the entries with a later version, and the user's unsaved ones, onto the data, which then becomes the bucket's base. The gate is needed because entries outlive the arrival of the data: they stay until they are beyond the undo horizon. A bucket with unsaved partial updates is not evicted (§5.5's first constraint), as a new one would lack them.
 
 ### 5.6 Diff types
 
@@ -1175,6 +1180,8 @@ function toRuns(write: BucketWrite): VoxelRun[] {
 No-op writes (`newValue === oldValue`, knowable for loaded buckets) are dropped before this step, so a stroke that repaints voxels already carrying the active segment ID produces no diff at all for those voxels.
 
 ### 5.7 `BucketJournal` — undo/redo and the per-bucket log
+
+> Implemented as `VolumeJournal` (`core/volume_journal.ts`), used in live collaboration (§7.7). It differs from the interfaces below in the details: entries belong to a `JournalEdit` (a transaction of the user, or a version of another user), which undo and redo mark with markers instead of a `skipped` flag, and its base is the backend's data at a version rather than a local checkpoint.
 
 Requirement: per-transaction undo that does not discard edits that happened afterwards — which rules out "restore the bucket snapshot from before the transaction".
 
@@ -1249,6 +1256,10 @@ They are never sent to the backend — the backend's version history already rec
 
 The UI-level undo stack is unchanged from a conventional editor: an ordered list of this client's `TransactionDiff`s, with `undo` targeting the newest non-skipped one. Only the *realization* of an undo differs.
 
+**In live collaboration** a bucket log holds more than this client's diffs. For a local fold to reproduce the backend's content, the log must contain every entry after its base, in the backend's order: other users' partial updates as they are incorporated during rebasing (they arrive with their runs), then this client's unsaved entries, which rebasing re-applies last. The "newest transaction touching a bucket" of the fast path is then the newest entry in that log, whoever wrote it.
+
+A local undo or redo is only possible while the bucket's base predates T. If the base already contains T — the bucket was fetched after T was saved, e.g. after an eviction, or first loaded after the stroke — T cannot be skipped out of it. Such buckets fall back to what live collaboration does today without a journal (§7.7): wait until the marker (§5.8) is saved, then fetch them again. The same holds for a peer applying another user's marker: if its logs hold the marked version's entries, it refolds locally; otherwise it refetches.
+
 ### 5.8 Save Queue / Backend Sync
 
 `TransactionDiff`s are queued and flushed with the same debounce-and-batch behaviour as today's push queue; what changes is the payload — a diff instead of a whole bucket.
@@ -1287,19 +1298,28 @@ interface UpdateBucketDiffAction {
 
 /**
  * Undo is transmitted as a marker, not as data. The backend already holds T's
- * diff and everything after it, so it can re-fold on its own.
+ * diff and everything after it, so it can re-fold on its own. As implemented
+ * (§7.7), a marker names the *version* T was saved at, not the transaction.
  */
-interface UndoTransactionAction {
-  name: "undoTransaction" | "redoTransaction";
-  value: { actionTracingId: string; transactionId: TransactionId };
+interface InvalidateUpdateActionsFromVersionAction {     // undo
+  name: "invalidateUpdateActionsFromVersion";
+  value: { actionTracingId: string; invalidatedVersion: number };
+}
+interface RevalidateUpdateActionsFromVersionAction {     // redo
+  name: "revalidateUpdateActionsFromVersion";
+  value: { actionTracingId: string; revalidatedVersion: number };
 }
 ```
+
+Versions are assigned by the save queue when it sends a batch, so an unsaved transaction has none yet. Today's live-collaboration undo therefore saves first and then reads the version the transaction got (§7.7). Planned instead: the queued marker refers to the transaction id, and the save queue resolves it to the version when it sends the batch, as it assigns versions there anyway, after any rebase. Undo then never waits for a save: it refolds locally (§5.7) and enqueues the marker behind the transaction.
+
+In the implementation, the diff action of this section is `updateBucketPartial` (field `voxelRunsBase64`), not `updateBucketDiff`.
 
 **Why undo is a marker and not a compensating diff.** The obvious alternative is to emit a normal forward transaction that restores the old values. It fails on two counts. It needs absolute prior values for every touched bucket — but undoing a mag-16 stroke means ~520 finest-mag buckets that were never loaded and for which the client has no baseline, so it would have to fetch them all just to describe the undo. And those restored values are arbitrary and multi-valued, which is the one thing that would force a multi-valued write set back into §4.
 
 A marker has neither problem: it is O(1) regardless of how many buckets T touched, and a collaborator receiving it performs the identical skip-and-refold, so client, peer and server stay in agreement by construction.
 
-The update stream stays append-only — an undo appends a marker, it does not rewrite history. "Version N" still means "fold the first N actions", with the fold honouring whatever skip markers appear among them. Redo appends a second marker; for a given transaction, the last marker wins.
+The update stream stays append-only — an undo appends a marker, it does not rewrite history. "Version N" still means "fold the first N actions", with the fold honouring whatever skip markers appear among them. Redo appends a second marker; for a given version, the last marker wins.
 
 Encoding notes:
 
@@ -1321,8 +1341,8 @@ What is left, once the size argument is discarded, is narrow but solid: runs are
 - **base64 is a transport artifact, not part of the format.** `runs` is a `Uint8Array` everywhere it is built, stored in the log, and applied. It becomes a string only at the JSON boundary, because the update stream is a heterogeneous array of JSON actions and JSON cannot carry binary. Apply it last, after compression, as `wkstore_adapter.ts` does today (LZ4 in a worker, then base64) — the 33% expansion then lands on an already-compressed payload rather than on the raw bytes. If the update stream ever moves to a binary framing (multipart, CBOR, protobuf), the base64 step disappears and nothing else about the format changes.
 - **One action per touched bucket; one versioned group per transaction.** This gives the backend (and later, other clients) the transaction boundary explicitly instead of making it infer grouping from timing.
 - **Ordering and idempotency.** Transactions are submitted in `sequence` order and are idempotent on retry, so a reconnect can safely resend the tail of the queue.
-- **Backend counterpart.** Two changes are needed. First, accept per-bucket diffs and fold them into the bucket's stored content rather than overwriting wholesale — that is what unlocks multi-user diff composition; without it, two users' concurrent edits to one bucket still resolve as last-writer-wins over the entire bucket. Second, retain the per-bucket diff log and support re-folding it with entries skipped, which is what `undoTransaction` requires. The backend still never resamples and needs no notion of the mag pyramid: diffs arrive for every mag and are applied verbatim to that mag (§5.4).
-- **The two horizons are coupled.** The backend's materialization/squashing point must stay at or behind the undo horizon. If T gets folded into a materialized base, it can no longer be skipped and becomes un-undoable. This is the same constraint as local checkpoints in §5.7 — one rule, enforced on both sides.
+- **Backend counterpart.** Two changes are needed. First, accept per-bucket diffs and fold them into the bucket's stored content rather than overwriting wholesale — that is what unlocks multi-user diff composition; without it, two users' concurrent edits to one bucket still resolve as last-writer-wins over the entire bucket. Second, retain the per-bucket diff log and support re-folding it with entries skipped, which is what the undo marker requires. The backend still never resamples and needs no notion of the mag pyramid: diffs arrive for every mag and are applied verbatim to that mag (§5.4).
+- **The two horizons are coupled.** Locally, a checkpoint must not fold in an entry that is still undoable (§5.7). The backend has no such constraint as implemented: materializations are versioned and never overwritten, so a refold backtracks to one that predates T (§7.5, §7.7). Its horizon is instead a limit on how far a marker may reach back, T − v ≤ 1000 versions, which bounds the refold's reads. Every saved transaction of every user counts. The frontend therefore offers undo only within that limit (with a margin, as others may save in between) and drops older entries.
 
 ### 5.9 Sequence: one brush stroke
 
@@ -1337,7 +1357,7 @@ sequenceDiagram
   participant R as Rasterizer
   participant C as WorkingDataCube
   participant P as MagPropagationService
-  participant L as BucketJournal
+  participant L as VolumeJournal
   participant S as SaveQueue
   participant K as Backend
 
@@ -1439,6 +1459,8 @@ The user paints stroke `T1` (segment 5) over a region, then stroke `T2` (segment
 
 The frontend design above implies a matching change in the tracingstore. This section covers what that is; it is deliberately less settled than §5, and the open items are called out as such.
 
+> **Status.** §7.2–§7.4 describe a green-field storage layout (option B) that has *not* been adopted. Today's tracingstore already gets cheap ingestion by storing `updateBucketPartial` runs in `annotationUpdates` and materializing lazily. Invalidation markers are built on that, as described in §7.7 (option A). §7.5's semantics and usable-base rule hold for both.
+
 ### 7.1 Two new update actions
 
 **`updateBucketPartial`** replaces `updateBucket` on the write path. It carries runs instead of a whole bucket:
@@ -1460,7 +1482,7 @@ case class UpdateBucketPartialVolumeAction(
 
 Note this breaks the length-based heuristic in `VolumeBucketCompression`, which today infers "already compressed" from `data.length != expectedUncompressedBucketSize`. A runs payload could coincidentally be bucket-sized. Whatever stores these needs an explicit marker rather than a length check.
 
-**`invalidateUpdateActionsFromVersion`** is the tombstone, and it is how undo (§5.8's `undoTransaction`) is realised server-side. This action invalidates **the update actions belonging to exactly one version** — read the name as "the update actions *originating from* version V", not "everything from V onwards".
+**`invalidateUpdateActionsFromVersion`** is the invalidation marker, and it is how undo (§5.8) is realised server-side. Its counterpart for redo is `revalidateUpdateActionsFromVersion` (§7.7). This action invalidates **the update actions belonging to exactly one version** — read the name as "the update actions *originating from* version V", not "everything from V onwards".
 
 ```scala
 case class InvalidateUpdateActionsFromVersionAction(
@@ -1472,7 +1494,7 @@ case class InvalidateUpdateActionsFromVersionAction(
 ) extends VolumeUpdateAction
 ```
 
-Single-version is the right granularity because it matches what undo means in §5.7: one transaction is skipped, everything around it still applies. Undoing several transactions appends several tombstones. It also keeps the frontend and backend models identical, so a peer replaying the stream reaches the same state by the same rule.
+Single-version is the right granularity because it matches what undo means in §5.7: one transaction is skipped, everything around it still applies. Undoing several transactions appends several invalidation markers. It also keeps the frontend and backend models identical, so a peer replaying the stream reaches the same state by the same rule.
 
 The stream stays **append-only**: an invalidation is appended, never a rewrite. What it does to materialized buckets that already folded the now-invalid actions is the subject of §7.5.
 
@@ -1484,13 +1506,13 @@ Three FossilDB collections, split by lifecycle:
 |---|---|---|---|
 | `volumeUpdateActions` | per bucket | the runs of one transaction | every version that touches the bucket |
 | `volumeData` | per bucket | full LZ4-compressed bucket | only at *materialized* versions |
-| `volumeTombstones` | per annotation | the invalidated version | only when a version is invalidated |
+| `volumeInvalidationMarkers` | per annotation | the invalidated version | only when a version is invalidated |
 
-The third is a **derived index**, not a new source of truth. The `invalidateUpdateActionsFromVersion` action itself lives in `annotationUpdates` alongside every other update action, exactly as today — that is where the annotation's history belongs. But §7.5 has to consult "which versions are invalidated as of X" on *every bucket read*, and answering that from `annotationUpdates` would mean fetching and JSON-parsing every version group up to X. A separate key — FossilDB-versioned at the version the tombstone was appended, holding the version it invalidates — turns that into one `GetMultipleVersions` returning a handful of entries, small enough to cache per annotation.
+The third is a **derived index**, not a new source of truth. The `invalidateUpdateActionsFromVersion` action itself lives in `annotationUpdates` alongside every other update action, exactly as today — that is where the annotation's history belongs. But §7.5 has to consult "which versions are invalidated as of X" on *every bucket read*, and answering that from `annotationUpdates` would mean fetching and JSON-parsing every version group up to X. A separate key — FossilDB-versioned at the version the invalidation marker was appended, holding the version it invalidates — turns that into one `GetMultipleVersions` returning a handful of entries, small enough to cache per annotation.
 
 It is keyed per annotation rather than per tracing because versions are annotation-scoped: `annotationUpdates` is keyed by annotation id, and every tracing's buckets are versioned in that same namespace.
 
-All three are versioned by FossilDB, and all three rely on the same primitive: `Get(key, version)` returns the newest entry at or below `version`, and `GetMultipleVersions(key, from, to)` returns a range. That is precisely "find the base, then the diffs since" — and, for tombstones, "every invalidation so far".
+All three are versioned by FossilDB, and all three rely on the same primitive: `Get(key, version)` returns the newest entry at or below `version`, and `GetMultipleVersions(key, from, to)` returns a range. That is precisely "find the base, then the diffs since" — and, for invalidation markers, "every invalidation so far".
 
 Splitting collections rather than key-prefixing matters for two reasons. The three have very different sizes and access patterns, and RocksDB keeps per-column-family memtables and block-cache accounting. And the existing code prefix-scans a tracing's buckets (`buildKeyPrefix(tracingId)`), so a non-bucket key sharing that prefix would pollute those scans. Note FossilDB fixes its collection list at startup (`-c skeletons,volumeData,…`), so adding collections is a deployment change, not just a code change.
 
@@ -1508,7 +1530,7 @@ Per `updateBucketPartial`, in the common case:
 2. Update the segment index (see §7.6 — today this dominates, and it is where the work should go).
 3. If the version is a materialization point, materialize (below). Otherwise nothing.
 
-`invalidateUpdateActionsFromVersion` appends its tombstone to `volumeTombstones`, in addition to landing in `annotationUpdates` like any other action. It writes nothing else — which materializations it invalidates is decided at read time, not at write time (§7.5).
+`invalidateUpdateActionsFromVersion` appends its invalidation marker to `volumeInvalidationMarkers`, in addition to landing in `annotationUpdates` like any other action. It writes nothing else — which materializations it invalidates is decided at read time, not at write time (§7.5).
 
 ### 7.4 Reading, and materialization
 
@@ -1516,7 +1538,7 @@ Reading bucket *B* at version *X*:
 
 1. `Get(volumeData, key(B), X)` → the newest materialized bucket at or below *X*, at some version *S*. Decompress it.
 2. `GetMultipleVersions(volumeUpdateActions, key(B), S+1, X)` → every action since.
-3. Drop actions covered by a tombstone, then fold the remaining runs onto the base.
+3. Drop actions covered by an invalidation marker, then fold the remaining runs onto the base.
 
 Materializing at version *X* is exactly the same procedure followed by an LZ4 compress and a `Put` into `volumeData`. It is not free — the benchmark above measures it at 25–52% of ingestion time (interval 10 to 50) when it runs synchronously every k-th version, which is the main argument for moving it off the write path.
 
@@ -1548,7 +1570,7 @@ The read cost therefore depends on how many *touched* versions lie between the b
 
 ### 7.5 Invalidation and the folding base
 
-§7.4 glossed over what a tombstone does to the materializations that precede it. Take bucket C, and suppose version 10 carries `invalidateUpdateActionsFromVersion(6)` — invalidating the update actions of version 6, and only those:
+§7.4 glossed over what an invalidation marker does to the materializations that precede it. Take bucket C, and suppose version 10 carries `invalidateUpdateActionsFromVersion(6)` — invalidating the update actions of version 6, and only those:
 
 ```
                                     version ───▶
@@ -1564,39 +1586,39 @@ The read cost therefore depends on how many *touched* versions lie between the b
 
 Note what is *not* invalidated: v8 and v9 still apply. Only one version is dropped, so the fold has a hole in it rather than a truncation.
 
-**The semantics that make this tractable.** A tombstone is itself a versioned entry in an append-only stream, so **a read at version X honours exactly the tombstones appended at or before X**. A read at v7 does not see the tombstone at v10, and therefore still yields the pre-undo content — which is what the version history UI asks for when it shows you v7. The v7 materialization is *not* wrong; it is the correct answer to a question nobody stopped asking.
+**The semantics that make this tractable.** An invalidation marker is itself a versioned entry in an append-only stream, so **a read at version X honours exactly the invalidation markers appended at or before X**. A read at v7 does not see the invalidation marker at v10, and therefore still yields the pre-undo content — which is what the version history UI asks for when it shows you v7. The v7 materialization is *not* wrong; it is the correct answer to a question nobody stopped asking.
 
-That is the argument against deleting it on invalidation. "Valid" and "usable as a folding base" are different properties, and the second depends on the *read* version: the same v7 entry is a fine base at X = 8 and unusable at X = 10. It therefore cannot be a flag stored on the materialization at all. Deleting would throw away correct, expensive-to-recompute data and break historical reads, to fix a problem that only exists for reads after the tombstone.
+That is the argument against deleting it on invalidation. "Valid" and "usable as a folding base" are different properties, and the second depends on the *read* version: the same v7 entry is a fine base at X = 8 and unusable at X = 10. It therefore cannot be a flag stored on the materialization at all. Deleting would throw away correct, expensive-to-recompute data and break historical reads, to fix a problem that only exists for reads after the invalidation marker.
 
-**The rule.** Let `inv(X)` be the set of versions invalidated by tombstones appended at or before X. A materialization at version *S* is a usable base for a read at *X* iff every version it folded is still valid at *X* — equivalently, iff no tombstone appended in *(S, X]* names a version at or before *S*:
+**The rule.** Let `inv(X)` be the set of versions invalidated by invalidation markers appended at or before X. A materialization at version *S* is a usable base for a read at *X* iff every version it folded is still valid at *X* — equivalently, iff no invalidation marker appended in *(S, X]* names a version at or before *S*:
 
 ```
-usable(S, X)  ⟺  ∄ t ∈ tombstones :  S < t.version ≤ X  ∧  t.invalidatedVersion ≤ S
+usable(S, X)  ⟺  ∄ t ∈ markers :  S < t.version ≤ X  ∧  t.invalidatedVersion ≤ S
 ```
 
-Tombstones appended at or before *S* are already reflected in it, which is why the range starts at *S*.
+Invalidation markers appended at or before *S* are already reflected in it, which is why the range starts at *S*.
 
 **The algorithm**, replacing step 1 of §7.4:
 
 ```
 read(bucket, X):
-  tombs = GetMultipleVersions(volumeTombstones, annotationId, 0, X)   // cached
-  inv   = { t.invalidatedVersion : t ∈ tombs }
-  S     = newest materialization ≤ X
-  while S exists and ∃ t ∈ tombs with S < t.version ≤ X and t.invalidatedVersion ≤ S:
+  markers = GetMultipleVersions(volumeInvalidationMarkers, annotationId, 0, X)   // cached
+  inv     = { t.invalidatedVersion : t ∈ markers }
+  S       = newest materialization ≤ X
+  while S exists and ∃ t ∈ markers with S < t.version ≤ X and t.invalidatedVersion ≤ S:
       S = newest materialization < S           // backtrack
   base    = materialization at S, or an empty bucket if none survives
   actions = GetMultipleVersions(volumeUpdateActions, key(bucket), S+1, X)
   fold    every action whose version ∉ inv
 ```
 
-For bucket C at X = 10: the newest materialization is v7, but the tombstone at v10 names v6 ≤ 7, so v7 is rejected and we backtrack to v1. No tombstone names a version ≤ 1, so v1 is the base. Fold v3, v4, v5, **skip v6**, then fold v8 and v9.
+For bucket C at X = 10: the newest materialization is v7, but the invalidation marker at v10 names v6 ≤ 7, so v7 is rejected and we backtrack to v1. No invalidation marker names a version ≤ 1, so v1 is the base. Fold v3, v4, v5, **skip v6**, then fold v8 and v9.
 
-**Tombstones live in `volumeTombstones` (§7.2), keyed per annotation** — not in each bucket's stream. An invalidation is a property of the annotation, and duplicating it per bucket would mean writing to buckets the transaction never touched. It also keeps the algorithm cheap: `GetMultipleVersions(volumeTombstones, annotationId, 0, X)` returns the whole tombstone list in one call, so the base is decided before any action is fetched. If tombstones lived in the bucket streams you would have to load every action just to discover which ones to drop.
+**Invalidation markers live in `volumeInvalidationMarkers` (§7.2), keyed per annotation** — not in each bucket's stream. An invalidation is a property of the annotation, and duplicating it per bucket would mean writing to buckets the transaction never touched. It also keeps the algorithm cheap: `GetMultipleVersions(volumeInvalidationMarkers, annotationId, 0, X)` returns the whole invalidation marker list in one call, so the base is decided before any action is fetched. If invalidation markers lived in the bucket streams you would have to load every action just to discover which ones to drop.
 
-**Backtracking is the cost, and it is unbounded** — in the worst case a read after an invalidation walks back to version 0. The mitigation is to materialize eagerly straight after applying a tombstone, so the expensive fold is paid once by the invalidating transaction rather than repeatedly by every subsequent reader. That makes invalidation the one case where synchronous materialization is clearly worth it, whatever policy §7.2 settles on for the ordinary path.
+**Backtracking is the cost, and it is unbounded** — in the worst case a read after an invalidation walks back to version 0. The mitigation is to materialize eagerly straight after applying an invalidation marker, so the expensive fold is paid once by the invalidating transaction rather than repeatedly by every subsequent reader. That makes invalidation the one case where synchronous materialization is clearly worth it, whatever policy §7.2 settles on for the ordinary path.
 
-**Redo** is the inverse and needs a decision: either append a re-validating action, or treat a tombstone as itself invalidatable by a later tombstone naming *its* version. The second is more uniform — everything is an action, and undo-of-undo is just another tombstone — but it makes `inv(X)` a fold over the tombstone list rather than a set union, since a tombstone may itself be invalid. Unresolved (§10).
+**Redo** is the inverse. Decided: a re-validating action, `revalidateUpdateActionsFromVersion` (§7.7). For a version, the last marker at or before X wins, so `inv(X)` becomes the set of versions whose last marker at or before X is an invalidation, and the usable-base rule applies to markers of both kinds. The rejected alternative — an invalidation marker naming another invalidation marker's version — would make `inv(X)` a fold over invalidation markers that may themselves be invalid.
 
 ### 7.6 Performance: the segment index is the real bottleneck
 
@@ -1632,11 +1654,51 @@ The resulting error is one-sided and benign: the index becomes an **over-approxi
 
 That turns the current bottleneck into an append of one `(segmentId, bucket)` pair per action. Whether the over-approximation is acceptable for every consumer of the index is the thing to check before building it (§10).
 
+### 7.7 As implemented: invalidation markers on today's storage (option A)
+
+There are no new collections. `invalidateUpdateActionsFromVersion` (`InvalidateUpdateActionsFromVersionVolumeAction`) lives only in `annotationUpdates`, and it is applied when the annotation is materialized at its version T. It is an `ApplyImmediatelyUpdateAction`, so the undoing save pays for it. After that, the read path is unchanged: `Get(volumeData, b, X)`.
+
+**Validation on save** (`InvalidationRefoldPlanner.validate`, called from `AnnotationTransactionService.handleUpdateGroup` before the `put`). An invalid invalidation marker in `annotationUpdates` would make every later materialization fail, so the following are rejected:
+- v ≥ T, T − v > 1000, or v < `earliestAccessibleVersion`.
+- No `updateBucketPartial` for the tracing in v, or v contains a marker (invalidation or revalidation marker) itself.
+- T has no `authorId` (the controller checks it against the requesting user), or v was authored by a different user. Versions without an author, from older clients, may be undone by anyone.
+- The layer is temporary, does not exist at T − 1, has an editable mapping, or was deleted or got an editable mapping in (v, T).
+- For an invalidation marker, v is already invalidated; for a revalidation marker, v is not invalidated. A revert or reset lies in (v, T), or an eager `updateBucket` on an affected bucket lies in (v, T).
+
+The validation reads the groups [v, T) once, in batches of 1000, and materializes the annotation at T − 1 to check the layer. The immediate apply needs that materialization anyway.
+
+Invalidation markers may share their version with other lazy actions, including other invalidation markers. A refold replays the actions of group T that precede the invalidation marker. Actions after it are applied on top, as usual.
+
+**Base selection uses annotation materializations too.** Materializing the annotation at M (◆) writes every bucket's content at M at or before M. So bucket b's state at a point P is that of S_b = max(newest ▣_b ≤ P, newest ◆ ≤ P), and the content is `Get(b, P)`. Starting at P = v − 1 bounds the replay range by "last materialization before v", not by "last time b changed", which may be thousands of versions back. Backtracking then follows §7.5: while an invalidation marker in (S_b, T] names a version w ≤ S_b that touched b, retry at P = w − 1.
+
+**Refold** (`InvalidationRefoldService`, `VolumeBucketBuffer.refold`): replay b's `updateBucketPartial` actions from (S_b, T), skipping every version invalidated in (S_b, T]. `deleteSegmentData` is also replayed, as it is a pure function of the content. The result goes through the bucket buffer, so it is flushed at the batch's target version, and the segment index diff stays exact (Q11). Reverts and eager updates of b in the replay range are refused, but validation keeps them out.
+
+The pure parts (base usability, replay list, validation) are in `InvalidationRefoldPlanner`. They are unit-tested in `InvalidationRefoldPlannerUnitTestSuite`, including a check of every choice of materialized versions against the definition of `content(b, X)`. Option B could reuse them.
+
+In the frontend, the version history labels an invalidation marker as "Undid the segmentation changes of version v", and a revalidation as "Redid …" (Q10). The invalidated version is not greyed out.
+
+**Frontend undo/redo in live collaboration** (`undo_saga.ts`, `core/volume_journal.ts`). It runs on the journal (§5.7), not on bucket snapshots:
+- **Journal.** Each segmentation cube has a `VolumeJournal` with one log per bucket: a base (the backend's content at a version) and the entries since, in the backend's order. Entries are the user's committed edits (keyed by their save queue transaction until saved, by version after), other users' partial updates incorporated during rebasing, and the user's unsaved edits last. The stroke in progress is the log's open write. A log starts with the bucket's first change (its current data becomes the base), or with fetched data. Entries beyond the backend's horizon (1000 versions) are folded into the base, in order, and logs left without entries are dropped, which frees their base. That horizon only limits new markers, though: entries are kept while an unsaved marker of their edit may still be rejected, and while their bucket's data is still to be fetched, or being fetched again, as the response may predate them. A whole-bucket change (outside of live collaboration) bypasses the journal, so it drops the bucket's log once the bucket has its backend data. A transaction split into several save requests counts as saved only with its last group, as the tracingstore stores it only then. Until then, buckets are read at the version before it. It replaces `partialUpdateState.pendingChanges`.
+- **Validity.** Each edit carries its markers: the user's own (unsaved until the save queue reports their version) and others' (at their versions). An edit is skipped locally if its last marker undoes it. A fold onto fetched data at version V compares, for each entry V contains, the state the backend had at V with the local one. If they differ, the data can't be fixed from its base, and the bucket is fetched again: right away for others' markers, after the user's marker is saved otherwise.
+- **Recording.** The undo saga records the save queue transactions with `updateBucketPartial` actions of each volume operation (one per tool invocation, ended by `FINISH_ANNOTATION_STROKE`), with the buckets they address. Each transaction is one version (Q3). The save queue reports the versions (`NOTIFY_ABOUT_SAVED_TRANSACTIONS`) and keeps the last 1000 in the store (`save.versionByTransactionId`).
+- **Undo** doesn't wait for the backend. It adds an unsaved marker to the edit's journal entries, refolds the buckets whose logs have them, and enqueues one invalidation marker per version. For an edit that isn't saved yet, the invalidation marker refers to its transaction (`markedTransactionId`), which the save queue resolves to the version when sending (Q9). Once the invalidation marker is saved, the buckets the journal couldn't refold are fetched again: those whose logs lack the edit's entries (e.g., fetched after the edit was saved), and those whose fetched data disagreed. Redo does the same with revalidations. Edits that are too far back (Q5) or of a layer with an editable mapping are dropped from the stack with a warning. The distance check uses the known annotation version, so if newer versions weren't checked for in the last 2 minutes (e.g., in a throttled background tab), the annotation is synced first.
+- Only volume edits are undoable in live collaboration. The segment list is not restored, as a snapshot would revert others' changes, too. Other kinds of changes (skeleton, bounding boxes, segment list) are not put on the undo stack there.
+- **Peers.** Others' partial updates are recorded in the journal and applied by refolding the touched buckets once all missing versions are incorporated, which keeps the user's unsaved edits on top. The user's own unsaved updates, re-applied during rebasing, are skipped: the journal has them. Another user's marker refolds the buckets whose logs have the marked version's entries. Only if some loaded bucket's data (or base) is as new as the marked version, without an entry of it, does the peer read the version's group (Q8) to find out whether it touched them, and fetches those again. Requests in flight are aborted, as they may predate the marker.
+
+Redo is `revalidateUpdateActionsFromVersion` (`RevalidateUpdateActionsFromVersionVolumeAction`, Q2). Both actions are markers for one version, and for a version the last marker at or before X wins: inv(X) is the set of versions whose last marker at or before X is an invalidation. A revalidation marker is applied exactly like an invalidation marker, with the same base selection (any marker in (S_b, T] naming a version w ≤ S_b that touched b forces a backtrack) and the same refold. Validation is shared, except that a version may only be invalidated while it is valid and revalidated while it is invalidated. As one batch may now contain identical markers (undo, redo, undo), each marker is located after the last one applied with the same bucket buffer.
+
+Decided for now: invalidation markers carry no affected bucket positions (Q8). Peers read group v or refold locally.
+
+**Rejected markers.** The save queue sends a transaction of markers in a request of its own. If the server rejects it as invalid (422, before storing it), retrying won't help, so the transaction is dropped from the queue instead of being retried forever, and the undo saga is told (`NOTIFY_ABOUT_REJECTED_TRANSACTIONS`). It drops the undo entry with a warning, and the journal removes the marker and refolds the affected buckets. Other failures are retried as usual: the server answers those with 400 (e.g., if its storage is unavailable), which says nothing about the marker, and may even happen after the marker was stored.
+
+Not done yet:
+- The buckets an invalidation marker re-folds don't count toward the 4096-actions-per-batch cap in `UpdateGroupHandling`, because counting them needs group v.
+
 ---
 
 ## 8. Toward Collaborative Editing
 
-Not implemented here, but the shape is deliberately compatible:
+Partially implemented: live collaboration saves volume edits as diffs (`updateBucketPartial`), totally ordered by server-assigned versions (the save queue rebases unsaved transactions onto others' versions before sending), and undo/redo travels as markers (§7.7). The journal is not on the live path yet (§12). The shape this section describes:
 
 - Diffs, not snapshots, are the unit of truth, so a remote peer's diff and a local one are the same object.
 - The per-bucket ordered log with last-write-wins folding is already the merge structure. A remote `TransactionDiff` is handled exactly like an undo replay: insert its entries at the right sequence position in the affected bucket logs and re-fold.
@@ -1674,7 +1736,8 @@ Not implemented here, but the shape is deliberately compatible:
 - **Checkpoint interval *k*.** Too small → memory and storage overhead; too large → slow replay and slow eviction. Start around 20–50 entries per bucket and tune empirically. Interacts with the undo horizon.
 - **Where does the rasterizer run?** It is a pure function of `(intent, context, reader)`, which makes it a good Web Worker candidate for large strokes. Not needed for correctness; the blocker is giving a worker a cheap read view of loaded buckets (`SharedArrayBuffer`, probably).
 - **Coarse mags diverge from re-downsampling the finest mag, permanently.** Not drift between client and server, and not drift between collaborators: every party folds the same ordered per-mag diffs, so everyone agrees (§5.4). But because written-value-wins is order-dependent, the stored coarse mags are a function of *how* a region was edited, and no later pass can reconstruct them from the finest mag. Principle 2 accepts this. If it stops being acceptable, the answer is a background re-derivation job on a schedule — which would first have to settle what "correct" means at coarse mags, a question this doc does not answer. Adopting a data-derivable rule instead would re-couple propagation to bucket loading and reintroduce multi-valued write sets; see §5.4.
-- **How is redo expressed (§7.5)?** Either a re-validating action, or a tombstone that names another tombstone's version. The second is more uniform but makes the invalidated-version set a fold over the tombstone list rather than a plain union, since a tombstone may itself have been invalidated. The choice also decides whether undo/redo cycles grow the stream without bound.
+- **Affected buckets of a marker (Q8).** Markers carry no bucket positions, so a peer without the marked version in its logs reads that version's whole group, runs included, to learn which buckets to refetch. Enriching the stored marker with the positions would avoid the request. Less pressing once peers refold from their journal.
+- **Is 1000 versions enough (§5.8)?** The backend's undo horizon counts every saved transaction of every user. How quickly a busy session uses it up is unmeasured. The same horizon bounds the journal's memory: a base copy per bucket touched (by anyone) within it.
 - **Is an over-approximating segment index acceptable to every consumer (§7.6)?** Skipping removal detection turns the current bottleneck into a single append, at the cost of an index that sometimes claims a segment is in a bucket it has left. Consumers must already tolerate a fetched bucket not containing the wanted segment, but that should be verified against each one — mesh generation, statistics aggregation, and the segment list — rather than assumed.
 - **Materialization policy (§7.2).** Every k-th version is simplest but wrong-shaped: version numbers are global while bucket streams are sparse, so it materializes untouched buckets repeatedly and under-materializes hot ones. Keying on per-bucket action count is the obvious fix; ad-hoc-on-read and a background service are the other candidates.
 - **Undo across a reload.** The log is currently in-memory. Persisting it (IndexedDB) would let undo survive a refresh, but raises the question of what "undo" means once the backend has already accepted the transaction. Probably out of scope, but worth deciding explicitly rather than by omission.
@@ -1766,9 +1829,10 @@ Nothing below revises the design. This section records where the code currently 
 | `VolumeTransaction`, `BucketWriter` | 5.2 | `core/volume_transaction.ts` | minus the before-images, see §12.2 |
 | Mag propagation | 5.4 | `core/mag_propagation.ts` | upsample (step A) and downsample (step B) |
 | Diff types and run encoding | 5.6 | `core/bucket_diff.ts` | `encodeBucketDiff` (format §11.2) feeds `updateBucketPartial`; `decodeBucketDiff` is the reference decoder for tests |
-| `WorkingDataCube` | 5.5 | `not_yet_integrated/working_data_cube.ts` | production goes through `WkDataCubeAdapter` over the real `DataCube` instead |
-| `BucketJournal` | 5.7 | `not_yet_integrated/bucket_journal.ts` | nothing in `viewer/` appends to it yet |
-| `VolumeEditingSession` | 5 | `not_yet_integrated/volume_editing_session.ts` | the app opens transactions from the sagas instead |
+| `WorkingDataCube` | 5.5 | `test/model/volumetracing/core/working_data_cube.ts` | test stand-in; production goes through `WkDataCubeAdapter` over the real `DataCube` instead |
+| `VolumeJournal` | 5.5, 5.7 | `core/volume_journal.ts` | live collaboration only; base + entries per bucket, markers per edit, horizon of 1000 versions (§7.7) |
+| `VolumeEditingSession` | 5 | `test/model/volumetracing/core/volume_editing_session.ts` | test stand-in; the app opens transactions from the sagas instead |
+| Undo/redo as markers, in live collaboration | 5.8, 7.7 | `sagas/undo_saga.ts`, `VolumeJournal` | refolds locally and enqueues the marker; refetches only what the journal can't refold; peers refold too |
 | Integration glue | — | `integration/` | `WkDataCubeAdapter`, `WkLoadingCubeAdapter`, `BrushDriver`, `runFloodFill`, `runMaskEdit`, `runVoxelsEdit` |
 
 Every volume tool now labels through the new code: brushing in `volumetracing_saga.tsx`, flood fill in `floodfill_saga.tsx`, volume interpolation in `volume_interpolation_saga.ts` (all interpolated slices as one `MaskShape` in a single transaction), the trace tools and quick select via `labelWithVoxelBuffer2D` in `sagas/volume/helpers.ts`, and `api.data.labelVoxels` via `runVoxelsEdit`. The old paths are gone: the `VoxelBuffer2D` brush branch, `DataCube.floodFill`, and the per-mag sampling of `volume_annotation_sampling.ts`. The trace tools and quick select still use the section labeler to compute their 2D region, which becomes a `MaskShape`. The brush uses it only to compute its auto-fill, which joins the stroke's transaction as a `MaskShape`, so that stroke and fill are propagated and saved as one. Writes land in real buckets; nothing else about the existing pipeline changes.
@@ -1776,10 +1840,10 @@ Every volume tool now labels through the new code: brushing in `volumetracing_sa
 ### 12.2 Skipped, and why
 
 - **Before-images** (`beforeAccumulating`, `beforeCommitted` — §5.2, §5.6). Both exist to make `abort()` and single-step undo cheap, and neither pays off until undo runs on the journal. Carrying them now would only enlarge the diff against `master` for no behaviour change, so `abort()` currently just drops the write set and leaves the live-feedback writes in the buckets.
-- **Journal-backed undo/redo** (§5.7). The app still uses the existing bucket-snapshot undo stack. The journal is implemented and tested against its own unit tests, but is not on the live path, so the fold-from-base semantics are unexercised in the app. Two pieces of §5.7/§5.8 are missing inside it, both of which step 2 below has to supply:
-  - **The undo horizon is not enforced.** §5.8's rule — the materialization point must stay at or behind the undo horizon — has no counterpart in `setBase`, which advances the base to whatever version was fetched. Since a fold only ever *adds* runs, a transaction that has been folded into the base can no longer be skipped out of it. `rebuild()` throws rather than returning stale content when it detects this, but the invariant that would prevent it needs the `undoTransaction` marker and the re-fetch path, neither of which exists yet.
-  - **No local checkpoints.** §5.7 folds undo from a local checkpoint and a bucket load from fetched backend data; the implementation has a single `base` field serving both. Checkpoints only bound replay length, so this is not a correctness gap on its own — but they carry the same horizon rule, and the two roles should be separate fields once undo is real.
-- **Save queue and backend sync** (§5.8), and the backend changes in §7. Volume edits still travel as today's update actions.
+- **Journal-backed undo/redo outside live collaboration** (§5.7). There, the app still uses the bucket-snapshot undo stack. In live collaboration it runs on `VolumeJournal` (§7.7), which differs from §5.7 in two ways:
+  - **No local checkpoints.** The base is the backend's content at some version and serves both bucket load and undo. A transaction folded into it (because the bucket was fetched after the transaction was saved) can't be undone locally; the bucket is fetched again once the marker is saved instead (§5.7).
+  - **No `beforeCommitted` fast path.** Undo refolds from the base, which costs a copy of the base per touched bucket, held while the log has entries.
+- **Save queue and backend sync** (§5.8). Of the backend changes in §7, `updateBucketPartial` and the invalidation marker `invalidateUpdateActionsFromVersion` exist in the tracingstore (§7.7). The frontend sends invalidation and revalidation markers for undo/redo in live collaboration (§7.7).
 - **Visibility-driven materialization** (§1.1, "materialization on write becomes optional"). `WkDataCubeAdapter` still calls `getOrCreateBucket` for every written address, so a coarse-mag stroke instantiates every finer bucket it implies. This is the largest single deviation from the design, and it is exactly the cost §5.4 argues has to be avoided.
 - **Rasterizing off the main thread** (§10).
 
@@ -1788,11 +1852,13 @@ Every volume tool now labels through the new code: brushing in `volumetracing_sa
 Ordered so that each step is independently reviewable, and so that the frontend can get as far as possible before the backend contract has to be agreed.
 
 1. **Land the MVP.** Brush and flood fill run on the new code; the old implementations of both are deleted rather than kept behind a toggle, so there is one path to reason about and no dead branch to keep compiling.
-2. **Journal on the live path.** Append committed `TransactionDiff`s to a `BucketJournal`, and fold it onto arriving bucket data (§5.5). No user-visible change, but it is the prerequisite for steps 3 and 4 — and the point at which the journal's known gaps (folding after an acknowledged entry; `unsavedBucketDiffs()` merging runs that carry different values) have to be closed.
-3. **Undo/redo on the journal** (§5.7), replacing the snapshot stack. Reintroduce `beforeCommitted` here; this is the step where it earns its keep.
-4. **Save queue** (§5.8) — emit the two new update actions of §7.1 instead of today's. This is the hard boundary: it needs the backend side designed and built in parallel.
+2. **Journal on the live path.** Done for live collaboration (§7.7). Append committed `TransactionDiff`s to a `BucketJournal`, and in live collaboration also the partial updates incorporated during rebasing, in the backend's order (§5.7). Fold it onto arriving bucket data (§5.5). No user-visible change, but it is the prerequisite for steps 3 and 4 — and the point at which the journal's known gaps (folding after an acknowledged entry; `unsavedBucketDiffs()` merging runs that carry different values) have to be closed.
+3. **Undo/redo on the journal** (§5.7), in live collaboration first. Done there (§7.7), without `beforeCommitted`. Undo refolds locally and enqueues the marker, which refers to the transaction and is resolved to a version when sent (§5.8), so it no longer waits for saves. Buckets whose base already contains the transaction refetch after the marker is saved, as today. Peers refold from their journal when they hold the marked version's entries. Reintroduce `beforeCommitted` here; this is the step where it earns its keep.
+4. **Save queue** (§5.8) — emit the update actions of §7.1 instead of today's. Done in live collaboration: `updateBucketPartial` and both markers (§7.7). Outside live collaboration, edits are still saved as whole buckets (`updateBucket`) and undone with snapshots. Switching that mode over removes `updateBucket`, the `TemporalBucketManager` and bucket snapshots, but must keep undo free of network waits and working offline: buckets touched by an entry within the undo horizon keep their log (or a checkpoint) past eviction (§5.5). Planned after live-collaboration undo has proven itself in production.
 5. **Visibility-driven materialization** (§1.1), which is what makes coarse-mag editing viable within the memory budget of §5.4.
 6. **Remaining tools onto the intent pipeline**, starting with quick select (it already produces something mask-shaped), then interpolation and the trace tools. Done.
 7. **Delete the remaining old paths** as the tools above move over. Done.
 
 Steps 1–3 are frontend-only. Everything from step 4 on is a joint change.
+
+**Rollout.** Steps 2 and 3 land as a PR stacked on the invalidation marker PRs. That stack is reviewed and merged together, so that collaborative volume annotation, with undo, can be enabled in production. The rest of step 4 follows once it has proven itself there.

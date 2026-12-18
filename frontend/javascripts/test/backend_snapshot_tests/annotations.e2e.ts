@@ -1,5 +1,6 @@
 // biome-ignore assist/source/organizeImports: test setup and mocking needs to be loaded first
 import {
+  idUserA,
   replaceVolatileValues,
   resetDatabase,
   setUserAuthToken,
@@ -9,9 +10,11 @@ import {
 import {
   createExplorational,
   editAnnotation,
+  editLockedState,
   finishAllAnnotations,
   finishAnnotation,
   getAnnotationProto,
+  getCompactAnnotationsForUser,
   getReadableAnnotations,
   getTracingsForAnnotation,
   getUnversionedAnnotationInformation,
@@ -77,6 +80,46 @@ describe("Annotation API (E2E)", () => {
     expect(replaceVolatileValues(annotations)).toMatchSnapshot();
   });
 
+  it("getReadableAnnotations() returns an empty page after the last one", async () => {
+    expect(await getReadableAnnotations(false, 1)).toEqual([]);
+  });
+
+  it("getCompactAnnotationsForUser()", async () => {
+    const annotations = await getCompactAnnotationsForUser(idUserA, false, 0);
+    expect(annotations.length).toBeGreaterThan(0);
+    expect(annotations.every((annotation) => annotation.owner?.id === idUserA)).toBe(true);
+    expect(replaceVolatileValues(annotations)).toMatchSnapshot();
+
+    expect(await getCompactAnnotationsForUser(idUserA, false, 1)).toEqual([]);
+  });
+
+  it("archiving and reopening moves an annotation between the annotation lists", async () => {
+    const annotationId = "68135c192faeb34c0081c05d";
+    const getListedIds = async (isFinished: boolean) => {
+      const lists = await Promise.all([
+        getReadableAnnotations(isFinished, 0),
+        getCompactAnnotationsForUser(idUserA, isFinished, 0),
+      ]);
+      return lists.map((annotations) => annotations.map(({ id }) => id));
+    };
+    const activeIds = await getListedIds(false);
+    expect(activeIds).toEqual([
+      expect.arrayContaining([annotationId]),
+      expect.arrayContaining([annotationId]),
+    ]);
+    expect(await getListedIds(true)).toEqual([[], []]);
+
+    await finishAnnotation(annotationId, APIAnnotationTypeEnum.Explorational);
+    expect(await getListedIds(true)).toEqual([[annotationId], [annotationId]]);
+    expect(await getListedIds(false)).toEqual(
+      activeIds.map((ids) => ids.filter((id) => id !== annotationId)),
+    );
+
+    await reOpenAnnotation(annotationId, APIAnnotationTypeEnum.Explorational);
+    expect(await getListedIds(true)).toEqual([[], []]);
+    expect(await getListedIds(false)).toEqual(activeIds);
+  });
+
   it("finishAnnotation() and reOpenAnnotation() for task", async () => {
     const annotationId = "78135c192faeb34c0081c05d";
     const finishedAnnotation = await finishAnnotation(annotationId, APIAnnotationTypeEnum.Task);
@@ -131,6 +174,39 @@ describe("Annotation API (E2E)", () => {
     await editAnnotation(annotationId, APIAnnotationTypeEnum.Explorational, {
       visibility,
     });
+  });
+
+  it("editAnnotation() replaces the tags", async () => {
+    const annotationId = "68135c192faeb34c0081c05d";
+    // The backend adds the dataset name to the tags of every annotation.
+    const datasetTag = "2012-06-28_Cortex";
+    const editTags = async (tags: string[]) => {
+      unwrapOrThrow(
+        await editAnnotation(annotationId, APIAnnotationTypeEnum.Explorational, { tags }),
+      );
+      const annotations = await getReadableAnnotations(false, 0);
+      return new Set(annotations.find(({ id }) => id === annotationId)?.tags);
+    };
+
+    expect(await editTags(["tag a", "tag b"])).toEqual(new Set(["tag a", "tag b", datasetTag]));
+    expect(await editTags(["tag b"])).toEqual(new Set(["tag b", datasetTag]));
+    expect(await editTags([])).toEqual(new Set([datasetTag]));
+  });
+
+  it("editLockedState()", async () => {
+    const annotationId = "68135c192faeb34c0081c05d";
+    for (const isLocked of [true, false]) {
+      const annotation = await editLockedState(
+        annotationId,
+        APIAnnotationTypeEnum.Explorational,
+        isLocked,
+      );
+      expect(annotation.id).toBe(annotationId);
+      expect(annotation.isLockedByOwner).toBe(isLocked);
+
+      const annotations = await getReadableAnnotations(false, 0);
+      expect(annotations.find(({ id }) => id === annotationId)?.isLockedByOwner).toBe(isLocked);
+    }
   });
 
   it("finishAllAnnotations()", async () => {

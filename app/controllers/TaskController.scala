@@ -160,7 +160,7 @@ class TaskController @Inject() (
         volumeBases
       )
       result <- taskCreationService.createTasks(fullParamsWithTracings, taskType, request.identity)
-    } yield Ok(Json.toJson(result))
+    } yield Ok(Json.toJson(result.copy(warnings = extractedFiles.missingVolumeDataWarnings ++ result.warnings)))
   }
 
   def update(taskId: ObjectId): Action[TaskParameters] =

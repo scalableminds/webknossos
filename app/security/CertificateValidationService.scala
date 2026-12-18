@@ -14,6 +14,7 @@ import javax.inject.Inject
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.DurationInt
 import scala.util.Properties
+import scala.util.control.NonFatal
 
 class CertificateValidationService @Inject() (implicit ec: ExecutionContext) extends LazyLogging {
 
@@ -32,7 +33,7 @@ class CertificateValidationService @Inject() (implicit ec: ExecutionContext) ext
       val keySpec = new X509EncodedKeySpec(decodedKey)
       Full(KeyFactory.getInstance("EC").generatePublic(keySpec))
     } catch {
-      case _: Throwable =>
+      case NonFatal(_) =>
         val message = s"Could not deserialize public key from PEM string: $pem"
         logger.error(message)
         Failure(message)

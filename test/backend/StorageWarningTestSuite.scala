@@ -3,7 +3,7 @@ package backend
 import models.storage.StorageWarningService.{
   crossedThresholdsPercent,
   isExceeded,
-  rearmedThresholdsPercent,
+  thresholdsBelowRearmLevelPercent,
   usagePercent
 }
 import org.scalatest.wordspec.AsyncWordSpec
@@ -43,18 +43,18 @@ class StorageWarningTestSuite extends AsyncWordSpec {
     }
   }
 
-  "rearmedThresholdsPercent" should {
+  "thresholdsBelowRearmLevelPercent" should {
     // Without a margin, usage hovering around a threshold would trigger a new mail on every storage scan.
     "keep thresholds armed while the usage is only slightly below them" in {
-      assert(rearmedThresholdsPercent(86, thresholdsPercent) == List(100))
-      assert(rearmedThresholdsPercent(96, thresholdsPercent).isEmpty)
+      assert(thresholdsBelowRearmLevelPercent(86, thresholdsPercent) == List(100))
+      assert(thresholdsBelowRearmLevelPercent(96, thresholdsPercent).isEmpty)
     }
     "re-arm thresholds once the usage dropped clearly below them" in {
-      assert(rearmedThresholdsPercent(84.9, thresholdsPercent) == List(90, 100))
-      assert(rearmedThresholdsPercent(94, thresholdsPercent) == List(100))
+      assert(thresholdsBelowRearmLevelPercent(84.9, thresholdsPercent) == List(90, 100))
+      assert(thresholdsBelowRearmLevelPercent(94, thresholdsPercent) == List(100))
     }
     "never re-arm a threshold that is currently crossed" in
-      assert(rearmedThresholdsPercent(120, thresholdsPercent).isEmpty)
+      assert(thresholdsBelowRearmLevelPercent(120, thresholdsPercent).isEmpty)
   }
 
   "the storage warning mail" should {

@@ -49,7 +49,7 @@ const localStoragePersister = createAsyncStoragePersister({
   deserialize: (data) => JSON.parse(decompress(data) || "{}"),
   // Bump the version whenever the shape of cached data changes, so that stale entries
   // are not restored.
-  key: "query-cache-v4",
+  key: "query-cache-v5",
 });
 // Queries whose data must never be written to localStorage, identified by the first key segment.
 const NEVER_PERSISTED_QUERY_KEYS = ["authToken", "datasetSharingToken"];
@@ -177,6 +177,6 @@ async function initApp() {
     );
   } catch (e) {
     console.error("Failed to load WEBKNOSSOS due to the following error", e);
-    reactRoot.render(<FailedToLoadView />);
+    reactRoot.render(<FailedToLoadView error={e} />);
   }
 }

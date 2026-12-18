@@ -1,11 +1,14 @@
 import { idUserA } from "test/e2e_setup";
 import dummyUser from "test/fixtures/dummy_user";
 import type { TracingStats } from "viewer/model/accessors/annotation_accessor";
-import type { UpdateActionWithoutIsolationRequirement } from "viewer/model/sagas/volume/update_actions";
+import type {
+  UpdateAction,
+  UpdateActionWithoutIsolationRequirement,
+} from "viewer/model/sagas/volume/update_actions";
 import type { SaveQueueEntry } from "viewer/store";
 
 export function createSaveQueueFromUpdateActions(
-  updateActions: UpdateActionWithoutIsolationRequirement[][],
+  updateActions: UpdateAction[][],
   timestamp: number,
   stats: TracingStats | null = null,
   useE2eAuthorId: boolean = false,

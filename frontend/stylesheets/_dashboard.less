@@ -238,6 +238,11 @@ pre.dataset-import-folder-structure-hint {
   .ant-card {
     box-shadow: none;
   }
+
+  // While the list is loading, the empty placeholder row is blank. Give the spinner some room.
+  .ant-spin-spinning .ant-table-placeholder > .ant-table-cell {
+    padding-block: var(--ant-padding-xl);
+  }
 }
 
 .dashboard-list-table-borderless-cell {
@@ -371,6 +376,13 @@ pre.dataset-import-folder-structure-hint {
 
 :root {
   --dashboard-list-max-width: 100rem;
+}
+
+// The tabs are a flex item of the (column) dashboard container. Shrink-wrapping and centering them
+// makes the tab bar as wide as the capped list plus its sidebars, instead of the whole page.
+.dashboard-tabs-fit-list {
+  align-self: center;
+  max-width: 100%;
 }
 
 .dashboard-list-with-sidebar {

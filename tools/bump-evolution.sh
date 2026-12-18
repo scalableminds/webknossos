@@ -4,11 +4,15 @@
 # Usage: ./tools/bump-evolution.sh
 set -euo pipefail
 
+# Run from the webknossos root, which is the repo root in the webknossos repo
+# and the webknossos/ subdirectory in the monorepo.
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
 EVOLUTIONS_DIR="schema/evolutions"
 SCHEMA_FILE="schema/schema.sql"
 
 # pick the evolution added on this branch that is not in master
-BRANCH_FILE=$(git fetch origin master > /dev/null 2>&1; git diff origin/master --name-only --diff-filter=A \
+BRANCH_FILE=$(git fetch origin master > /dev/null 2>&1; git diff --relative origin/master --name-only --diff-filter=A \
   | { grep -E "^schema/evolutions/[0-9]+-.*\.sql$" || true; } \
   | { grep -v "/reversions/" || true; } \
   | head -1)

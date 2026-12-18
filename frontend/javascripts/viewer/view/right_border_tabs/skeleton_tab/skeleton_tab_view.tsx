@@ -103,6 +103,8 @@ function SkeletonTabContent() {
       )}
       {groupOperations.groupIdPendingDeletion != null ? (
         <DeleteGroupModalView
+          itemNoun="tree"
+          hiddenItemCount={0}
           onCancel={groupOperations.cancelGroupDeletion}
           onJustDeleteGroup={() => groupOperations.confirmGroupDeletion(false)}
           onDeleteGroupAndChildren={() => groupOperations.confirmGroupDeletion(true)}

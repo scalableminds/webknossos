@@ -10,9 +10,9 @@ For API details, see the WEBKNOSSOS [Frontend API documentation](../../frontend-
 1. Open `Task Management > Scripts`.
 2. Click `Add Script`.
 3. Fill in:
-   - `Script Name`: Human-readable label shown in selectors.
-   - `Gist URL`: URL of the script source, a public [GitHub Gist](https://gist.github.com/) that your setup can access.
-   - `Owner`: User responsible for maintaining the script. Only the owner can edit or delete it.
+    - `Script Name`: Human-readable label shown in selectors.
+    - `Gist URL`: URL of the script source, a public [GitHub Gist](https://gist.github.com/) that your setup can access.
+    - `Owner`: User responsible for maintaining the script. Only the owner can edit or delete it.
 4. Save the script.
 
 After saving, the script appears in the Scripts list and can be selected from the WEBKNOSSOS viewer or during task creation.
@@ -51,9 +51,9 @@ window.webknossos.apiReady(3).then((api) => {
 You can access and run scripts directly from within the WEBKNOSSOS annotation viewer.
 
 1. Open the Menu dropdown in the top navigation bar.
-2. Select "User Scripts" in the "Customize" section.
+2. Select `User Scripts` in the `Customize` section.
 3. Either select an available script from the list or enter your script code directly in the text box.
-4. Click "Run Script".
+4. Click `Run Script`.
 
 !!! warning "Security Warning"
     Scripts are loaded from external URLs (GitHub Gists) and executed directly in the browser with full access to the WEBKNOSSOS annotation API. **Always review a script's source before running it.** Never run scripts from untrusted authors or URLs you do not control, as malicious code could modify your annotations or exfiltrate data.
@@ -75,7 +75,7 @@ The bulk CSV input for task creation supports an optional `scriptId` column.
 - If `scriptId` is set, the corresponding script is attached to the task.
 - If `scriptId` is empty, no script is attached.
 
-See [Tasks](tasks.md) for general bulk task creation workflow.
+See [Tasks](tasks.md) for the general task creation workflow.
 
 ## Update or Remove Scripts
 

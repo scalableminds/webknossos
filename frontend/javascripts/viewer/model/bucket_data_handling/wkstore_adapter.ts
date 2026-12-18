@@ -99,9 +99,15 @@ export type BucketRequestResult =
   | { type: "empty" }
   | { type: "failure" };
 
+// With applyServerMapping: false, the active agglomerate mapping is not applied by the server, so
+// that the unmapped data is returned even if the buckets of the layer are usually requested mapped.
+// `annotationVersion` is the version at which volume annotation buckets are read. It is passed
+// in, so that the caller knows which version the data reflects.
 export async function requestWithFallback(
   layerInfo: DataLayerType,
   batch: Array<BucketAddress>,
+  annotationVersion: number,
+  { applyServerMapping = true }: { applyServerMapping?: boolean } = {},
 ): Promise<Array<BucketRequestResult>> {
   const state = Store.getState();
   const datasetId = state.dataset.id;
@@ -133,6 +139,9 @@ export async function requestWithFallback(
     batch,
     maybeVolumeTracing,
     maybeVolumeTracing != null ? state.annotation.annotationId : undefined,
+    annotationVersion,
+    false,
+    applyServerMapping,
   );
   // Only empty buckets are eligible for the fallback lookup below. A failure must not be
   // replaced by fallback-layer data, since that data would lack the annotated changes.
@@ -163,7 +172,9 @@ export async function requestWithFallback(
     fallbackBatch,
     maybeVolumeTracing,
     maybeVolumeTracing != null ? state.annotation.annotationId : undefined,
+    annotationVersion,
     true,
+    applyServerMapping,
   );
   return bucketResults.map((result, idx) => {
     if (result.type === "empty") {
@@ -181,7 +192,9 @@ async function requestFromStore(
   batch: Array<BucketAddress>,
   maybeVolumeTracing: VolumeTracing | null | undefined,
   maybeAnnotationId: string | undefined,
-  isVolumeFallback: boolean = false,
+  annotationVersion: number,
+  isVolumeFallback: boolean,
+  applyServerMapping: boolean,
 ): Promise<Array<BucketRequestResult>> {
   const state = Store.getState();
   const isSegmentation = isSegmentationLayer(state.dataset, layerInfo.name);
@@ -189,7 +202,7 @@ async function requestFromStore(
 
   // Mappings can be applied in the frontend or on the server.
   const agglomerateMappingNameToApplyOnServer = (() => {
-    if (!isSegmentation) {
+    if (!isSegmentation || !applyServerMapping) {
       return null;
     }
     if (needsLocalHdf5Mapping(state, layerInfo.name)) {
@@ -208,9 +221,7 @@ async function requestFromStore(
 
   const magInfo = getMagInfo(layerInfo.mags);
   const version =
-    !isVolumeFallback && isSegmentation && maybeVolumeTracing != null
-      ? state.annotation.version
-      : null;
+    !isVolumeFallback && isSegmentation && maybeVolumeTracing != null ? annotationVersion : null;
   const bucketInfo = batch.map((zoomedAddress) =>
     createRequestBucketInfo(
       zoomedAddress,

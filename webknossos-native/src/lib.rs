@@ -7,8 +7,13 @@
 
 #![allow(non_snake_case)] // JNI function names are mandated by the JNI spec
 
+mod ad_hoc_mesh;
 mod bucket_scanner;
 mod compresso;
 mod draco;
 mod jni_util;
+mod min_cut;
+mod segment_surface;
+#[cfg(test)]
+mod test_util;
 mod voxel_runs;

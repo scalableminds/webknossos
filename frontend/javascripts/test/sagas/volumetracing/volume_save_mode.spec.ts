@@ -6,6 +6,7 @@ import {
   setupWebknossosForTestingWithRestrictions,
   type WebknossosTestContext,
 } from "test/helpers/apiHelpers";
+import { installFakeTracingstore } from "test/helpers/fake_tracingstore";
 import type { AnnotationCollaborationMode } from "types/api_types";
 import { WkDevFlags } from "viewer/api/wk_dev";
 import {
@@ -36,8 +37,16 @@ import { decodeBucketDiff, voxelOffsetOf } from "viewer/model/volumetracing/core
 import { Model, Store } from "viewer/singletons";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Volume edits are saved as partial bucket updates in live collaboration, where
-// undo/redo is unavailable, and as whole buckets otherwise (see getVolumeSaveMode).
+// The volume journal tells edits apart by their save queue transaction, so these need distinct
+// ids (the global mock returns a constant one).
+vi.mock("libs/uid_generator", () => {
+  let nextUid = 0;
+  return { getUid: () => `uid-${nextUid++}` };
+});
+
+// Volume edits are saved as partial bucket updates in live collaboration, and as whole
+// buckets otherwise (see getVolumeSaveMode). In live collaboration, undo invalidates the
+// edit's version (see volume_undo_live_collaboration.spec.ts).
 
 const VOLUME_TRACING_ID = "volumeTracingId";
 const position: Vector3 = [40, 40, 43];
@@ -65,9 +74,14 @@ async function setup(
   } else {
     await setupWebknossosForTestingWithRestrictions(context, mode, true, false, "hybrid");
   }
-  vi.mocked(context.mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
-    createBucketResponseFunction({ [VOLUME_TRACING_ID]: "uint16", color: "uint8" }, 0, 0),
-  );
+  if (mode === "Concurrent") {
+    // Folds the saved partial updates, so that buckets fetched after a save contain them.
+    installFakeTracingstore(context);
+  } else {
+    vi.mocked(context.mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ [VOLUME_TRACING_ID]: "uint16", color: "uint8" }, 0, 0),
+    );
+  }
   await context.api.data.reloadAllBuckets();
   Store.dispatch(updateUserSettingAction("brushSize", 10));
   Store.dispatch(setPositionAction(position));
@@ -187,7 +201,7 @@ describe("Volume save mode", () => {
     expect(await getValue(context)).toBe(0);
   });
 
-  it<WebknossosTestContext>("saves brush strokes as partial updates in live collaboration, without undo", async (context) => {
+  it<WebknossosTestContext>("saves brush strokes as partial updates in live collaboration, and undoes them by invalidating their version", async (context) => {
     await setup(context, "Concurrent");
     brushAt(position);
     await context.api.tracing.save();
@@ -200,9 +214,24 @@ describe("Volume save mode", () => {
     const { cube } = Model.getSegmentationTracingLayer(VOLUME_TRACING_ID);
     expect(cube.buckets.filter((bucket) => bucket.fullBucketSaveState.dirty)).toEqual([]);
 
-    // Undo is unavailable: the stroke stays.
+    const strokeVersions = context.receivedDataPerSaveRequest
+      .flat()
+      .filter((entry) => entry.actions.some((action) => action.name === "updateBucketPartial"))
+      .map((entry) => entry.version);
+    expect(new Set(strokeVersions).size).toBe(1);
+    const requestsBeforeUndo = context.receivedDataPerSaveRequest.length;
     await dispatchUndoAsync(Store.dispatch);
-    expect(await getValue(context)).toBe(5);
+    // The marker is saved with the next save.
+    await context.api.tracing.save();
+    const sentAfterUndo = context.receivedDataPerSaveRequest
+      .slice(requestsBeforeUndo)
+      .flatMap((entries) => entries.flatMap((entry) => entry.actions));
+    expect(sentAfterUndo).toEqual([
+      {
+        name: "invalidateUpdateActionsFromVersion",
+        value: { actionTracingId: VOLUME_TRACING_ID, invalidatedVersion: strokeVersions[0] },
+      },
+    ]);
   });
 
   it<WebknossosTestContext>("doesn't send partial updates for mags the layer doesn't have", async (context) => {
@@ -220,7 +249,7 @@ describe("Volume save mode", () => {
     await setup(context, "Concurrent");
     // The layer starts at the origin, so the brush reaches beyond it.
     // can we do 0, 0, 0 and explain that this would cover negative coords when
-    // the code wouldnt exclude out-of-layer-bounds buckets?
+    // the code wouldn’t exclude out-of-layer-bounds buckets?
     brushAt([2, 2, 43]);
     await context.api.tracing.save();
 

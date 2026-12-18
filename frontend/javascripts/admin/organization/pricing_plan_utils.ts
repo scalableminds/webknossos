@@ -1,6 +1,7 @@
 import dayjs from "dayjs";
 import { formatCountToDataAmountUnit, formatNumber } from "libs/format_utils";
 import messages from "messages";
+import { ColorIndigoLight, ColorWKMint } from "theme";
 import type { APIDataStore, APIJobCommand, APIOrganization, APIUser } from "types/api_types";
 import Constants from "viewer/constants";
 
@@ -109,6 +110,42 @@ const LOW_CREDIT_BALANCE = 10;
 
 export function formatPricingPlanName(pricingPlan: PricingPlanEnum): string {
   return PRICING_PLAN_LABELS[pricingPlan] ?? pricingPlan;
+}
+
+// Accent color of a plan, used on the always-dark navbar: Team plans in the WK mint, Power and
+// Enterprise plans in indigo. Personal and Open Source have none and keep the inherited text color.
+export function getPricingPlanColor(
+  pricingPlan: PricingPlanEnum | null | undefined,
+): string | undefined {
+  switch (pricingPlan) {
+    case PricingPlanEnum.Team:
+    case PricingPlanEnum.TeamTrial:
+      return ColorWKMint;
+    case PricingPlanEnum.Power:
+    case PricingPlanEnum.PowerTrial:
+    case PricingPlanEnum.Enterprise:
+      return ColorIndigoLight;
+    default:
+      return undefined;
+  }
+}
+
+// Plan label next to the navbar logo. Only the paid plans get one; trials show the plan they try.
+export function getNavbarLogoPlanLabel(
+  pricingPlan: PricingPlanEnum | null | undefined,
+): string | undefined {
+  switch (pricingPlan) {
+    case PricingPlanEnum.Team:
+    case PricingPlanEnum.TeamTrial:
+      return "Team";
+    case PricingPlanEnum.Power:
+    case PricingPlanEnum.PowerTrial:
+      return "Power";
+    case PricingPlanEnum.Enterprise:
+      return "Enterprise";
+    default:
+      return undefined;
+  }
 }
 
 export function getActiveUserCount(users: APIUser[]): number {

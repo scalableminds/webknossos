@@ -14,13 +14,15 @@ vi.mock("viewer/store", () => ({
       dataset: datasetServerObject,
       annotation: {
         skeleton: skeletontracingServerObject,
+        version: 0,
       },
+      save: { queue: [] },
       datasetConfiguration: {
         fourBit: false,
       },
     }),
     dispatch: vi.fn(),
-    subscribe: vi.fn(),
+    subscribe: vi.fn(() => () => {}),
   },
 }));
 
@@ -106,7 +108,7 @@ describe("DataCube", () => {
 
           if (bucket.type === "data") {
             bucket.markAsRequested();
-            bucket.receiveData(new Uint8Array(4 * 32 ** 3));
+            bucket.receiveData(new Uint8Array(4 * 32 ** 3), 0);
           }
         }
 
@@ -244,7 +246,7 @@ describe("DataCube", () => {
     const bucket = cube.getOrCreateBucket([0, 0, 0, 0, []]);
     assertNonNullBucket(bucket);
     bucket.markAsRequested();
-    bucket.receiveData(new Uint8Array(4 * 32 ** 3));
+    bucket.receiveData(new Uint8Array(4 * 32 ** 3), 0);
     await labelVoxel(cube, [0, 0, 0], 42);
 
     expect(pushQueue.insert).toHaveBeenCalledWith(bucket);
@@ -256,12 +258,12 @@ describe("DataCube", () => {
     const bucket = cube.getOrCreateBucket([0, 0, 0, 0, []]);
     assertNonNullBucket(bucket);
     bucket.markAsRequested();
-    bucket.receiveData(new Uint8Array(4 * 32 ** 3));
+    bucket.receiveData(new Uint8Array(4 * 32 ** 3), 0);
 
     // The bucket is LOADED now, so a second receiveData call is a programming error. It has to be
     // rejected *before* anything is written.
     const rawBucketDataBefore = bucket.rawBucketData;
-    expect(() => bucket.receiveData(new Uint8Array(4 * 32 ** 3))).toThrow();
+    expect(() => bucket.receiveData(new Uint8Array(4 * 32 ** 3), 0)).toThrow();
     expect(bucket.rawBucketData).toBe(rawBucketDataBefore);
   });
 
@@ -394,7 +396,7 @@ describe("DataCube", () => {
           // Simulate a concurrent reload aborting this (the first) request.
           bucket.markAsFailed();
         } else {
-          bucket.receiveData(new Uint8Array(4 * 32 ** 3));
+          bucket.receiveData(new Uint8Array(4 * 32 ** 3), 0);
         }
       },
       abortRequests: () => {},
@@ -413,6 +415,45 @@ describe("DataCube", () => {
     expect(bucket).toBe(cube.getBucket(address));
     expect(bucket.hasData()).toBe(true);
     expect(requestCount).toBe(2);
+  });
+
+  it<TestContext>("ensureLoaded() should retry when a refetch discards a bucket whose first request is in flight", async ({
+    cube,
+  }) => {
+    // Another user's undo makes the cube fetch the undone version's buckets again
+    // (discardBucketsForRefetch). That aborts requests in flight and resets their buckets
+    // to UNREQUESTED. Once the aborted request rejects, the pull queue ignores the bucket,
+    // as it isn't requested anymore. A bucket without data isn't requested again either, so
+    // a caller awaiting it (e.g. getDataValue for a bucket that isn't rendered) has to retry.
+    // The test simulates the request in flight: marking the bucket as requested before calling
+    // ensureLoaded() keeps ensureLoaded() from adding it to the pull queue. It only waits for the
+    // bucket's events then, so without the refetch below, it would wait forever.
+    // discardBucketsForRefetch resets the bucket to UNREQUESTED and triggers bucketRequestFailed,
+    // so ensureLoaded() retries: it now adds the bucket to the pull queue, the PullQueueMock
+    // answers, and the promise resolves.
+    const address: Vector4 = [0, 0, 0, 0];
+    const bucket = cube.getOrCreateBucket(address);
+    assertNonNullBucket(bucket);
+    bucket.markAsRequested();
+    const ensureLoadedPromise = bucket.ensureLoaded();
+
+    cube.discardBucketsForRefetch([address]);
+    // The default PullQueueMock answers the retry's request.
+    const result = await Promise.race([
+      ensureLoadedPromise.then(() => "loaded"),
+      sleep(2000).then(() => "pending"),
+    ]);
+
+    expect(result).toBe("loaded");
+    expect(bucket.hasData()).toBe(true);
+  });
+
+  it<TestContext>("doesn't refetch buckets on a destroyed cube", async ({ cube }) => {
+    const refetchBuckets = vi.spyOn(cube, "refetchBuckets");
+    cube.scheduleRefetch([0, 0, 0, 0]);
+    cube.destroy();
+    await sleep(10);
+    expect(refetchBuckets).not.toHaveBeenCalled();
   });
 
   it<TestContext>("Garbage Collection should grow beyond soft limit if necessary", ({ cube }) => {

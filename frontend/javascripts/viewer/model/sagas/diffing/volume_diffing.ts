@@ -4,7 +4,7 @@ import isEqual from "lodash-es/isEqual";
 import keyBy from "lodash-es/keyBy";
 import sortedIndexBy from "lodash-es/sortedIndexBy";
 import memoizeOne from "memoize-one";
-import { AnnotationLayerEnum } from "types/api_types";
+import { AnnotationLayerEnum, type MetadataEntryProto } from "types/api_types";
 import { getUpdatedSourcePropsAfterMerge } from "viewer/model/reducers/volumetracing_reducer_helpers";
 import {
   buildOrderDependencies,
@@ -67,6 +67,17 @@ export function* diffVolumeTracing(
     AnnotationLayerEnum.Volume,
   );
 
+  // The segment groups are diffed before the segments. When the resulting update actions are
+  // applied by other clients (live collaboration) or replayed during rebasing, a segment that
+  // references a group that doesn't exist yet would be moved to the root group as soon as the
+  // next group action is applied (see removeMissingGroupsFromSegments). Segments of deleted groups
+  // are updated by the segment actions afterwards, so this order is also fine for deletions.
+  yield* diffSegmentGroups(
+    prevVolumeTracing.segmentGroups,
+    volumeTracing.segmentGroups,
+    volumeTracing.tracingId,
+  );
+
   if (
     prevVolumeTracing.segments !== volumeTracing.segments ||
     prevVolumeTracing.segmentJournal !== volumeTracing.segmentJournal
@@ -81,12 +92,6 @@ export function* diffVolumeTracing(
       yield action;
     }
   }
-
-  yield* diffSegmentGroups(
-    prevVolumeTracing.segmentGroups,
-    volumeTracing.segmentGroups,
-    volumeTracing.tracingId,
-  );
 
   if (prevVolumeTracing.fallbackLayer != null && volumeTracing.fallbackLayer == null) {
     yield removeFallbackLayer(volumeTracing.tracingId);
@@ -248,6 +253,16 @@ export function* diffMetadataOfSegments(segment: Segment, prevSegment: Segment, 
     return;
   }
 
+  const { upsertEntriesByKey, removeEntriesByKey } = diffMetadata(prevMetadata, metadata);
+  yield updateMetadataOfSegmentUpdateAction(
+    segment.id,
+    upsertEntriesByKey,
+    removeEntriesByKey,
+    tracingId,
+  );
+}
+
+export function diffMetadata(prevMetadata: MetadataEntryProto[], metadata: MetadataEntryProto[]) {
   const metadataDict = keyBy(metadata, "key");
   const prevMetadataDict = keyBy(prevMetadata, "key");
 
@@ -261,14 +276,7 @@ export function* diffMetadataOfSegments(segment: Segment, prevSegment: Segment, 
     ...changedKeys.map((key) => metadataDict[key]),
     ...onlyB.map((key) => metadataDict[key]),
   ];
-  const removeEntriesByKey = onlyA;
-
-  yield updateMetadataOfSegmentUpdateAction(
-    segment.id,
-    upsertEntriesByKey,
-    removeEntriesByKey,
-    tracingId,
-  );
+  return { upsertEntriesByKey, removeEntriesByKey: onlyA };
 }
 
 export function* diffSegmentGroups(

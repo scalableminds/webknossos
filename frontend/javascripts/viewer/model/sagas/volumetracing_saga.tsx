@@ -37,6 +37,7 @@ import {
   getBrushCenterOnGrid,
   getBrushDiameterInMag,
   getContourTracingMode,
+  getEraseBrushDiameterInMag,
   getGridOriginInRenderedSpace,
   getMagInRenderedSpace,
   getMaximumBrushSize,
@@ -73,8 +74,8 @@ import type DataCube from "viewer/model/bucket_data_handling/data_cube";
 import Dimensions from "viewer/model/dimensions";
 import { getSegmentIdRangeForElementClass } from "viewer/model/helpers/element_class_ranges";
 import {
+  getTransformPointUnscaledFn,
   roundIfAlmostInteger,
-  transformPointUnscaled,
 } from "viewer/model/helpers/transformation_helpers";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select, take } from "viewer/model/sagas/effect_generators";
@@ -332,7 +333,9 @@ export function* editVolumeLayerAsync(): Saga<never> {
 
     if (isBrushTool(activeTool)) {
       const brushSize = yield* select((state) => state.userConfiguration.brushSize);
+      const maximumBrushSize = yield* select((state) => getMaximumBrushSize(state));
       const voxelSize = yield* select(getGlobalVoxelSizeFromState);
+      const voxelPerPixel = getVoxelPerPixel(voxelSize);
       const dimIndices = Dimensions.getIndices(startEditingAction.planeId);
       const planeAxis = dimIndices[2] as 0 | 1 | 2;
       // For a transformed layer, the brush is defined in the rendered space, in mag-1
@@ -342,7 +345,15 @@ export function* editVolumeLayerAsync(): Saga<never> {
       const brushMag = isLayerTransformed
         ? getMagInRenderedSpace(labeledMag, layerTransform)
         : labeledMag;
-      const diameterInMag = getBrushDiameterInMag(brushSize, getVoxelPerPixel(voxelSize), brushMag);
+      const drawDiameterInMag = getBrushDiameterInMag(brushSize, voxelPerPixel, brushMag);
+      // The eraser is slightly larger than the draw brush (see getEraseBrushDiameterInMag).
+      const diameterInMag =
+        contourTracingMode === ContourModeEnum.DELETE
+          ? getEraseBrushDiameterInMag(
+              drawDiameterInMag,
+              getBrushDiameterInMag(maximumBrushSize, voxelPerPixel, brushMag),
+            )
+          : drawDiameterInMag;
       // Not rounded: together with the strict inside test of the rasterizer, a
       // brush of size 1 paints exactly the hovered voxel.
       const radiusInMag = V3.scale(diameterInMag, 0.5);
@@ -355,7 +366,7 @@ export function* editVolumeLayerAsync(): Saga<never> {
           mag: brushMag,
           origin: getGridOriginInRenderedSpace(brushMag, layerTransform),
         };
-        const layerToRenderedSpace = transformPointUnscaled(layerTransform);
+        const layerToRenderedSpace = getTransformPointUnscaledFn(layerTransform);
         getBrushCenter = (position) => {
           // The position was mapped from the rendered space to the layer before.
           // Mapping it back can turn 192 into 191.99999999, which would select

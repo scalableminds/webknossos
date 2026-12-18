@@ -1,13 +1,12 @@
 # Organizations
 
 The root entity in WEBKNOSSOS is an *organization*.
-You will create one when setting up WEBKNOSSOS or when signing up for an account on [webknossos.org](https://webknossos.org).
+You create one when setting up WEBKNOSSOS or when signing up for an account on [webknossos.org](https://webknossos.org).
 An organization contains all your users, datasets, annotations, and other data.
-Organizations are isolated from each other.
-You are not allowed to see data from organizations other than your own. 
-Members from other organizations will not be able to see data from your organization.
+Organizations are isolated from each other:
+You can't see the data of other organizations, and members of other organizations can't see the data of yours.
 
-You can invite other users to join your organization and collaborate on datasets. Datasets and annotations are shared between members of an organization. You can finetune access rights to datasets and visibility on the dashboard on various levels.
+You can invite other users to join your organization and collaborate on datasets. Datasets and annotations are shared between members of an organization. You can fine-tune access rights to datasets and their visibility on the dashboard on various levels.
 
 ## Managing Your Organization
 
@@ -43,7 +42,7 @@ You can review the following details for each transaction:
 - **Credit Change:** The amount of credits added or deducted.
 - **Details:** A description of the transaction.
 - **Job:** If the transaction is related to an AI job, it will list the job type, dataset, and ID.
-- **User:** The user who initiated the transaction (or "System" if automated).
+- **User:** The user who initiated the transaction (or `System` if automated).
 
 You can also filter the activity list by a specific date range, job type, or user.
 
@@ -71,10 +70,11 @@ Before proceeding:
 - Deleted organizations cannot be restored unless a prior backup exists.  
 
 ## Switching Organizations
-A WEBKNOSSOS user account can be part of more than one organization, e.g., when you are invited to collaborate on projects of another institute, working as a different WEBKNOSSOS organization.
 
-If you are part of multiple organizations, you can switch between them from the "User avatar" menu. 
-Click on your user avatar in the top-right corner of the screen and select an entry from the "Switch Organization" menu.
-WEBKNOSSOS will quickly reload and switch your account to that organization, i.e. refresh your dashboard, access permissions, annotations, etc. to match your account in the selected organization.
+A WEBKNOSSOS user account can belong to more than one organization, e.g., when another institute with its own WEBKNOSSOS organization invites you to collaborate on its projects.
+
+If you are part of multiple organizations, you can switch between them from the user avatar menu.
+Click on your user avatar in the top-right corner of the screen and select an entry from the `Switch Organization` menu.
+WEBKNOSSOS reloads and switches your account to that organization, i.e., your dashboard, access permissions, annotations, etc. now match your account in the selected organization.
 
 Alternatively, open the [command palette](../ui/index.md#command-palette) with ++ctrl++ / ++cmd++ + ++p++, select `Switch Organization`, and pick the organization from the list.

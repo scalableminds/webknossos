@@ -22,12 +22,9 @@ import com.scalableminds.webknossos.tracingstore.tracings.{
 }
 import com.typesafe.scalalogging.LazyLogging
 import com.scalableminds.util.box.Box.tryo
-import org.jgrapht.alg.connectivity.ConnectivityInspector
-import org.jgrapht.graph.{DefaultEdge, DefaultUndirectedGraph}
 
 import scala.collection.mutable
 import scala.concurrent.ExecutionContext
-import scala.jdk.CollectionConverters.CollectionHasAsScala
 
 // applies the updates of *one* update group.
 // uses mutable maps for the updated keys before flushing them to the db after applying all updates of one group
@@ -169,7 +166,7 @@ class EditableMappingUpdater(
           s"Split action for editable mapping $tracingId: Looking up segment id at position ${update.segmentPosition2} in mag ${update.mag} returned invalid value zero. Splitting outside of dataset?"
         )
       (graph1, graph2) <- tryo(
-        splitGraph(agglomerateGraph, segmentId1, segmentId2)
+        AgglomerateGraphSplitter.split(agglomerateGraph, segmentId1, segmentId2)
       ).toFox ?~> s"splitGraph failed while removing edge between segments $segmentId1 and $segmentId2"
       actualSplitHappened =
         graph2.segments.nonEmpty // if this wasn’t the last edge holding the two sides together, everything remains in graph1.
@@ -268,84 +265,6 @@ class EditableMappingUpdater(
   }
 
   private def emptyAgglomerateGraph = AgglomerateGraph(Seq(), Seq(), Seq(), Seq())
-
-  private def splitGraph(
-      agglomerateGraph: AgglomerateGraph,
-      segmentId1: Long,
-      segmentId2: Long
-  ): (AgglomerateGraph, AgglomerateGraph) = {
-    val edgesAndAffinitiesMinusOne: Seq[(AgglomerateEdge, Float)] =
-      agglomerateGraph.edges.zip(agglomerateGraph.affinities).filterNot { case (AgglomerateEdge(from, to, _), _) =>
-        (from == segmentId1 && to == segmentId2) || (from == segmentId2 && to == segmentId1)
-      }
-    if (edgesAndAffinitiesMinusOne.length == agglomerateGraph.edges.length) {
-      (agglomerateGraph, emptyAgglomerateGraph)
-    } else {
-      val graph1Nodes: Set[Long] =
-        computeConnectedComponent(
-          startNode = segmentId1,
-          agglomerateGraph.segments,
-          edgesAndAffinitiesMinusOne.map(_._1)
-        )
-      val graph1NodesWithPositions = agglomerateGraph.segments.zip(agglomerateGraph.positions).filter { case (seg, _) =>
-        graph1Nodes.contains(seg)
-      }
-      val graph1EdgesWithAffinities = edgesAndAffinitiesMinusOne.filter { case (e, _) =>
-        graph1Nodes.contains(e.source) && graph1Nodes.contains(e.target)
-      }
-      val graph1 = AgglomerateGraph(
-        segments = graph1NodesWithPositions.map(_._1),
-        edges = graph1EdgesWithAffinities.map(_._1),
-        positions = graph1NodesWithPositions.map(_._2),
-        affinities = graph1EdgesWithAffinities.map(_._2)
-      )
-
-      val graph2Nodes: Set[Long] = agglomerateGraph.segments.toSet.diff(graph1Nodes)
-      val graph2NodesWithPositions = agglomerateGraph.segments.zip(agglomerateGraph.positions).filter { case (seg, _) =>
-        graph2Nodes.contains(seg)
-      }
-      val graph2EdgesWithAffinities = edgesAndAffinitiesMinusOne.filter { case (e, _) =>
-        graph2Nodes.contains(e.source) && graph2Nodes.contains(e.target)
-      }
-      val graph2 = AgglomerateGraph(
-        segments = graph2NodesWithPositions.map(_._1),
-        edges = graph2EdgesWithAffinities.map(_._1),
-        positions = graph2NodesWithPositions.map(_._2),
-        affinities = graph2EdgesWithAffinities.map(_._2)
-      )
-      (graph1, graph2)
-    }
-  }
-
-  private def computeConnectedComponent(startNode: Long, nodes: Seq[Long], edges: Seq[AgglomerateEdge]): Set[Long] =
-    if (edges.length < 30) {
-      // For small graphs, use scala implementation, as the conversion overhead would dominate.
-      // For large graphs, the faster computation of jgraphT outweighs it.
-      val neighborsByNode =
-        mutable.HashMap[Long, List[Long]]().withDefaultValue(List[Long]())
-      edges.foreach { e =>
-        neighborsByNode(e.source) = e.target :: neighborsByNode(e.source)
-        neighborsByNode(e.target) = e.source :: neighborsByNode(e.target)
-      }
-      val nodesToVisit = mutable.HashSet[Long](startNode)
-      val visitedNodes = mutable.HashSet[Long]()
-      while (nodesToVisit.nonEmpty) {
-        val node = nodesToVisit.head
-        nodesToVisit -= node
-        if (!visitedNodes.contains(node)) {
-          visitedNodes += node
-          nodesToVisit ++= neighborsByNode(node)
-        }
-      }
-      visitedNodes.toSet
-    } else {
-      val g = new DefaultUndirectedGraph[Long, DefaultEdge](classOf[DefaultEdge])
-      nodes.foreach(g.addVertex)
-      edges.foreach { e =>
-        g.addEdge(e.source, e.target)
-      }
-      new ConnectivityInspector(g).connectedSetOf(startNode).asScala.toSet
-    }
 
   private def largestAgglomerateId(mapping: EditableMappingInfo): Fox[Long] =
     for {

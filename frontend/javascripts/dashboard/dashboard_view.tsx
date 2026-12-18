@@ -10,6 +10,7 @@ import DashboardTaskListView from "dashboard/task_list/dashboard_task_list_view"
 import features from "features";
 import { useMinScreenWidth } from "libs/react_hooks";
 import Request from "libs/request";
+import Toast from "libs/toast";
 import UserLocalStorage from "libs/user_local_storage";
 import { getUrlParamsObjectFromString } from "libs/utils";
 import { type RouteComponentProps, withRouter } from "libs/with_router_hoc";
@@ -118,7 +119,9 @@ class DashboardView extends PureComponent<PropsWithRouter, State> {
 
     this.state = {
       activeTabKey,
-      user: null,
+      // For the user's own dashboard, activeUser is already in Redux; render tabs immediately
+      // instead of blocking the entire dashboard behind pricingPlanStatus.
+      user: this.props.userId == null ? this.props.activeUser : null,
       organization: null,
       pricingPlanStatus: null,
     };
@@ -134,23 +137,32 @@ class DashboardView extends PureComponent<PropsWithRouter, State> {
         activeTabKey: this.props.initialTabKey,
       });
     }
+    if (this.props.userId == null && prevProps.activeUser !== this.props.activeUser) {
+      this.setState({
+        user: this.props.activeUser,
+      });
+    }
   }
 
   async fetchData(): Promise<void> {
-    const user =
-      this.props.userId != null
-        ? unwrapOrThrow(await getUser(this.props.userId))
-        : this.props.activeUser;
+    // For the own dashboard, state.user is kept in sync with activeUser by the constructor and
+    // componentDidUpdate. Don't overwrite it here with a possibly outdated snapshot.
+    const userPromise =
+      this.props.userId != null ? getUser(this.props.userId).then(unwrapOrThrow) : null;
 
     // Use a cached version of this route to avoid that a tab switch in the dashboard
     // causes a whole-page spinner. Since the different tabs are controlled by the
     // router, the DashboardView re-mounts.
-    const pricingPlanStatus = await cachedGetPricingPlanStatus();
+    const [user, pricingPlanStatus] = await Promise.all([
+      userPromise,
+      cachedGetPricingPlanStatus(),
+    ]);
 
-    this.setState({
-      user,
-      pricingPlanStatus,
-    });
+    if (user != null) {
+      this.setState({ user, pricingPlanStatus });
+    } else {
+      this.setState({ pricingPlanStatus });
+    }
   }
 
   uploadNmls = async (
@@ -163,6 +175,10 @@ class DashboardView extends PureComponent<PropsWithRouter, State> {
         createGroupForEachFile,
       },
     });
+    // E.g., volume layers whose data ZIP was not part of the upload.
+    for (const warning of response.warnings ?? []) {
+      Toast.warning(warning, { sticky: true });
+    }
     this.props.navigate(`/annotations/${response.annotation.id}`);
   };
 
@@ -203,6 +219,8 @@ class DashboardView extends PureComponent<PropsWithRouter, State> {
           children: (
             <RenderingTabContext.Provider value="annotations">
               <AnnotationsView
+                // Remount for another user, so that the selection and search of the previous one are reset.
+                key={this.props.userId ?? ""}
                 isAdminView={this.props.isAdminView}
                 userId={this.props.userId}
                 activeUser={this.props.activeUser}
@@ -322,6 +340,13 @@ class DashboardView extends PureComponent<PropsWithRouter, State> {
 
           <ActiveTabContext.Provider value={this.state.activeTabKey}>
             <DashboardTabs
+              // The list tabs cap their width and are centered (see .dashboard-list-with-sidebar).
+              // Let the tab bar follow, except for tabs whose content uses the full width.
+              className={
+                this.state.activeTabKey === "datasets" || this.state.activeTabKey === "annotations"
+                  ? "dashboard-tabs-fit-list"
+                  : undefined
+              }
               activeKey={this.state.activeTabKey}
               onChange={onTabChange}
               items={this.getTabs(user)}

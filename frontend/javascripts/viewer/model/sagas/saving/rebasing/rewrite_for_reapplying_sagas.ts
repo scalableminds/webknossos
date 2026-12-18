@@ -9,6 +9,7 @@ import type { Vector3 } from "viewer/constants";
 import { getAdditionalCoordinatesAsString } from "viewer/model/accessors/flycam_accessor";
 import { replaceSaveQueueAction } from "viewer/model/actions/save_actions";
 import { setMappingDataAction } from "viewer/model/actions/settings_actions";
+import { removeEmptySaveQueueEntries } from "viewer/model/helpers/compaction/remove_empty_save_queue_entries";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select } from "viewer/model/sagas/effect_generators";
 import { api } from "viewer/singletons";
@@ -236,177 +237,174 @@ export function* rewriteSaveQueueEntriesForReapplying(
   const annotationBeforeReapplying = yield* select((state) => state.annotation);
 
   let success = true;
-  const updatedSaveQueue = saveQueue
-    .map((saveQueueEntry): SaveQueueEntry | null => {
-      const newActions = saveQueueEntry.actions
-        .map((action) => {
-          switch (action.name) {
-            case "mergeAgglomerate":
-            case "mergeSegmentItems":
-            case "splitAgglomerate": {
-              // Merge/split related actions are updated by remapping the super-voxel ids
-              // to the most-recent agglomerate ids.
-              // This resolves conflicts around concurrent merges/splits.
-              const { segmentId1, segmentId2, actionTracingId } = action.value;
-              const mappingSyncedWithBackendUnwrapped =
-                activeMappingByLayer[actionTracingId]?.mapping;
-              if (!mappingSyncedWithBackendUnwrapped) {
-                console.error(
-                  "Found proofreading action without matching mapping in save queue. This should never happen.",
-                  action,
-                );
-                success = false;
-                return null;
-              }
-              if (segmentId1 == null || segmentId2 == null) {
-                console.error(
-                  "Found proofreading action without given segmentIds in save queue. This should never happen.",
-                  action,
-                );
-                success = false;
-                return null;
-              }
-
-              const mappingSyncedWithBackend = new NumberLikeMapWrapper(
-                mappingSyncedWithBackendUnwrapped,
+  const rewrittenSaveQueue = saveQueue.map((saveQueueEntry): SaveQueueEntry => {
+    const newActions = saveQueueEntry.actions
+      .map((action) => {
+        switch (action.name) {
+          case "mergeAgglomerate":
+          case "mergeSegmentItems":
+          case "splitAgglomerate": {
+            // Merge/split related actions are updated by remapping the super-voxel ids
+            // to the most-recent agglomerate ids.
+            // This resolves conflicts around concurrent merges/splits.
+            const { segmentId1, segmentId2, actionTracingId } = action.value;
+            const mappingSyncedWithBackendUnwrapped =
+              activeMappingByLayer[actionTracingId]?.mapping;
+            if (!mappingSyncedWithBackendUnwrapped) {
+              console.error(
+                "Found proofreading action without matching mapping in save queue. This should never happen.",
+                action,
               );
-              const upToDateAgglomerateId1 = mappingSyncedWithBackend.getAsBigInt(segmentId1);
-              const upToDateAgglomerateId2 = mappingSyncedWithBackend.getAsBigInt(segmentId2);
-              if (!upToDateAgglomerateId1 || !upToDateAgglomerateId2) {
-                console.error(
-                  "Found proofreading action without loaded agglomerate ids. This should never occur.",
-                  action,
-                );
-                success = false;
-                return null;
-              }
-              if (action.name === "splitAgglomerate") {
-                return {
-                  name: action.name,
-                  value: {
-                    ...action.value,
-                    agglomerateId: upToDateAgglomerateId1,
-                  },
-                } satisfies SplitAgglomerateUpdateAction;
-              } else if (action.name === "mergeAgglomerate") {
-                return {
-                  name: action.name,
-                  value: {
-                    ...action.value,
-                    agglomerateId1: upToDateAgglomerateId1,
-                    agglomerateId2: upToDateAgglomerateId2,
-                  },
-                } satisfies MergeAgglomerateUpdateAction;
-              } else if (action.name === "mergeSegmentItems") {
-                return {
-                  name: action.name,
-                  value: {
-                    ...action.value,
-                    agglomerateId1: upToDateAgglomerateId1,
-                    agglomerateId2: upToDateAgglomerateId2,
-                  },
-                } satisfies MergeSegmentItemsUpdateAction;
-              }
+              success = false;
+              return null;
             }
-            case "createSegment": {
-              // createSegment update actions might need to be changed to updateSegmentPartial
-              // if another user created that segment in the meantime.
-              const { actionTracingId } = action.value;
-              const segmentId = getUpToDateSegmentIdViaPosition(
-                actionTracingId,
-                BigInt(action.value.id),
-                action.value.anchorPosition,
-                action.value.additionalCoordinates,
-                activeMappingByLayer,
-                anchorPositionToUnmappedIdByMappingId,
+            if (segmentId1 == null || segmentId2 == null) {
+              console.error(
+                "Found proofreading action without given segmentIds in save queue. This should never happen.",
+                action,
               );
-              const tracing = annotationBeforeReapplying.volumes.find(
-                (v) => v.tracingId === actionTracingId,
-              );
-
-              const maybeExistingSegment = tracing?.segments.getNullable(segmentId);
-
-              if (!maybeExistingSegment) {
-                return action;
-              }
-
-              // The local user created a segment, but after rebase the segment already exists
-              // (probably because another user also created that segment).
-              // Let's only update the properties that are not null.
-              const newAction: UpdateSegmentPartialUpdateAction = {
-                name: "updateSegmentPartial",
-                value: {
-                  ...omitBy(action.value, (value) => value == null),
-                  actionTracingId: action.value.actionTracingId,
-                  id: segmentId,
-                },
-              };
-              return newAction;
+              success = false;
+              return null;
             }
-            case "updateSegmentVisibility":
-            case "updateMetadataOfSegment":
-            case "updateSegmentPartial":
-            case "deleteSegment": {
-              // Updates to segments (including deletions) will be dropped
-              // when another user already removed that segment in the meantime.
-              const { actionTracingId } = action.value;
 
-              const tracingBeforeRebase = annotationBeforeRebase.volumes.find(
-                (v) => v.tracingId === actionTracingId,
+            const mappingSyncedWithBackend = new NumberLikeMapWrapper(
+              mappingSyncedWithBackendUnwrapped,
+            );
+            const upToDateAgglomerateId1 = mappingSyncedWithBackend.getAsBigInt(segmentId1);
+            const upToDateAgglomerateId2 = mappingSyncedWithBackend.getAsBigInt(segmentId2);
+            if (!upToDateAgglomerateId1 || !upToDateAgglomerateId2) {
+              console.error(
+                "Found proofreading action without loaded agglomerate ids. This should never occur.",
+                action,
               );
-              const maybeExistingSegmentBeforeRebase = tracingBeforeRebase?.segments.getNullable(
-                BigInt(action.value.id),
-              );
-
-              const segmentId = getUpToDateSegmentIdViaPosition(
-                actionTracingId,
-                BigInt(action.value.id),
-                maybeExistingSegmentBeforeRebase?.anchorPosition,
-                maybeExistingSegmentBeforeRebase?.additionalCoordinates,
-                activeMappingByLayer,
-                anchorPositionToUnmappedIdByMappingId,
-              );
-
-              const tracingBeforeReapplying = annotationBeforeReapplying.volumes.find(
-                (v) => v.tracingId === actionTracingId,
-              );
-              const maybeExistingSegment = tracingBeforeReapplying?.segments.getNullable(segmentId);
-
-              if (!maybeExistingSegment) {
-                // Another user removed the segment, causing the current user's update to be lost
-                // (which is acceptable).
-                return null;
-              }
-
-              // Since the update action precisely encodes what changed within the segment,
-              // we don't need to adapt the action itself.
+              success = false;
+              return null;
+            }
+            if (action.name === "splitAgglomerate") {
               return {
-                ...action,
+                name: action.name,
                 value: {
                   ...action.value,
-                  id: segmentId,
+                  agglomerateId: upToDateAgglomerateId1,
                 },
-              } as
-                | UpdateSegmentVisibilityVolumeAction
-                | UpdateMetadataOfSegmentUpdateAction
-                | UpdateSegmentPartialUpdateAction
-                | DeleteSegmentUpdateAction;
+              } satisfies SplitAgglomerateUpdateAction;
+            } else if (action.name === "mergeAgglomerate") {
+              return {
+                name: action.name,
+                value: {
+                  ...action.value,
+                  agglomerateId1: upToDateAgglomerateId1,
+                  agglomerateId2: upToDateAgglomerateId2,
+                },
+              } satisfies MergeAgglomerateUpdateAction;
+            } else if (action.name === "mergeSegmentItems") {
+              return {
+                name: action.name,
+                value: {
+                  ...action.value,
+                  agglomerateId1: upToDateAgglomerateId1,
+                  agglomerateId2: upToDateAgglomerateId2,
+                },
+              } satisfies MergeSegmentItemsUpdateAction;
+            }
+          }
+          case "createSegment": {
+            // createSegment update actions might need to be changed to updateSegmentPartial
+            // if another user created that segment in the meantime.
+            const { actionTracingId } = action.value;
+            const segmentId = getUpToDateSegmentIdViaPosition(
+              actionTracingId,
+              BigInt(action.value.id),
+              action.value.anchorPosition,
+              action.value.additionalCoordinates,
+              activeMappingByLayer,
+              anchorPositionToUnmappedIdByMappingId,
+            );
+            const tracing = annotationBeforeReapplying.volumes.find(
+              (v) => v.tracingId === actionTracingId,
+            );
+
+            const maybeExistingSegment = tracing?.segments.getNullable(segmentId);
+
+            if (!maybeExistingSegment) {
+              return action;
             }
 
-            default:
-              return action;
+            // The local user created a segment, but after rebase the segment already exists
+            // (probably because another user also created that segment).
+            // Let's only update the properties that are not null.
+            const newAction: UpdateSegmentPartialUpdateAction = {
+              name: "updateSegmentPartial",
+              value: {
+                ...omitBy(action.value, (value) => value == null),
+                actionTracingId: action.value.actionTracingId,
+                id: segmentId,
+              },
+            };
+            return newAction;
           }
-        })
-        .filter((a) => a != null);
-      if (newActions.length === 0) {
-        return null;
-      }
-      return {
-        ...saveQueueEntry,
-        actions: newActions,
-      };
-    })
-    .filter((a) => a != null);
+          case "updateSegmentVisibility":
+          case "updateMetadataOfSegment":
+          case "updateSegmentPartial":
+          case "deleteSegment": {
+            // Updates to segments (including deletions) will be dropped
+            // when another user already removed that segment in the meantime.
+            const { actionTracingId } = action.value;
+
+            const tracingBeforeRebase = annotationBeforeRebase.volumes.find(
+              (v) => v.tracingId === actionTracingId,
+            );
+            const maybeExistingSegmentBeforeRebase = tracingBeforeRebase?.segments.getNullable(
+              BigInt(action.value.id),
+            );
+
+            const segmentId = getUpToDateSegmentIdViaPosition(
+              actionTracingId,
+              BigInt(action.value.id),
+              maybeExistingSegmentBeforeRebase?.anchorPosition,
+              maybeExistingSegmentBeforeRebase?.additionalCoordinates,
+              activeMappingByLayer,
+              anchorPositionToUnmappedIdByMappingId,
+            );
+
+            const tracingBeforeReapplying = annotationBeforeReapplying.volumes.find(
+              (v) => v.tracingId === actionTracingId,
+            );
+            const maybeExistingSegment = tracingBeforeReapplying?.segments.getNullable(segmentId);
+
+            if (!maybeExistingSegment) {
+              // Another user removed the segment, causing the current user's update to be lost
+              // (which is acceptable).
+              return null;
+            }
+
+            // Since the update action precisely encodes what changed within the segment,
+            // we don't need to adapt the action itself.
+            return {
+              ...action,
+              value: {
+                ...action.value,
+                id: segmentId,
+              },
+            } as
+              | UpdateSegmentVisibilityVolumeAction
+              | UpdateMetadataOfSegmentUpdateAction
+              | UpdateSegmentPartialUpdateAction
+              | DeleteSegmentUpdateAction;
+          }
+
+          default:
+            return action;
+        }
+      })
+      .filter((a) => a != null);
+    return {
+      ...saveQueueEntry,
+      actions: newActions,
+    };
+  });
+  // Entries that ended up empty are removed, except for those of split transactions.
+  const updatedSaveQueue = removeEmptySaveQueueEntries(rewrittenSaveQueue);
   if (success) {
     yield put(replaceSaveQueueAction(updatedSaveQueue));
     return { success: true, updatedSaveQueue };

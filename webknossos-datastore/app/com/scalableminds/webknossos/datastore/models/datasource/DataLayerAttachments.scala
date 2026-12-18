@@ -196,10 +196,7 @@ case class LayerAttachment(
   def combinedOverSegmentIdsWithAutoBatching[B](segmentIds: Seq[Long])(
       f: Long => Fox[B]
   )(implicit ec: ExecutionContext): Fox[Seq[B]] =
-    if (path.isRemote)
-      Fox.batchCombined(segmentIds, parallelity = 32)(f)
-    else
-      Fox.serialCombined(segmentIds)(f)
+    Fox.batchCombinedIf(path.isRemote, segmentIds, parallelity = 32)(f)
 }
 
 object LayerAttachment {

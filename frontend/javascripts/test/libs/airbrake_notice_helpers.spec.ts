@@ -3,6 +3,7 @@ import {
   getPrefixedErrorMessage,
   moveOriginalErrorToNoticeErrors,
   ORIGINAL_ERROR_PARAM,
+  setWarningTypeForWarnings,
 } from "libs/airbrake_notice_helpers";
 import { describe, expect, it } from "vitest";
 
@@ -99,5 +100,27 @@ describe("moveOriginalErrorToNoticeErrors", () => {
       errors: [{ type: "Error", message: "a", backtrace }],
       params: { other: 1 },
     });
+  });
+});
+
+describe("setWarningTypeForWarnings", () => {
+  const getResultingType = (type: string, severity: string) => {
+    const notice: INotice = {
+      errors: [{ type, message: "a", backtrace }],
+      context: { severity },
+    };
+    return setWarningTypeForWarnings(notice).errors?.[0].type;
+  };
+
+  it("should replace the generic error type for warnings", () => {
+    expect(getResultingType("Error", "warning")).toBe("Warning");
+  });
+
+  it("should keep specific error types for warnings", () => {
+    expect(getResultingType("TypeError", "warning")).toBe("TypeError");
+  });
+
+  it("should keep the type for errors", () => {
+    expect(getResultingType("Error", "error")).toBe("Error");
   });
 });

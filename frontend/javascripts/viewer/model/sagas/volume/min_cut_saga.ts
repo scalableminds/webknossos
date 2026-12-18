@@ -17,8 +17,8 @@ import {
   enforceActiveVolumeTracing,
   getActiveSegmentationTracingLayer,
 } from "viewer/model/accessors/volumetracing_accessor";
-import { dispatchGetNewIdAsync } from "viewer/model/actions/actions";
 import { addUserBoundingBoxAction } from "viewer/model/actions/annotation_actions";
+import { dispatchGetNewIdAsync } from "viewer/model/actions/id_reservation_actions";
 import {
   finishAnnotationStrokeAction,
   type PerformMinCutAction,

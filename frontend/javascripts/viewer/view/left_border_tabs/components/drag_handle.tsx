@@ -6,7 +6,7 @@ function DragHandleIcon({ isDisabled = false }: { isDisabled?: boolean }) {
   return (
     <div
       style={{
-        display: "inline-flex",
+        display: "flex",
         justifyContent: "center",
         cursor: isDisabled ? "default" : "grab",
         alignItems: "center",
@@ -29,9 +29,12 @@ export function DragHandle({ id }: { id: string }) {
   });
 
   return (
-    <div {...attributes} {...listeners}>
-      <DragHandleIcon />
-    </div>
+    <FastTooltip title="Drag to reorder layers">
+      {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: the attributes of useSortable set role="button" */}
+      <div {...attributes} {...listeners} aria-label={`Reorder layer ${id}`}>
+        <DragHandleIcon />
+      </div>
+    </FastTooltip>
   );
 }
 

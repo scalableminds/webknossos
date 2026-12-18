@@ -11,10 +11,9 @@ import { SettingsTitle } from "./helpers/settings_title";
 const FormItem = Form.Item;
 const { Password } = Input;
 
+import { getNewPasswordRules } from "libs/password_policy";
 import PasskeysView from "../auth/passkeys_view";
 import { SettingsCard, type SettingsCardProps } from "./helpers/settings_card";
-
-const MIN_PASSWORD_LENGTH = 8;
 
 function AccountSecurityView() {
   const [form] = Form.useForm();
@@ -80,10 +79,7 @@ function AccountSecurityView() {
               required: true,
               message: messages["auth.reset_new_password"],
             },
-            {
-              min: MIN_PASSWORD_LENGTH,
-              message: messages["auth.registration_password_length"],
-            },
+            ...getNewPasswordRules(),
             {
               validator: (_, value: string) =>
                 checkPasswordsAreMatching(value, ["password", "password2"]),
@@ -108,10 +104,6 @@ function AccountSecurityView() {
             {
               required: true,
               message: messages["auth.reset_new_password2"],
-            },
-            {
-              min: MIN_PASSWORD_LENGTH,
-              message: messages["auth.registration_password_length"],
             },
             {
               validator: (_, value: string) =>

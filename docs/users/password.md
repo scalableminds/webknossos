@@ -26,7 +26,7 @@ This email address will be used for all future notifications and for logging in.
 
 ### Organization & Role
 
-Users can view their current **Organization** and **Role** (e.g., Administrator, Team Manager, User) from the `Profile` tab.
+Users can view their current `Organization` and `Role` (e.g., Administrator, Team Manager, User) from the `Profile` tab.
 For more information about roles, see [Access rights and roles](access_rights.md).
 
 ### Theme
@@ -38,7 +38,7 @@ The theme can be set to:
 - **Light**: Forces a light-mode user interface.
 - **Dark**: Forces a dark-mode user interface.
 
-The theme also affects the background of the 3D viewport: it is black in dark mode and white in light mode. With **System Default**, the background follows your operating system's current theme.
+The theme also affects the background of the 3D viewport: it is black in dark mode and white in light mode. With `System Default`, the background follows your operating system's current theme.
 
 ## Security
 
@@ -68,14 +68,12 @@ If you suspect unauthorized access or have lost a device, you can log out of all
 
 ### Passkeys
 
-Passkeys are a new, more secure way to log in to websites and apps without using a password. Instead of typing a password, you use a fingerprint, face scan, or a device PIN to authenticate.
+Passkeys are a more secure way to log in to websites and apps without a password. Instead of typing a password, you authenticate with a fingerprint, face scan, or device PIN.
 
-#### Adding and Removing Passkeys
+Manage your passkeys in the `Security` tab of `Account Settings`:
 
-Users can manage their passkeys from the `Security` tab in `Account Settings`.
-
-1. To add a new passkey, press the `Register Passkey` button and give the passkey a name.
-2. To delete a passkey, press the `Delete` button next to the passkey's name.
+- To add a new passkey, press the `Register Passkey` button and give the passkey a name.
+- To delete a passkey, press the `Delete` button next to the passkey's name.
 
 If you lose access to all your passkeys and cannot sign in, use the `Forgot Password` flow to recover your account.
 
@@ -83,18 +81,15 @@ If you lose access to all your passkeys and cannot sign in, use the `Forgot Pass
 
 ### Authentication Token
 
-This section is for managing a personal access token (API key) for programmatic access to WEBKNOSSOS.
+The `Auth Token` tab in the `Developer` group manages your personal access token (API key) for programmatic access to WEBKNOSSOS.
+This token is primarily used with the [WEBKNOSSOS Python library](https://docs.webknossos.org/webknossos-py/) to automate tasks like uploading and downloading datasets, managing annotations, and integrating WEBKNOSSOS into custom analysis pipelines.
 
-This token is primarily used with the [WEBKNOSSOS Python library](https://docs.webknossos.org/webknossos-py/) to automate tasks like uploading/downloading datasets, managing annotations, and integrating WEBKNOSSOS into custom analysis pipelines.
-
-#### Token Revocation
-
-If your token has been compromised or you suspect someone else has gained access to it, you can revoke it and generate a new one:
+If your token has been compromised or you suspect that someone else has access to it, revoke it and generate a new one:
 
 1. Navigate to the `Developer` group and select the `Auth Token` tab in `Account Settings`.
 2. Click the `Revoke and Generate New Token` button.
-3. This will invalidate the previous token and all sessions using it.
+3. This invalidates the previous token and all sessions using it.
 
-#### Organization ID
+### Organization ID
 
-Certain API integrations need the organization ID which can be found here, in the developer settings.
+Some API integrations need the ID of your organization. You can find it in the developer settings, too.

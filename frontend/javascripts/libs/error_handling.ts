@@ -3,6 +3,7 @@ import {
   getPrefixedErrorMessage,
   moveOriginalErrorToNoticeErrors,
   ORIGINAL_ERROR_PARAM,
+  setWarningTypeForWarnings,
 } from "libs/airbrake_notice_helpers";
 import { setAssertionReporter } from "libs/assertion";
 import Toast from "libs/toast";
@@ -147,6 +148,7 @@ class ErrorHandling {
       return notice;
     });
     this.airbrake.addFilter(moveOriginalErrorToNoticeErrors);
+    this.airbrake.addFilter(setWarningTypeForWarnings);
     // Do not report more than MAX_NUM_ERRORS to airbrake
     this.airbrake.addFilter((notice) => {
       this.numberOfErrors++;

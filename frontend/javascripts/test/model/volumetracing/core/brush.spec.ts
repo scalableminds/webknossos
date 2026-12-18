@@ -389,7 +389,7 @@ describe("volume annotation core — brush", () => {
   });
 
   it("keeps unsaved transactions apart, so each bucket diff stays single-valued", async () => {
-    const { cube, session, journal } = createHarness();
+    const { cube, session } = createHarness();
     await materialize(cube, originBuckets(MAGS.length));
 
     // Two strokes writing different segment ids into the same bucket. Merging
@@ -400,10 +400,10 @@ describe("volume annotation core — brush", () => {
     session.beginBrushStroke(editContext({ activeSegmentId: 9n }), [18, 16, 5], iso(2), 2);
     const t2 = session.endBrushStroke();
 
-    const unsaved = journal.unsavedTransactions();
-    expect(unsaved.map((entry) => entry.transactionId)).toEqual([t1.id, t2.id]);
+    // The emitted transactions stand in for the save queue.
+    expect(session.emitted.map((entry) => entry.id)).toEqual([t1.id, t2.id]);
 
-    for (const { bucketDiffs } of unsaved) {
+    for (const { bucketDiffs } of session.emitted) {
       for (const bucketDiff of bucketDiffs) {
         const values = new Set(bucketDiff.runs.map((run) => run.value));
         expect(values.size).toBe(1);

@@ -49,6 +49,7 @@ export const settings: Partial<Record<keyof RecommendedConfiguration, string>> =
   blendMode: "Blend Mode",
   renderWatermark: "Logo in Screenshots",
   antialiasRendering: "Antialiasing",
+  hiDpiRendering: "HiDPI Rendering",
   colorLayerOrder: "Color Layer Order",
 };
 export const settingsTooltips: Partial<Record<keyof RecommendedConfiguration, string>> = {
@@ -85,6 +86,8 @@ export const settingsTooltips: Partial<Record<keyof RecommendedConfiguration, st
     "Set the blend mode for the dataset. The additive mode (default) adds the data values of all color layers. In cover mode, color layers are rendered on top of each other so that the data values of lower color layers are hidden by values of higher layers. Cover (black as transparent) works like cover mode, but black voxels are treated as transparent so they do not occlude lower layers. Cover modes enable reordering of color layers.",
   renderWatermark: "Show a WEBKNOSSOS logo in the lower-left corner of each screenshot.",
   antialiasRendering: "Antialias rendering (can impact performance)",
+  hiDpiRendering:
+    "Render the viewports at the full resolution of high-density (e.g., Retina) displays. This looks sharper, but renders up to 4x as many pixels and can impact performance.",
   colorLayerOrder:
     "Set the order in which color layers are rendered. This setting is only relevant if one of the cover blend modes is active.",
 };
@@ -132,8 +135,14 @@ A reload is necessary to return to a valid state.`,
   "undo.no_redo": "There is no action that could be redone.",
   "undo.no_undo_during_proofread":
     "Undo/redo is not supported during proofreading yet. Please use the 'Version History' entry in the menu next to the 'Save' button.",
-  "undo.no_undo_in_live_collab":
-    "Undo/redo is not supported when live collaboration ('simultaneous editing') is enabled. Please use the 'Version History' entry in the menu next to the 'Save' button. Note that this discards pending changes from collaborators of this annotation and forces them to reload the page.",
+  "undo.volume_edit_too_old_in_live_collab":
+    "This volume edit is too old to be undone or redone, as too many changes were made to this annotation since. If you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
+  "undo.volume_edit_rejected_in_live_collab":
+    "The server refused to undo or redo this volume edit, so it is kept as it is. If you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
+  "undo.volume_edit_sync_failed_in_live_collab":
+    "This volume edit cannot be undone or redone, because the annotation could not be synchronized with the server. Please reload the page. As this clears the undo history, use the 'Version History' entry in the menu next to the 'Save' button afterwards if you want to restore an earlier version of this annotation.",
+  "undo.volume_edit_not_undoable_in_live_collab":
+    "This volume edit cannot be undone or redone anymore. If you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
   "undo.collaboration_mode_changed":
     "Changes made before live collaboration ('simultaneous editing') was turned on or off cannot be undone. However, if you want to restore an earlier version of this annotation, use the 'Version History' entry in the menu next to the 'Save' button.",
   "undo.import_volume_tracing":
@@ -432,7 +441,12 @@ instead. Only enable this option if you understand its effect. All layers will n
   "auth.registration_password_input": "Please input your password!",
   "auth.registration_password_confirm": "Please confirm your password!",
   "auth.registration_password_mismatch": "Passwords do not match!",
-  "auth.registration_password_length": "Passwords needs min. 8 characters.",
+  "auth.registration_password_length": (minLength: number) =>
+    `Passwords need min. ${minLength} characters.`,
+  "auth.registration_password_max_length": (maxLength: number) =>
+    `Passwords can have max. ${maxLength} characters.`,
+  "auth.registration_password_trivial":
+    "This password is too easy to guess. Avoid repeated characters, sequences and common words.",
   "auth.registration_firstName_input": "Please input your first name!",
   "auth.registration_lastName_input": "Please input your last name!",
   "auth.registration_org_input": "Please select an organization!",
@@ -482,6 +496,9 @@ instead. Only enable this option if you understand its effect. All layers will n
   "nml.duplicate_tree_id": "NML contains <thing ...> with duplicate tree id: Tree with id",
   "nml.duplicate_node_id": "NML contains <node ...> with duplicate node id: Node with id",
   "nml.duplicate_group_id": "NML contains <group ...> with duplicate group id: Group with id",
+  "nml.duplicate_segment_group_id":
+    "NML contains a segment <group ...> with duplicate group id: Group with id",
+  "nml.invalid_segment_id": "NML contains a <segment ...> with an invalid id:",
   "nml.duplicate_edge": "NML contains a duplicate <edge ...>: Edge",
   "nml.edge_with_same_source_target":
     "NML contains <edge ...> with same source and target id: Edge",

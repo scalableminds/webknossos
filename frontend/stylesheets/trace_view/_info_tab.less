@@ -124,7 +124,8 @@
   border-radius: 6px;
 
   &:hover {
-    background: var(--ant-color-fill-quaternary);
+    // The fallback is for the dashboard's details sidebar, which shows some of these rows, too.
+    background: var(--list-row-hover-bg, var(--ant-color-fill-quaternary));
   }
 }
 
@@ -205,7 +206,8 @@ button.info-tab-row {
   border-radius: 6px;
 
   &:hover {
-    background: var(--ant-color-fill-quaternary);
+    // The fallback is for the shortcut list of the layer registration, which isn't in the sidebar.
+    background: var(--list-row-hover-bg, var(--ant-color-fill-quaternary));
   }
 }
 

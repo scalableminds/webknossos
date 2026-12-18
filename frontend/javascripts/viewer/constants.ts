@@ -163,6 +163,13 @@ export const BorderTabs: Record<string, BorderTabType> = {
     // Not part of the default layout. It is opened on demand from the skeleton tab and can be closed again.
     enableClose: true,
   },
+  SegmentStatisticsTab: {
+    id: "SegmentStatisticsTab",
+    name: "Statistics",
+    description: "Segment Statistics - Inspect and export statistics of segments",
+    // Not part of the default layout. It is opened on demand from the segments tab and can be closed again.
+    enableClose: true,
+  },
   ControlsAndRenderingSettingsTab: {
     id: "ControlsAndRenderingSettingsTab",
     name: "Settings",
@@ -172,6 +179,11 @@ export const BorderTabs: Record<string, BorderTabType> = {
     id: "BoundingBoxTab",
     name: "BBoxes",
     description: "Bounding Boxes - Add and organize bounding boxes",
+  },
+  BookmarksTab: {
+    id: "BookmarksTab",
+    name: "Bookmarks",
+    description: "Bookmarks - Save views of the annotation and jump back to them",
   },
   LayerSettingsTab: {
     id: "LayerSettingsTab",
@@ -350,8 +362,10 @@ const Constants = {
 
   // How many IDs should be held in a buffer for new instances of segment groups, trees etc
   // (see id reservation saga).
-  // Note: this value 10 should match the limit in the backend see AnnotationController.reserveIds
   IDEAL_ID_BUFFER_SIZE: import.meta.env.MODE === "test" ? 5 : 10,
+  // The largest block of IDs that can be reserved in one request.
+  // Note: this value should match maxIdBlockSize in AnnotationController.
+  MAX_ID_BLOCK_SIZE: 1000,
 } as const;
 
 /* Note that this must stay in sync with the back-end constant MaxMagForAgglomerateMapping
@@ -552,3 +566,5 @@ export enum PerformanceMarkEnum {
   TRACING_VIEW_LOAD = "tracing_view_load_start",
   SHADER_COMPILE = "shader_compile_start",
 }
+
+export const BOOKMARK_THUMBNAIL_MIME_TYPE = "image/jpeg";

@@ -7,12 +7,10 @@ import {
   type SegmentId,
   type Vector3,
 } from "viewer/model/volumetracing/core";
-import {
-  BucketJournal,
-  VolumeEditingSession,
-  WorkingDataCube,
-} from "viewer/model/volumetracing/not_yet_integrated";
+import { VolumeJournal } from "viewer/model/volumetracing/core/volume_journal";
 import { FakeBackend } from "./fake_backend";
+import { VolumeEditingSession } from "./volume_editing_session";
+import { WorkingDataCube } from "./working_data_cube";
 
 /**
  * An intentionally anisotropic pyramid, so the tests exercise per-axis factors
@@ -28,7 +26,7 @@ export const MAGS = new MagList([
 
 export interface Harness {
   backend: FakeBackend;
-  journal: BucketJournal;
+  journal: VolumeJournal;
   cube: WorkingDataCube;
   session: VolumeEditingSession;
   mags: MagList;
@@ -36,7 +34,7 @@ export interface Harness {
 
 export function createHarness(mags: MagList = MAGS): Harness {
   const backend = new FakeBackend();
-  const journal = new BucketJournal();
+  const journal = new VolumeJournal();
   const cube = new WorkingDataCube(backend, journal);
   const session = new VolumeEditingSession(cube, journal, mags);
   return { backend, journal, cube, session, mags };

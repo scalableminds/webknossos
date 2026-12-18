@@ -17,12 +17,19 @@ import {
   maySendSaveRequest,
 } from "viewer/model/accessors/annotation_accessor";
 import { getMagInfo } from "viewer/model/accessors/dataset_accessor";
+import { getVolumeTracings } from "viewer/model/accessors/volumetracing_accessor";
+import {
+  setBookmarkCreatedAtVersionAction,
+  setBookmarkThumbnailSavedAtVersionAction,
+} from "viewer/model/actions/annotation_actions";
 import {
   type OperationId,
   SYNC_RELATED_OPERATION_IDS,
 } from "viewer/model/actions/operation_context_actions";
 import {
   dispatchEnsureHasNewestVersionAsync,
+  notifyAboutRejectedTransactionsAction,
+  notifyAboutSavedTransactionsAction,
   type SaveNowAction,
   setHasSaveErrorAction,
   setLastSaveTimestampAction,
@@ -48,6 +55,12 @@ import {
   PUSH_THROTTLE_TIME,
   SAVE_RETRY_WAITING_TIME,
 } from "viewer/model/sagas/saving/save_saga_constants";
+import {
+  isValidityMarker,
+  type UpdateAction,
+  type UpdateActionsValidityAction,
+} from "viewer/model/sagas/volume/update_actions";
+import type { VolumeJournal } from "viewer/model/volumetracing/core/volume_journal";
 import { Model, Store } from "viewer/singletons";
 import type { SaveQueueEntry, WebknossosState } from "viewer/store";
 import { waitFor } from "../saga_helpers";
@@ -58,6 +71,9 @@ import {
 } from "./save_mutex_saga";
 
 const MAX_ON_CONFLICT_RETRIES = 10;
+// The tracingstore rejects invalid undo/redo markers with this status (see
+// AnnotationTransactionService.validateValidityMarkers).
+const UNPROCESSABLE_ENTITY = 422;
 
 export function* pushSaveQueueAsync(): Saga<never> {
   /*
@@ -240,19 +256,32 @@ export function* sendSaveRequestToServer(
    * The saga returns the number of save queue items that were saved.
    */
 
-  const fullSaveQueue = yield* select((state) => state.save.queue);
-  const saveQueue = sliceAppropriateBatchCount(fullSaveQueue);
-  let compactedSaveQueue = compactSaveQueue(saveQueue);
+  const saveQueue = yield* select((state) => state.save.queue);
+  const batch = sliceAppropriateBatchCount(saveQueue);
+  let compactedBatch = compactSaveQueue(batch);
   const version = yield* select((state) => state.annotation.version);
   const annotationId = yield* select((state) => state.annotation.annotationId);
   const tracingStoreUrl = yield* select((state) => state.annotation.tracingStore.url);
-  let versionIncrement;
-  [compactedSaveQueue, versionIncrement] = addVersionNumbers(compactedSaveQueue, version);
+  let versionIncrement: number;
+  [compactedBatch, versionIncrement] = addVersionNumbers(compactedBatch, version);
+  const savedVersions = yield* select((state) => state.save.versionByTransactionId);
+  const resolvedBatch = resolveMarkedTransactions(compactedBatch, savedVersions);
+  if (resolvedBatch == null) {
+    // An undo/redo refers to an edit whose version is unknown. That shouldn't happen: markers are
+    // always saved in a request of their own (see sliceAppropriateBatchCount), so the edits they
+    // refer to were saved in an earlier request, whose versions are remembered (see
+    // MAX_REMEMBERED_TRANSACTION_VERSIONS). Treated like a rejection.
+    console.warn("An undo or redo refers to an edit of unknown version. It is dropped.");
+    yield* call(dropRejectedMarkers, batch, compactedBatch);
+    return { numberOfSentItems: batch.length, hadConflict: false };
+  }
+  compactedBatch = resolvedBatch;
   let retryCount = 0;
 
   // This while-loop only exists for the purpose of a retry-mechanism
   while (true) {
-    let exceptionDuringMarkBucketsAsNotDirty = false;
+    // Errors after the server stored the request aren't retried, as that would send it again.
+    let exceptionAfterSuccessfulSave = false;
 
     try {
       const startTime = Date.now();
@@ -261,7 +290,7 @@ export function* sendSaveRequestToServer(
         `${tracingStoreUrl}/tracings/annotation/${annotationId}/update?token=`,
         {
           method: "POST",
-          data: compactedSaveQueue,
+          data: compactedBatch,
           compress: process.env.NODE_ENV === "production",
           // Suppressing error toast, as the doWithToken retry with personal token functionality should not show an error.
           // Instead the error is logged and setSaveErrorDisplay should take care of showing an error to the user.
@@ -279,29 +308,94 @@ export function* sendSaveRequestToServer(
         );
       }
 
+      // The journals learn about the save before anything else does, so that they agree with it.
+      // Only the last group of a transaction stands for it, as the tracingstore stores the
+      // transaction once that group arrives (see updateJournalsAfterSave).
+      const lastGroupsOfJournalTransactions = compactedBatch.filter(
+        (entry) => isLastTransactionGroup(entry) && isJournalTransaction(entry),
+      );
+      if (lastGroupsOfJournalTransactions.length > 0) {
+        const volumeTracingIds = yield* select((state) =>
+          getVolumeTracings(state.annotation).map((tracing) => tracing.tracingId),
+        );
+        try {
+          updateJournalsAfterSave(
+            lastGroupsOfJournalTransactions,
+            volumeTracingIds,
+            version + versionIncrement,
+          );
+        } catch (error) {
+          console.warn("Error when updating the volume journals. No retry possible. Error:", error);
+          exceptionAfterSuccessfulSave = true;
+          throw error;
+        }
+      }
       yield* put(setVersionNumberAction(version + versionIncrement));
       yield* put(setLastSaveTimestampAction());
-      yield* put(shiftSaveQueueAction(saveQueue.length));
+      yield* put(shiftSaveQueueAction(batch.length));
+      yield* setSavedBookmarkVersions(compactedBatch);
+
+      yield* put(
+        notifyAboutSavedTransactionsAction(
+          new Map(compactedBatch.map((entry) => [entry.transactionId, entry.version])),
+        ),
+      );
 
       try {
-        yield* call(markBucketsAsNotDirty, compactedSaveQueue);
+        yield* call(markBucketsAsNotDirty, compactedBatch);
       } catch (error) {
         // If markBucketsAsNotDirty fails some reason, wk cannot recover from this error.
         console.warn("Error when marking buckets as clean. No retry possible. Error:", error);
-        exceptionDuringMarkBucketsAsNotDirty = true;
+        exceptionAfterSuccessfulSave = true;
         throw error;
       }
 
       yield* call(setSaveErrorDisplay, false);
-      return { numberOfSentItems: saveQueue.length, hadConflict: false };
+      return { numberOfSentItems: batch.length, hadConflict: false };
     } catch (error) {
-      if (exceptionDuringMarkBucketsAsNotDirty) {
+      if (exceptionAfterSuccessfulSave) {
         throw error;
       }
 
+      const httpStatus = getHttpStatus(error);
+      if (httpStatus === UNPROCESSABLE_ENTITY && compactedBatch.every(consistsOfValidityMarkers)) {
+        // The server rejected an undo or redo (see InvalidationRefoldPlanner.validate), before
+        // storing it. Retrying won't help, and would block saving forever. So it is dropped, and
+        // the undo saga is told. As markers are sent in requests of their own, nothing else is
+        // dropped with it. Other failures (e.g., 400 for an unavailable storage) are no verdict
+        // on the marker, which may even be stored already, so those are retried.
+        console.warn("The server rejected an undo or redo, which is dropped. Error:", error);
+        yield* call(dropRejectedMarkers, batch, compactedBatch);
+        // The server's error (which contains its reason) isn't an Error, so it is prefixed with a
+        // readable title. The rejection is expected occasionally (e.g., for an undo of a version
+        // that is too old), so it is reported as a warning.
+        yield* call(
+          { context: ErrorHandling, fn: ErrorHandling.notifyWithPrefix },
+          error,
+          "The server rejected an undo or redo: ",
+          {
+            markers: compactedBatch.flatMap((entry) =>
+              entry.actions.filter(isValidityMarker).map((action) => ({
+                name: action.name,
+                markedVersion:
+                  action.name === "invalidateUpdateActionsFromVersion"
+                    ? action.value.invalidatedVersion
+                    : action.value.revalidatedVersion,
+                version: entry.version,
+              })),
+            ),
+            compactedBatch,
+          },
+          "warning",
+        );
+        // Earlier attempts may have failed for other reasons. As for a successful save, that
+        // error is resolved. The undo saga warns about the rejection separately.
+        yield* call(setSaveErrorDisplay, false);
+        return { numberOfSentItems: batch.length, hadConflict: false };
+      }
+
       console.warn("Error during saving. Will retry. Error:", error);
-      // @ts-expect-error
-      if (error.status === 409 && !shouldFailOnConflict) {
+      if (httpStatus === 409 && !shouldFailOnConflict) {
         return { numberOfSentItems: 0, hadConflict: true };
       }
 
@@ -315,16 +409,15 @@ export function* sendSaveRequestToServer(
         yield* call(setSaveErrorDisplay, true);
       }
 
-      // Log the error to airbrake. Also compactedSaveQueue needs to be within an object
+      // Log the error to airbrake. Also compactedBatch needs to be within an object
       // as otherwise the entries would be spread by the notify function.
       // @ts-expect-error
       yield* call({ context: ErrorHandling, fn: ErrorHandling.notify }, error, {
-        compactedSaveQueue,
+        compactedBatch,
         retryCount,
       });
 
-      // @ts-expect-error
-      if (error.status === 409) {
+      if (httpStatus === 409) {
         // HTTP Code 409 'conflict' for dirty state
         window.onbeforeunload = null;
         yield* call(
@@ -367,13 +460,36 @@ function allowAdditionalOperation(pendingId: OperationId, state: WebknossosState
   return true;
 }
 
-function* markBucketsAsNotDirty(saveQueue: Array<SaveQueueEntry>) {
+// The individual actions are needed by the undo saga, so they are not batched.
+function* setSavedBookmarkVersions(batch: Array<SaveQueueEntry>) {
+  for (const entry of batch) {
+    for (const action of entry.actions) {
+      if (action.name === "addBookmark") {
+        yield* put(setBookmarkCreatedAtVersionAction(action.value.id, entry.version));
+      }
+      if (
+        (action.name === "addBookmark" || action.name === "updateBookmarkThumbnail") &&
+        action.value.largeThumbnailDataBase64 != null
+      ) {
+        yield* put(
+          setBookmarkThumbnailSavedAtVersionAction(
+            action.value.id,
+            entry.version,
+            action.value.largeThumbnailDataBase64,
+          ),
+        );
+      }
+    }
+  }
+}
+
+function* markBucketsAsNotDirty(batch: Array<SaveQueueEntry>) {
   const getLayerAndMagInfoForTracingId = memoizeOne((tracingId: string) => {
     const segmentationLayer = Model.getSegmentationTracingLayer(tracingId);
     const segmentationMagInfo = getMagInfo(segmentationLayer.mags);
     return [segmentationLayer, segmentationMagInfo] as const;
   });
-  for (const saveEntry of saveQueue) {
+  for (const saveEntry of batch) {
     for (const updateAction of saveEntry.actions) {
       if (updateAction.name === "updateBucket") {
         const { actionTracingId: tracingId } = updateAction.value;
@@ -436,9 +552,167 @@ export function closeSaveErrorToasts(): void {
   Toast.close(messages["save.failed"]);
 }
 
+// Drops a request of undo/redo markers from the save queue that can't be saved, reverts them in
+// the journals, and tells the undo saga.
+function* dropRejectedMarkers(
+  batch: Array<SaveQueueEntry>,
+  compactedBatch: Array<SaveQueueEntry>,
+): Saga<void> {
+  yield* put(shiftSaveQueueAction(batch.length));
+  for (const entry of compactedBatch) {
+    // Marker transactions consist of markers only (see consistsOfValidityMarkers).
+    const tracingIds = new Set(
+      entry.actions.filter(isValidityMarker).map((action) => action.value.actionTracingId),
+    );
+    for (const tracingId of tracingIds) {
+      const { cube } = Model.getSegmentationTracingLayer(tracingId);
+      for (const address of cube.getJournalIfExists()?.removeMarker(entry.transactionId) ?? []) {
+        const bucket = cube.getBucket(address);
+        if (bucket.type === "data") bucket.refoldFromJournal();
+      }
+    }
+  }
+  yield* put(
+    notifyAboutRejectedTransactionsAction(compactedBatch.map((entry) => entry.transactionId)),
+  );
+}
+
+/*
+ * Undo/redo markers may refer to the save queue transaction of an edit that wasn't saved yet
+ * when the marker was made (see invalidateUpdateActionsFromVersion). Resolves them to the
+ * version the transaction was saved at. As markers are always saved in a request of their own
+ * (see sliceAppropriateBatchCount), that happened in an earlier request. Null if a version is
+ * unknown.
+ */
+function resolveMarkedTransactions(
+  batch: Array<SaveQueueEntry>,
+  savedVersions: Readonly<Record<string, number>>,
+): Array<SaveQueueEntry> | null {
+  const resolvedBatch: Array<SaveQueueEntry> = [];
+  for (const entry of batch) {
+    const actions: Array<UpdateAction> = [];
+    for (const action of entry.actions) {
+      if (!isValidityMarker(action) || action.value.markedTransactionId == null) {
+        actions.push(action);
+        continue;
+      }
+      const version = savedVersions[action.value.markedTransactionId];
+      if (version == null) {
+        return null;
+      }
+      actions.push(withMarkedVersion(action, version));
+    }
+    resolvedBatch.push({ ...entry, actions });
+  }
+  return resolvedBatch;
+}
+
+// The marker with the given version instead of a transaction (see resolveMarkedTransactions).
+function withMarkedVersion(
+  marker: UpdateActionsValidityAction,
+  version: number,
+): UpdateActionsValidityAction {
+  if (marker.name === "invalidateUpdateActionsFromVersion") {
+    const { markedTransactionId: _markedTransactionId, ...value } = marker.value;
+    return { ...marker, value: { ...value, invalidatedVersion: version } };
+  }
+  const { markedTransactionId: _markedTransactionId, ...value } = marker.value;
+  return { ...marker, value: { ...value, revalidatedVersion: version } };
+}
+
+// Tells the volume journals at which versions the user's edits and undo/redo markers were saved
+// (only the last groups of their transactions, see lastGroupsOfJournalTransactions above), and
+// trims the journals (see VolumeJournal).
+// A transaction with many update actions is stored in several save queue entries, its transaction
+// groups (see transactionGroupIndex and transactionGroupCount). They can be sent in different save
+// requests. The tracingstore stores the transaction only once its last group arrives. Until then,
+// the backend's data doesn't contain it, even at the transaction's version. So the journals are
+// told only about the last group.
+// All volume layers' journals are told (there are only a few), which is simpler than keeping track
+// of the layers that a transaction's earlier groups changed. A journal ignores transactions of
+// other layers.
+function updateJournalsAfterSave(
+  lastGroupsOfSavedTransactions: Array<SaveQueueEntry>,
+  volumeTracingIds: Array<string>,
+  newestVersion: number,
+): void {
+  const cubesWithJournal = volumeTracingIds
+    .map((tracingId) => Model.getSegmentationTracingLayer(tracingId).cube)
+    .filter((cube) => cube.getJournalIfExists() != null);
+  const journals = cubesWithJournal.map((cube) => cube.getJournal());
+  for (const lastGroup of lastGroupsOfSavedTransactions) {
+    tellJournalsTransactionWasSaved(journals, lastGroup);
+  }
+  // Trimmed once per request, after the journals were told about all saved transactions, as
+  // trimming goes through all logs of a journal.
+  for (const cube of cubesWithJournal) cube.trimJournal(newestVersion);
+}
+
+// Whether the entry is the last group of its transaction. Every save queue entry belongs to a
+// transaction (see transactionId), though most transactions consist of a single entry (group 0 of
+// 1), which this is true for as well. Only a transaction with many update actions is split into
+// several groups.
+function isLastTransactionGroup(entry: SaveQueueEntry): boolean {
+  return entry.transactionGroupIndex === entry.transactionGroupCount - 1;
+}
+
+// Whether the entry belongs to a transaction the journals know about: an edit saved as partial
+// bucket updates or undo/redo markers. These transactions consist of nothing else, so each of
+// their groups tells.
+function isJournalTransaction(entry: SaveQueueEntry): boolean {
+  return entry.actions.some(
+    (action) => isValidityMarker(action) || action.name === "updateBucketPartial",
+  );
+}
+
+function tellJournalsTransactionWasSaved(
+  journals: Array<VolumeJournal>,
+  lastGroup: SaveQueueEntry,
+): void {
+  // An entry consists of either undo/redo markers or other update actions (see
+  // consistsOfValidityMarkers).
+  const isMarkerTransaction = lastGroup.actions.some(isValidityMarker);
+  for (const journal of journals) {
+    if (isMarkerTransaction) {
+      journal.setVersionOfMarker(lastGroup.transactionId, lastGroup.version);
+    } else {
+      journal.setVersionOfEdit(lastGroup.transactionId, lastGroup.version);
+    }
+  }
+}
+
+// The HTTP status code of a failed request (see handle_request_error_helper), or null for other errors.
+function getHttpStatus(error: unknown): number | null {
+  return typeof error === "object" &&
+    error != null &&
+    "status" in error &&
+    typeof error.status === "number"
+    ? error.status
+    : null;
+}
+
+// Whether the entry consists of undo/redo markers. Entries that mix them with other update actions
+// aren't supported (see pushValidityMarkerTransaction), as a rejection couldn't be handled.
+function consistsOfValidityMarkers(entry: SaveQueueEntry): boolean {
+  const markerCount = entry.actions.filter(isValidityMarker).length;
+  if (markerCount > 0 && markerCount < entry.actions.length) {
+    throw new Error("A save queue entry must not mix undo/redo markers with other update actions.");
+  }
+  return markerCount > 0;
+}
+
 // This function returns the first n batches of the provided array, so that the count of
-// all actions in these n batches does not exceed MAXIMUM_ACTION_COUNT_PER_SAVE
-function sliceAppropriateBatchCount(batches: Array<SaveQueueEntry>): Array<SaveQueueEntry> {
+// all actions in these n batches does not exceed MAXIMUM_ACTION_COUNT_PER_SAVE.
+// A transaction of undo/redo markers is sent in a request of its own, so that a rejection by the
+// server can be attributed to it (see sendSaveRequestToServer).
+function sliceAppropriateBatchCount(allBatches: Array<SaveQueueEntry>): Array<SaveQueueEntry> {
+  const firstMarkerIndex = allBatches.findIndex(consistsOfValidityMarkers);
+  if (firstMarkerIndex === 0) {
+    const { transactionId } = allBatches[0];
+    const end = allBatches.findIndex((batch) => batch.transactionId !== transactionId);
+    return end === -1 ? allBatches : allBatches.slice(0, end);
+  }
+  const batches = firstMarkerIndex === -1 ? allBatches : allBatches.slice(0, firstMarkerIndex);
   const slicedBatches = [];
   let actionCount = 0;
 
@@ -456,6 +730,21 @@ function sliceAppropriateBatchCount(batches: Array<SaveQueueEntry>): Array<SaveQ
   return slicedBatches;
 }
 
+// Sets the createdAtVersion of added bookmarks and the thumbnailSavedAtVersion of sent thumbnails to the
+// version of the save request. As the versions are assigned anew for every save request (e.g.
+// after rebasing), so are these. The server rejects the request if they don't match.
+function addVersionToBookmarkAction(action: UpdateAction, version: number): UpdateAction {
+  if (action.name !== "addBookmark" && action.name !== "updateBookmarkThumbnail") {
+    return action;
+  }
+  const hasThumbnails =
+    action.value.largeThumbnailDataBase64 != null || action.value.smallThumbnailDataBase64 != null;
+  const thumbnailSavedAtVersion = hasThumbnails ? version : action.value.thumbnailSavedAtVersion;
+  return action.name === "addBookmark"
+    ? { ...action, value: { ...action.value, createdAtVersion: version, thumbnailSavedAtVersion } }
+    : { ...action, value: { ...action.value, thumbnailSavedAtVersion } };
+}
+
 export function addVersionNumbers(
   updateActionsBatches: Array<SaveQueueEntry>,
   lastVersion: number,
@@ -465,7 +754,13 @@ export function addVersionNumbers(
     if (batch.transactionGroupIndex === 0) {
       versionIncrement++;
     }
-    return { ...batch, version: lastVersion + versionIncrement };
+    const version = lastVersion + versionIncrement;
+    const actions = batch.actions.some(
+      (action) => action.name === "addBookmark" || action.name === "updateBookmarkThumbnail",
+    )
+      ? batch.actions.map((action) => addVersionToBookmarkAction(action, version))
+      : batch.actions;
+    return { ...batch, actions, version };
   });
   return [batchesWithVersions, versionIncrement];
 }

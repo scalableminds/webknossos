@@ -2,6 +2,7 @@ import { CloseOutlined } from "@ant-design/icons";
 import { Alert, Flex, InputNumber, Spin, Typography } from "antd";
 import FastTooltip from "components/fast_tooltip";
 import { Slider } from "components/slider";
+import { useDevicePixelRatio } from "libs/react_hooks";
 import { roundTo } from "libs/utils";
 import debounce from "lodash-es/debounce";
 import range from "lodash-es/range";
@@ -190,6 +191,7 @@ function drawHistogram(
 
 function drawHistograms(
   canvas: HTMLCanvasElement,
+  pixelRatio: number,
   props: Pick<
     HistogramProps,
     "min" | "max" | "data" | "defaultMinMax" | "intensityRangeMin" | "intensityRangeMax"
@@ -199,8 +201,9 @@ function drawHistograms(
   if (ctx == null) {
     return;
   }
-  // Flip the canvas vertically, so that y=0 is at the bottom.
-  ctx.setTransform(1, 0, 0, -1, 0, CANVAS_HEIGHT);
+  // Flip the canvas vertically, so that y=0 is at the bottom. The backing store is scaled by
+  // the device pixel ratio, so that the histogram is drawn sharply on HiDPI displays.
+  ctx.setTransform(pixelRatio, 0, 0, -pixelRatio, 0, CANVAS_HEIGHT * pixelRatio);
   ctx.lineWidth = 1;
   ctx.lineJoin = "round";
   ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
@@ -300,6 +303,7 @@ export default function Histogram(props: HistogramProps) {
   } = props;
   const dispatch = useDispatch();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const pixelRatio = useDevicePixelRatio();
   const [pendingRange, setPendingRange] = useState<PendingRange | null>(null);
 
   const onChangeLayer = (
@@ -343,7 +347,7 @@ export default function Histogram(props: HistogramProps) {
 
   useEffect(() => {
     if (canvasRef.current != null) {
-      drawHistograms(canvasRef.current, {
+      drawHistograms(canvasRef.current, pixelRatio, {
         data,
         min,
         max,
@@ -352,7 +356,7 @@ export default function Histogram(props: HistogramProps) {
         intensityRangeMax,
       });
     }
-  }, [data, min, max, defaultMinMax, intensityRangeMin, intensityRangeMax]);
+  }, [data, min, max, defaultMinMax, intensityRangeMin, intensityRangeMax, pixelRatio]);
 
   const { min: minRange, max: maxRange } = getMinAndMax({ min, max, data, defaultMinMax });
   const isPendingRangeCurrent =
@@ -431,8 +435,8 @@ export default function Histogram(props: HistogramProps) {
         {maybeWarning && <div style={{ position: "absolute", zIndex: 1 }}>{maybeWarning}</div>}
         <canvas
           ref={canvasRef}
-          width={CANVAS_WIDTH}
-          height={CANVAS_HEIGHT}
+          width={Math.round(CANVAS_WIDTH * pixelRatio)}
+          height={Math.round(CANVAS_HEIGHT * pixelRatio)}
           // Shrink (keeping the aspect ratio) when a vertical scrollbar takes space from the sidebar.
           style={{ opacity: maybeWarning ? 0.5 : 1, width: "100%", maxWidth: CANVAS_WIDTH }}
         />
@@ -501,7 +505,7 @@ export default function Histogram(props: HistogramProps) {
                 type="secondary"
                 style={{
                   ...axisLabelStyle,
-                  fontFamily: "monospace",
+                  fontVariantNumeric: "tabular-nums",
                   cursor: "pointer",
                   whiteSpace: "nowrap",
                 }}

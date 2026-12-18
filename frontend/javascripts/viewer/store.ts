@@ -7,6 +7,7 @@ import type {
   AdditionalAxis,
   AnnotationCollaborationMode,
   AnnotationLayerDescriptor,
+  APIAnnotationBookmark,
   APIAnnotationType,
   APIAnnotationVisibility,
   APIConnectomeFile,
@@ -52,6 +53,7 @@ import defaultState from "viewer/default_state";
 import type { TracingStats } from "viewer/model/accessors/annotation_accessor";
 import type { AnnotationTool, AnnotationToolId } from "viewer/model/accessors/tool_accessor";
 import type { Action } from "viewer/model/actions/actions";
+import type { ReservableIdDomain } from "viewer/model/actions/id_reservation_actions";
 import actionLoggerMiddleware from "viewer/model/helpers/action_logger_middleware";
 import overwriteActionMiddleware from "viewer/model/helpers/overwrite_action_middleware";
 import reduceReducers from "viewer/model/helpers/reduce_reducers";
@@ -65,6 +67,9 @@ import { eventEmitterMiddleware } from "./model/helpers/event_emitter_middleware
 import OrganizationReducer from "./model/reducers/organization_reducer";
 import type { TreeGroup, TreeMap } from "./model/types/tree_types";
 import type { StartAiJobDrawerState } from "./view/ai_jobs/constants";
+import type { LandmarkPairInfo } from "./view/layer_registration/helpers/layer_registration_helpers";
+import type { LayerRegistrationViewState } from "./view/layer_registration/layer_registration_protocol";
+import type { ListFilterSort } from "./view/right_border_tabs/shared/filter_sort/list_filter_sort";
 
 export type UserBoundingBoxForServer = {
   boundingBox: BoundingBoxObject;
@@ -119,6 +124,10 @@ export type Annotation = {
   readonly restrictions: RestrictionsAndSettings;
   readonly visibility: AnnotationVisibility;
   readonly annotationLayers: Array<AnnotationLayerDescriptor>;
+  readonly bookmarks: Array<APIAnnotationBookmark>;
+  // The largest bookmark id the annotation ever had when it was loaded, also counting deleted
+  // bookmarks.
+  readonly largestBookmarkIdOnLoad: number;
   readonly tags: Array<string>;
   readonly stats: TracingStats | null | undefined;
   readonly description: string;
@@ -150,6 +159,42 @@ export type SkeletonTracing = TracingBase & {
   readonly activeNodeId: number | null | undefined;
   readonly cachedMaxNodeId: number;
 };
+export type AgglomerateDiffDescriptor = {
+  readonly layerName: string;
+  // The agglomerate mapping of the agglomerate skeleton
+  readonly mappingName: string;
+  readonly agglomerateId: bigint;
+  readonly referenceMappingName: string;
+};
+// Identifies a diff in AgglomerateDiffOverlay.diffs (see getAgglomerateDiffKey)
+export type AgglomerateDiffKey = string;
+export type AgglomerateDiff = AgglomerateDiffDescriptor & {
+  readonly status: "loading" | "loaded" | "failed";
+  // The agglomerate is compared to the reference agglomerate that contains the segment at this
+  // (floored) position in the coordinate system of the layer.
+  readonly positionInLayer: Vector3;
+  // The agglomerate skeleton (annotation tree) of the diff. Null while the agglomerate skeleton is
+  // still loading (see requestAgglomerateDiffAction and isAwaitingAgglomerateSkeleton).
+  readonly sourceTreeId: number | null;
+  // The diff is only shown while its agglomerate skeleton is visible and its layer is enabled
+  readonly isVisible: boolean;
+  // The fields below are only set once the diff is loaded
+  readonly referenceAgglomerateId: bigint | null;
+  // The trees of the overlay skeleton that show this diff
+  readonly treeIds: Array<number>;
+  // Only set if the diff failed
+  readonly errorMessage: string | null;
+};
+// The differences of the loaded agglomerate skeletons to the reference mappings are
+// derived from the agglomerate skeletons and the reference mappings (see agglomerate_diff_saga.ts).
+// They are only kept locally, so they can never become inconsistent with the agglomerate skeletons.
+export type AgglomerateDiffOverlay = {
+  readonly diffs: Record<AgglomerateDiffKey, AgglomerateDiff>;
+  // Holds the trees of all diffs (one for the added and one for the removed edges per diff).
+  // It is rendered on top of the annotation's skeleton. In contrast to annotation trees, these
+  // trees are not necessarily connected.
+  readonly skeleton: SkeletonTracing;
+};
 // LocalSkeletonState holds user-local skeleton state that is not persisted
 // on the server. It deliberately lives outside of state.annotation.skeleton
 // so that it is not affected by the snapshot/restore machinery used while
@@ -163,6 +208,7 @@ export type LocalSkeletonState = {
   readonly activeGroupId: number | null | undefined;
   readonly navigationList: NavigationList;
   readonly showSkeletons: boolean;
+  readonly agglomerateDiffOverlay: AgglomerateDiffOverlay;
 };
 // The part of LocalSkeletonState that undo/redo saves and restores together
 // with the SkeletonTracing, so that the active tree always matches the active node.
@@ -293,6 +339,13 @@ export type DatasetLayerConfiguration = {
   readonly isInEditMode: boolean;
   readonly gammaCorrectionValue: number;
   readonly mapping?: { name: string; type: MappingType } | null | undefined;
+  // Only used for segmentation layers: the agglomerate mapping (agglomerate file) that loaded
+  // agglomerate skeletons are compared against (see AgglomerateDiffOverlay). Like isDisabled,
+  // it is only stored in the annotation-specific view configuration (see settings_saga).
+  readonly agglomerateDiffReferenceMappingName?: string | null;
+  // Only used for segmentation layers: whether loaded agglomerate skeletons are compared to the
+  // reference above. Stored like agglomerateDiffReferenceMappingName.
+  readonly isAgglomerateDiffEnabled?: boolean;
 };
 export type LoadingStrategy = "BEST_QUALITY_FIRST" | "PROGRESSIVE_QUALITY";
 
@@ -389,6 +442,7 @@ export type UserConfiguration = {
   readonly quickSelect: QuickSelectConfig;
   readonly renderWatermark: boolean;
   readonly antialiasRendering: boolean;
+  readonly hiDpiRendering: boolean;
   readonly activeToolkit: Toolkit;
   readonly timestampsForTools: Record<AnnotationToolId, number>;
   readonly erasePreference: "ERASE_BRUSH" | "ERASE_TRACE";
@@ -529,6 +583,9 @@ export type SaveState = {
   readonly mutexState: AnnotationMutexInformation;
   readonly rebaseRelevantServerAnnotationState: RebaseRelevantAnnotationState;
   readonly proofreadingPostProcessingInfo: ProofreadingPostProcessingInfo | undefined | null;
+  // The versions recently saved transactions got (see notifyAboutSavedTransactionsAction),
+  // at most MAX_REMEMBERED_TRANSACTION_VERSIONS. Undo/redo markers refer to edits by version.
+  readonly versionByTransactionId: Readonly<Record<string, number>>;
 };
 export type Flycam = {
   readonly zoomStep: number;
@@ -581,6 +638,12 @@ export type BorderOpenStatus = {
   right: boolean;
 };
 export type Theme = "light" | "dark";
+// Restricts the segment statistics tab to a subset of the visible segmentation layer. A group is
+// referenced by id so that the statistics always reflect the group's current contents. The scope
+// only applies to the layer it was chosen in, since ids are not unique across layers.
+export type SegmentStatisticsScope =
+  | { readonly kind: "group"; readonly layerName: string; readonly groupId: number }
+  | { readonly kind: "segments"; readonly layerName: string; readonly segmentIds: bigint[] };
 export type ContextMenuInfo = {
   readonly contextMenuPosition: Readonly<[number, number]> | null | undefined;
   readonly clickedNodeId: number | null | undefined;
@@ -608,11 +671,18 @@ type UiInformation = {
   readonly showRenderAnimationModal: boolean;
   readonly activeTool: AnnotationTool;
   readonly activeUserBoundingBoxId: number | null | undefined;
+  // Asks the bookmarks tab to jump to this bookmark and to start renaming it.
+  readonly bookmarkIdToFocus: number | null;
   readonly storedLayouts: Record<string, any>;
   readonly isImportingMesh: boolean;
   readonly isInAnnotationView: boolean;
   readonly hasOrganizations: boolean;
   readonly borderOpenStatus: BorderOpenStatus;
+  // Null means that the statistics of all segments of the visible segmentation layer are shown.
+  readonly segmentStatisticsScope: SegmentStatisticsScope | null;
+  // The "Filter and sort" settings of the segment list, per segmentation layer. A layer
+  // without an entry uses DEFAULT_SEGMENT_LIST_FILTER_SORT. Not persisted with the annotation.
+  readonly segmentListFilterSortByLayer: Record<LayerNameAsKey, ListFilterSort>;
   // The OS color scheme. Use getActiveTheme() for the theme that is actually in effect.
   readonly systemTheme: Theme;
   readonly isWkInitialized: boolean;
@@ -641,6 +711,11 @@ type BaseMeshInformation = {
 export type AdHocMeshInformation = BaseMeshInformation & {
   readonly isPrecomputed: false;
   readonly mappingType: MappingType | null | undefined;
+  // The index of the mag the mesh was computed in.
+  readonly magIndex: number;
+  // Whether the mesh was meshed per unmapped segment (supervoxel), so that its supervoxels can be
+  // selected in the 3D viewport. Only meshes computed with an editable mapping are.
+  readonly isSplitByUnmappedSegment: boolean;
 };
 export type PrecomputedMeshInformation = BaseMeshInformation & {
   readonly isPrecomputed: true;
@@ -670,9 +745,18 @@ export type LocalMeshesInfo =
   | Record<LayerNameAsKey, Record<BigIntAsKey, MeshInformation> | undefined>
   | undefined;
 
-// A single entry of the id reservation mechanism (see id_reservation_saga.ts). `used`
-// marks whether the id has already been assigned to a newly created item.
-export type IdReservation = { id: number; used: boolean };
+// A block of ids reserved for this tab (see id_reservation_saga.ts). The ids nextId..lastId
+// (inclusive) have not been handed out yet. domain and tracingId identify the backend counter
+// the block belongs to (tracingId is ANNOTATION_SCOPED_TRACING_ID for bookmarks). Blocks reserved
+// from the backend have a reservationId, which is needed to give back their unused ids. Locally
+// created blocks have none.
+export type IdBlock = {
+  domain: ReservableIdDomain;
+  tracingId: string;
+  nextId: number;
+  lastId: number;
+  reservationId?: string;
+};
 
 // LocalSegmentationState holds per-layer segmentation state that is not
 // persisted on the server (in contrast to the VolumeTracing which must only
@@ -706,7 +790,6 @@ export type LocalSegmentationState = {
   readonly contourTracingMode: ContourMode;
   // Stores points of the currently drawn region in layer-space coordinates.
   readonly contourList: Array<Vector3>;
-  readonly idReservations: Record<"SegmentGroup", IdReservation[]>;
   // The position of the "proofreading marker" (a cross) is stored separately.
   // In earlier versions, the anchor position of the current segment was simply used.
   // However, the anchor position can be updated by another user (in collab mode) which
@@ -724,10 +807,8 @@ export type LocalSegmentationState = {
 // in contrast to StoreAnnotation, which mirrors the persisted/synced annotation and is stashed
 // and restored during rebasing, see rebasing_sagas.ts).
 export type LocalAnnotationState = {
-  // Bounding boxes are shared/mirrored across all tracings of an annotation (see
-  // updateUserBoundingBoxes in annotation_reducer.ts), so their id reservations are
-  // tracked here on the annotation level instead of per segmentation layer.
-  readonly idReservationsForBoundingBoxes: IdReservation[];
+  // The id blocks of this tab for all domains and tracings, in the order they were reserved.
+  readonly idBlocks: IdBlock[];
 };
 
 export type StoreDataset = APIDataset & {
@@ -757,6 +838,14 @@ export type OperationContextState = {
   }>;
 };
 
+// What the layer registration page tells a landmark iframe (see
+// layer_registration_landmark_iframe.ts). The page sends each part with the cross-origin command of
+// the same name. Null until it did, and always null outside of the landmark iframes.
+export type LayerRegistrationLandmarkIframeState = {
+  readonly viewState: LayerRegistrationViewState | null;
+  readonly landmarkPairInfo: LandmarkPairInfo | null;
+};
+
 export type WebknossosState = {
   readonly datasetConfiguration: DatasetConfiguration;
   readonly userConfiguration: UserConfiguration;
@@ -780,6 +869,7 @@ export type WebknossosState = {
   readonly localSkeletonState: LocalSkeletonState;
   readonly localAnnotationState: LocalAnnotationState;
   readonly operationContext: OperationContextState;
+  readonly layerRegistrationLandmarkIframe: LayerRegistrationLandmarkIframeState;
 };
 const sagaMiddleware = createSagaMiddleware();
 export type Reducer = (state: WebknossosState, action: Action) => WebknossosState;

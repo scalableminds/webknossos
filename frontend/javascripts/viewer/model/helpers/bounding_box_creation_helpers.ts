@@ -1,8 +1,8 @@
 import type { Dispatch } from "redux";
 import type { Vector3 } from "viewer/constants";
 import { getSceneControllerOrNull } from "viewer/controller/scene_controller_provider";
-import { dispatchGetNewIdAsync } from "viewer/model/actions/actions";
 import { addUserBoundingBoxAction } from "viewer/model/actions/annotation_actions";
+import { dispatchGetNewIdAsync } from "viewer/model/actions/id_reservation_actions";
 import { waitUntilRebaseFinished } from "viewer/model/helpers/rebase_helpers";
 import type { UserBoundingBoxWithoutId } from "viewer/store";
 

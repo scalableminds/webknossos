@@ -27,6 +27,11 @@ export const NodeTypes = {
 };
 export const COLOR_TEXTURE_WIDTH = 1024.0;
 export const COLOR_TEXTURE_WIDTH_FIXED = COLOR_TEXTURE_WIDTH.toFixed(1);
+// The alpha channel of a tree color encodes the visibility of the tree (0: invisible, 0.5: only
+// the nodes are visible, 1: visible). For dimmed trees, DIMMED_TREE_ALPHA_OFFSET is added.
+export const DIMMED_TREE_ALPHA_OFFSET = 2.0;
+// E.g., agglomerate skeletons are dimmed while their agglomerate diff is shown on top of them
+export const DIMMED_TREE_OPACITY = 0.25;
 
 class NodeShader {
   material: RawShaderMaterial;
@@ -45,6 +50,11 @@ class NodeShader {
       glslVersion: GLSL3,
     });
     shaderEditor.addMaterial("node", this.material);
+    this.material.onBeforeRender = (renderer) => {
+      // Offscreen renderings (picking, screenshots) use render targets sized in CSS pixels.
+      this.uniforms.pixelRatio.value =
+        renderer.getRenderTarget() == null ? renderer.getPixelRatio() : 1;
+    };
   }
 
   setupUniforms(treeColorTexture: DataTexture): void {
@@ -65,6 +75,12 @@ class NodeShader {
         value: state.userConfiguration.particleSize,
       },
       viewportScale: {
+        value: 1,
+      },
+      // Ratio between drawing buffer pixels and CSS pixels of the current render target.
+      // gl_PointSize is measured in drawing buffer pixels, so node sizes have to be scaled
+      // to look the same on HiDPI canvases. Updated before each draw, see onBeforeRender.
+      pixelRatio: {
         value: 1,
       },
       overrideNodeRadius: {
@@ -209,6 +225,7 @@ uniform mat4 projectionMatrix;
 uniform float planeZoomFactor;
 uniform float unitPerPixelAtZoomStep1;
 uniform float viewportScale;
+uniform float pixelRatio;
 uniform float activeNodeId;
 uniform float activeTreeId;
 uniform float overrideParticleSize; // node radius for equally size nodes
@@ -249,6 +266,7 @@ out float v_isHighlightedCommented;
 out float v_isActiveNode;
 out float v_innerPointSize;
 out float v_outerPointSize;
+out float v_opacity;
 in float nodeId;
 in float treeId;
 
@@ -295,9 +313,10 @@ void main() {
     vec4 rgba = texelFetch(treeColors, treeIdToTextureCoordinate, 0);
 
     color = rgba.rgb;
-    float alpha = rgba.a;
+    float alpha = mod(rgba.a, ${formatNumberAsGLSLFloat(DIMMED_TREE_ALPHA_OFFSET)});
     // A alpha value of 0.5 indicates that the edges of the tree are not visible but its nodes are.
     bool isVisible = alpha == 1.0 || alpha == 0.5 ;
+    v_opacity = rgba.a >= ${formatNumberAsGLSLFloat(DIMMED_TREE_ALPHA_OFFSET)} ? ${formatNumberAsGLSLFloat(DIMMED_TREE_OPACITY)} : 1.0;
 
     // DELETED OR INVISIBLE NODE
     if (type == ${NodeTypes.INVALID.toFixed(1)} || !isVisible) {
@@ -337,6 +356,7 @@ void main() {
         overrideParticleSize
       ) * viewportScale;
     }
+    gl_PointSize *= pixelRatio;
 
     // NODE COLOR FOR PICKING
     if (isPicking == 1) {
@@ -360,7 +380,7 @@ void main() {
 
       v_innerPointSize = gl_PointSize;
       v_outerPointSize = isOrthogonalMode
-        ? v_innerPointSize + 25.0
+        ? v_innerPointSize + 25.0 * pixelRatio
         : v_innerPointSize * 1.5;
       gl_PointSize = v_outerPointSize;
 
@@ -402,12 +422,16 @@ void main() {
 precision highp float;
 
 uniform float viewMode;
+// The precision has to match the declaration in the vertex shader (int defaults to mediump in
+// fragment shaders), otherwise the program fails to link.
+uniform highp int isPicking;
 
 in vec3 color;
 in float v_isHighlightedCommented;
 in float v_isActiveNode;
 in float v_innerPointSize;
 in float v_outerPointSize;
+in float v_opacity;
 
 out vec4 outputColor;
 
@@ -463,6 +487,11 @@ void main()
         // overwrites other nodes.
         discard;
       }
+    }
+
+    // During picking, the color encodes the node id, which must not be blended with the background
+    if (isPicking == 0) {
+      outputColor.a *= v_opacity;
     }
 }`;
   }

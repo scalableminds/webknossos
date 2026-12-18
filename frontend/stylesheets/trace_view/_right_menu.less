@@ -19,6 +19,56 @@
   height: 100%;
 }
 
+// --- Hovered and selected rows ----------------------------------------------------
+//
+// All lists in the right sidebar highlight their rows with the same --list-row-* colors. antd's own
+// colors are barely visible on the light Paper background. The segment and skeleton lists (.list-tree
+// below) tint the whole row instead of the node's title.
+//
+// The colors have to be opaque, because tables with fixed columns scroll their other cells below the
+// fixed ones. --sidebar-bg is defined in flex_layout_overwrites.less.
+.flex-layout-container {
+  --list-row-hover-bg: color-mix(in srgb, var(--sidebar-bg), black 6%);
+  --list-row-selected-bg: var(--ant-blue-3);
+  --list-row-selected-hover-bg: color-mix(in srgb, var(--ant-blue-3), var(--ant-blue-4) 40%);
+}
+
+.dark-theme .flex-layout-container {
+  --list-row-hover-bg: color-mix(in srgb, var(--sidebar-bg), white 8%);
+  --list-row-selected-bg: var(--ant-color-primary-bg);
+  --list-row-selected-hover-bg: var(--ant-color-primary-bg-hover);
+}
+
+.flex-layout-container {
+  .ant-tree .ant-tree-node-content-wrapper {
+    &:hover {
+      background-color: var(--list-row-hover-bg);
+    }
+
+    &.ant-tree-node-selected {
+      background-color: var(--list-row-selected-bg);
+
+      &:hover {
+        background-color: var(--list-row-selected-hover-bg);
+      }
+    }
+  }
+
+  .ant-table-wrapper .ant-table-tbody .ant-table-row {
+    > .ant-table-cell.ant-table-cell-row-hover {
+      background: var(--list-row-hover-bg);
+    }
+
+    &.ant-table-row-selected > .ant-table-cell {
+      background: var(--list-row-selected-bg);
+
+      &.ant-table-cell-row-hover {
+        background: var(--list-row-selected-hover-bg);
+      }
+    }
+  }
+}
+
 // --- Segment and skeleton lists ---------------------------------------------------
 //
 // Both tabs render the same row shell, one row per item:
@@ -57,11 +107,16 @@
     &:hover,
     // A segment that is hovered in the data viewports is highlighted in the list, too.
     &:has(.list-row--highlighted) {
-      background-color: var(--ant-color-fill-quaternary);
+      background-color: var(--list-row-hover-bg);
     }
 
     &.ant-tree-treenode-selected {
-      background-color: var(--ant-color-primary-bg);
+      background-color: var(--list-row-selected-bg);
+
+      &:hover,
+      &:has(.list-row--highlighted) {
+        background-color: var(--list-row-selected-hover-bg);
+      }
     }
 
     // The single selected item wraps its name over as many lines as it needs, so
@@ -327,23 +382,6 @@
     }
   }
 
-  // antd's default hover and selected-row colors are barely visible on the light Paper
-  // background. Selected rows use the same color as selected tree nodes (see theme.ts).
-  // Reset for dark mode in dark.less.
-  &.ant-table-wrapper .ant-table-tbody .ant-table-row {
-    > .ant-table-cell.ant-table-cell-row-hover {
-      background: var(--ant-color-fill-secondary);
-    }
-
-    &.ant-table-row-selected > .ant-table-cell {
-      background: var(--ant-blue-3);
-
-      &.ant-table-cell-row-hover {
-        background: color-mix(in srgb, var(--ant-blue-3), var(--ant-blue-4) 40%);
-      }
-    }
-  }
-
   .ant-table-row .ant-table-cell:first-child {
     // Hiding the extra checkbox column rendered due to using rowSelection in the table wrapping the bounding boxes.
     display: none;
@@ -488,5 +526,45 @@
 
   tr:last-child td:last-child {
     border-bottom-right-radius: var(--ant-border-radius);
+  }
+}
+
+// Like in .list-tree, the row actions are only shown while the bookmark is hovered,
+// focused or selected.
+.bookmark-list {
+  // antd's default of 12px leaves the rows rather loose.
+  .ant-list-item {
+    padding-block: 8px;
+    // So that the highlight of the selected bookmark surrounds the thumbnail.
+    padding-left: 2px;
+  }
+
+  .list-row__on-hover {
+    visibility: hidden;
+
+    // See .list-tree: only the buttons' own hover feedback is meant to be animated.
+    .ant-btn {
+      transition-property: color, background-color, border-color, box-shadow;
+    }
+  }
+
+  .ant-list-item:hover {
+    background-color: var(--list-row-hover-bg);
+  }
+
+  .bookmark-list__item--selected {
+    background-color: var(--list-row-selected-bg);
+
+    &:hover {
+      background-color: var(--list-row-selected-hover-bg);
+    }
+  }
+
+  .ant-list-item:hover,
+  .ant-list-item:focus-within,
+  .bookmark-list__item--selected {
+    .list-row__on-hover {
+      visibility: visible;
+    }
   }
 }

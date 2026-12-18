@@ -6,6 +6,7 @@ import com.scalableminds.util.tools.Fox
 import org.scalatest.wordspec.AsyncWordSpec
 
 import java.net.URI
+import scala.util.control.NonFatal
 import com.scalableminds.webknossos.datastore.datavault.{
   ByteRange,
   DataVault,
@@ -52,7 +53,7 @@ class DataVaultTestSuite extends AsyncWordSpec with ParallelTestExecution {
           .getOrElse(fail("Failed to create GoogleCloudDataVault"))
         test(new VaultPath(upath, vault))
       } catch {
-        case t: Throwable =>
+        case NonFatal(t) =>
           ws.close()
           throw t
       }

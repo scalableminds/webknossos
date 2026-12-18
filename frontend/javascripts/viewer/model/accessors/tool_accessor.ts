@@ -41,6 +41,7 @@ const _AnnotationToolHelper = {
   AREA_MEASUREMENT: "AREA_MEASUREMENT",
 } as const;
 
+// The documentation shows the icons and descriptions of the tools (see docs/ui/ui_elements.yml). Keep both in sync.
 class MoveTool extends AbstractAnnotationTool {
   static id = _AnnotationToolHelper.MOVE;
   static readableName = "Move Tool";
@@ -161,6 +162,9 @@ export const Toolkit = {
   VOLUME_TOOLS: "VOLUME_TOOLS",
   READ_ONLY_TOOLS: "READ_ONLY_TOOLS",
   SPLIT_SEGMENTS: "SPLIT_SEGMENTS",
+  // Only used by the layer registration landmark iframes (see
+  // layer_registration_landmark_iframe.ts). It is not offered in the toolkit switcher.
+  LANDMARKS: "LANDMARKS",
 } as const;
 export type Toolkit = (typeof Toolkit)[keyof typeof Toolkit];
 
@@ -189,6 +193,7 @@ export const Toolkits: Record<Toolkit, AnnotationTool[]> = {
     AnnotationTool.VOXEL_PIPETTE,
     AnnotationTool.BOUNDING_BOX,
   ] as AnnotationTool[],
+  LANDMARKS: [AnnotationTool.MOVE, AnnotationTool.SKELETON] as AnnotationTool[],
 };
 
 export const WRITE_TOOLS = without(Toolkits.ALL_TOOLS, ...Toolkits.READ_ONLY_TOOLS);

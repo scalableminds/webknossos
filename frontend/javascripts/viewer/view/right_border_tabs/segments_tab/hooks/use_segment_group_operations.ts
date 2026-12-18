@@ -1,6 +1,7 @@
 import { ExclamationCircleOutlined } from "@ant-design/icons";
 import { App } from "antd";
 import { useWkSelector } from "libs/react_hooks";
+import Toast from "libs/toast";
 import React, { useCallback, useState } from "react";
 import { useDispatch } from "react-redux";
 import type { Vector3 } from "viewer/constants";
@@ -9,6 +10,8 @@ import { getVisibleSegments } from "viewer/model/accessors/volumetracing_accesso
 import {
   batchUpdateGroupsAndSegmentsAction,
   setExpandedSegmentGroupsAction,
+  toggleAllSegmentsAction,
+  toggleSegmentGroupAction,
   updateSegmentAction,
 } from "viewer/model/actions/volumetracing_actions";
 import { api } from "viewer/singletons";
@@ -20,7 +23,12 @@ import {
   getExpandedGroups,
   MISSING_GROUP_ID,
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
-import { getGroupUiNodeKey, type SegmentsUiNode } from "../hierarchy";
+import {
+  getGroupUiNodeKey,
+  getSegmentNodesInGroup,
+  type SegmentGroupUiNode,
+  type SegmentsUiNode,
+} from "../hierarchy";
 import { getSegmentsOfGroupRecursively as getSegmentsOfGroupRecursivelyHelper } from "../segments_view_helper";
 
 export type SegmentGroupOperations = {
@@ -36,12 +44,26 @@ export type SegmentGroupOperations = {
   // Resolves all segments of a group and its subgroups (all segments for the root group).
   getSegmentsOfGroupRecursively: (groupId: number) => Segment[];
   setSegmentColor: (segments: Segment[], color: Vector3 | null) => void;
+  // Shows or hides the segments of a group and its subgroups (all segments for the root group).
+  // With onlyShownSegments, only the segments that the active filter shows are changed.
+  setGroupVisibility: (
+    groupNode: SegmentGroupUiNode,
+    isVisible: boolean,
+    onlyShownSegments: boolean,
+  ) => void;
   setExpandedGroups: (expandedKeys: Set<string>) => void;
   expandParentsOfNode: (node: SegmentsUiNode) => void;
   setSubgroupsExpansion: (groupId: number, expanded: boolean) => void;
 };
 
-export function useSegmentGroupOperations(): SegmentGroupOperations {
+/*
+ * isFiltered: whether a filter of the segment list is active (see SegmentsHierarchy.isFiltered).
+ */
+export function useSegmentGroupOperations({
+  isFiltered,
+}: {
+  isFiltered: boolean;
+}): SegmentGroupOperations {
   const dispatch = useDispatch();
   const { modal } = App.useApp();
   const visibleSegmentationLayer = useWkSelector(getVisibleSegmentationLayer);
@@ -55,8 +77,14 @@ export function useSegmentGroupOperations(): SegmentGroupOperations {
         return;
       }
       api.tracing.createSegmentGroup(null, parentGroupId, visibleSegmentationLayer.name);
+      if (isFiltered) {
+        // A new group is empty, and the filter hides groups without matching segments.
+        Toast.info(
+          "The new group was created, but it isn't shown while the segment list is filtered.",
+        );
+      }
     },
-    [visibleSegmentationLayer],
+    [visibleSegmentationLayer, isFiltered],
   );
 
   const deleteGroup = useCallback(
@@ -170,6 +198,31 @@ export function useSegmentGroupOperations(): SegmentGroupOperations {
     [dispatch, visibleSegmentationLayer],
   );
 
+  const setGroupVisibility = useCallback(
+    (groupNode: SegmentGroupUiNode, isVisible: boolean, onlyShownSegments: boolean) => {
+      if (visibleSegmentationLayer == null) {
+        return;
+      }
+      const layerName = visibleSegmentationLayer.name;
+      if (onlyShownSegments) {
+        // The group toggle actions would decide on, and change, the hidden segments as well.
+        const updateActions = getSegmentNodesInGroup(groupNode)
+          .filter(({ segment }) => segment.isVisible !== isVisible)
+          .map(({ segment }) =>
+            updateSegmentAction(segment.id, { isVisible }, layerName, undefined, true),
+          );
+        if (updateActions.length > 0) {
+          dispatch(batchUpdateGroupsAndSegmentsAction(updateActions));
+        }
+      } else if (groupNode.group.groupId === MISSING_GROUP_ID) {
+        dispatch(toggleAllSegmentsAction(layerName));
+      } else {
+        dispatch(toggleSegmentGroupAction(groupNode.group.groupId, layerName));
+      }
+    },
+    [dispatch, visibleSegmentationLayer],
+  );
+
   const setExpandedGroups = useCallback(
     (expandedKeys: Set<string>) => {
       if (visibleSegmentationLayer == null) {
@@ -229,6 +282,7 @@ export function useSegmentGroupOperations(): SegmentGroupOperations {
     moveGroupToGroup,
     getSegmentsOfGroupRecursively,
     setSegmentColor,
+    setGroupVisibility,
     setExpandedGroups,
     expandParentsOfNode,
     setSubgroupsExpansion,

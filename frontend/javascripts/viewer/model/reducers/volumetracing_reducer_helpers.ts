@@ -21,6 +21,7 @@ import {
   isVolumeAnnotationDisallowedForZoom,
 } from "viewer/model/accessors/volumetracing_accessor";
 import { updateKey, updateKey2 } from "viewer/model/helpers/deep_update";
+import { sanitizeMetadata } from "viewer/model/helpers/metadata_helpers";
 import { setDirectionReducer } from "viewer/model/reducers/flycam_reducer";
 import type {
   LabelAction,
@@ -40,7 +41,6 @@ import {
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
 import { isInSupportedValueRangeForLayer } from "../accessors/dataset_accessor";
 import { mapGroupsToGenerator } from "../accessors/skeletontracing_accessor";
-import type { SetIdReservationsAction } from "../actions/actions";
 import type {
   FinishMappingInitializationAction,
   SetMappingAction,
@@ -59,7 +59,6 @@ import {
   type VolumeTracingAction,
 } from "../actions/volumetracing_actions";
 import type { TreeGroup } from "../types/tree_types";
-import { sanitizeMetadata } from "./skeletontracing_reducer";
 import { forEachGroups } from "./skeletontracing_reducer_helpers";
 
 export type VolumeTracingReducerAction =
@@ -68,8 +67,7 @@ export type VolumeTracingReducerAction =
   | SetMappingDataAction
   | FinishMappingInitializationAction
   | SetMappingEnabledAction
-  | SetMappingNameAction
-  | SetIdReservationsAction;
+  | SetMappingNameAction;
 
 export function updateVolumeTracing(
   state: WebknossosState,
@@ -468,7 +466,9 @@ export function handleUpdateSegment(state: WebknossosState, action: UpdateSegmen
       name: null,
       color: null,
       isVisible: true,
-      groupId: getSelectedIds(state).group,
+      // Only looked up for a new segment: getSelectedIds scans all segments, which would make
+      // a batch of updates to existing segments quadratic.
+      groupId: oldSegment == null ? getSelectedIds(state).group : null,
       metadata: [],
       ...oldSegment,
       ...segment,

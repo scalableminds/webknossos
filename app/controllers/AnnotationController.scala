@@ -36,12 +36,19 @@ import javax.inject.Inject
 import scala.concurrent.ExecutionContext
 import scala.concurrent.duration.*
 
-case class ReserveIdParameters(
+case class ReserveIdBlockParameters(domain: AnnotationIdDomain, tracingId: String, count: Int) derives JsonAutoFormat
+
+// The ids firstUnusedId..lastUnusedId (inclusive) of a previously reserved block were never used by the client.
+// lastUnusedId is the last id of the block. The reservationId is the one that was returned when the block was reserved.
+case class UnusedIdRange(
     domain: AnnotationIdDomain,
     tracingId: String,
-    numberOfIdsToReserve: Int,
-    idsToRelease: Seq[Long]
+    firstUnusedId: Long,
+    lastUnusedId: Long,
+    reservationId: String
 ) derives JsonAutoFormat
+
+case class ReleaseUnusedIdsParameters(ranges: Seq[UnusedIdRange]) derives JsonAutoFormat
 
 case class FinishAllParameters(annotations: Seq[ObjectId]) derives JsonAutoFormat
 
@@ -56,6 +63,7 @@ case class TransferAnnotationParameters(userId: ObjectId) derives JsonAutoFormat
 
 class AnnotationController @Inject() (
     annotationDAO: AnnotationDAO,
+    annotationLayerRegistrationDAO: AnnotationLayerRegistrationDAO,
     taskDAO: TaskDAO,
     userDAO: UserDAO,
     datasetDAO: DatasetDAO,
@@ -85,7 +93,8 @@ class AnnotationController @Inject() (
 
   private val taskReopenAllowed = conf.Features.taskReopenAllowed + (10 seconds)
 
-  private val numberOfIdsToReservePerRequest = 10
+  // Note: this limit should match MAX_ID_BLOCK_SIZE in the frontend constants.
+  private val maxIdBlockSize = 1000
 
   def info( // Type of the annotation, one of Task, Explorational, CompoundTask, CompoundProject, CompoundTaskType
       typ: String,
@@ -258,6 +267,35 @@ class AnnotationController @Inject() (
         _ = mailchimpClient.tagUser(request.identity, MailchimpTag.HasAnnotated)
         json <- annotationService.publicWrites(annotation, Some(request.identity)) ?~> Msg.Annotation.publicWritesFailed
       } yield JsonOk(json)
+    }
+
+  def createLayerRegistration(datasetId: ObjectId): Action[AnnotationLayerRegistration] =
+    sil.SecuredAction.fox(validateJson[AnnotationLayerRegistration]) { implicit request =>
+      for {
+        dataset <- datasetDAO.findOne(datasetId) ?~> Msg.Dataset.notFound(datasetId) ~> NOT_FOUND
+        annotation <- annotationService.createLayerRegistrationAnnotationFor(
+          request.identity,
+          dataset,
+          request.body
+        ) ?~> Msg.Annotation.LayerRegistration.createFailed
+        _ = analyticsService.track(CreateAnnotationEvent(request.identity: User, annotation: Annotation))
+        json <- annotationService.publicWrites(annotation, Some(request.identity)) ?~> Msg.Annotation.publicWritesFailed
+      } yield JsonOk(json)
+    }
+
+  def listLayerRegistrations(datasetId: ObjectId): Action[AnyContent] =
+    sil.SecuredAction.fox { implicit request =>
+      for {
+        _ <- datasetDAO.findOne(datasetId) ?~> Msg.Dataset.notFound(datasetId) ~> NOT_FOUND
+        annotationInfos <- annotationDAO.findAllListableExplorationals(
+          isFinished = None,
+          forUser = None,
+          filterOwnedOrShared = true,
+          datasetId = Some(datasetId),
+          limit = annotationService.DefaultAnnotationListLimit,
+          onlyLayerRegistrations = true
+        ) ?~> Msg.Annotation.LayerRegistration.listFailed
+      } yield Ok(Json.toJson(annotationInfos.map(annotationService.writeCompactInfo)))
     }
 
   def getSandbox(datasetId: ObjectId, typ: String, sharingToken: Option[String]): Action[AnyContent] =
@@ -492,8 +530,12 @@ class AnnotationController @Inject() (
         _ <- Fox.fromBool(annotation._user == request.identity._id) ?~> Msg.notAllowed ~> FORBIDDEN
         collaborationModeValidated <- CollaborationMode.fromString(collaborationMode).toFox
         _ <- annotationDAO.updateCollaborationMode(annotation._id, collaborationModeValidated)
+        // Reset the id counters whenever Concurrent mode is entered or left. Resetting when entering is needed,
+        // because a reservation request that passed its mode check just before Concurrent mode was left can still
+        // create a counter afterwards.
         _ <- Fox.runIf(
-          annotation.collaborationMode == CollaborationMode.Concurrent && collaborationModeValidated != CollaborationMode.Concurrent
+          annotation.collaborationMode != collaborationModeValidated &&
+            (annotation.collaborationMode == CollaborationMode.Concurrent || collaborationModeValidated == CollaborationMode.Concurrent)
         ) {
           annotationIdReservationService.releaseAllForAnnotation(id)
         }
@@ -522,16 +564,18 @@ class AnnotationController @Inject() (
         datasetBoundingBox = dataSource.map(_.boundingBox)
       )
       newAnnotationLayers = newAnnotationProto.annotationLayers.map(AnnotationLayer.fromProto)
+      // A copy of a layer registration stays a layer registration.
+      layerRegistration <- annotationLayerRegistrationDAO.findOneForAnnotation(annotation._id)
       clonedAnnotation = annotationService.createFrom(
         user,
         dataset,
         newAnnotationLayers,
         AnnotationType.Explorational,
-        None,
+        layerRegistration.map(_.defaultAnnotationName(dataset.name)),
         annotation.description,
         newAnnotationId
       )
-      _ <- annotationDAO.insertOne(clonedAnnotation)
+      _ <- annotationDAO.insertOne(clonedAnnotation, layerRegistration)
     } yield clonedAnnotation
 
   def tryAcquiringAnnotationMutex(id: ObjectId, sessionId: String): Action[AnyContent] =
@@ -576,28 +620,8 @@ class AnnotationController @Inject() (
     }
   }
 
-  def reservedIds(id: ObjectId, tracingId: String, domain: String): Action[AnyContent] = sil.SecuredAction.fox {
-    implicit request =>
-      logTime(slackNotificationService.noticeSlowRequest, durationThreshold = 1 second) {
-        for {
-          annotation <- provider.provideAnnotation(id, request.identity) ~> NOT_FOUND
-          restrictions <- provider.restrictionsFor(
-            AnnotationIdentifier(annotation.typ, id)
-          ) ?~> Msg.Annotation.Restrictions.notFound ~> NOT_FOUND
-          _ <- Fox.assertTrue(restrictions.allowAccess(request.identity)) ?~> Msg.notAllowed ~> FORBIDDEN
-          domainValidated <- AnnotationIdDomain.fromString(domain).toFox
-          ids: Seq[Long] <- annotationIdReservationService.reservedIds(
-            id,
-            tracingId,
-            domainValidated,
-            request.identity._id
-          )
-        } yield Ok(Json.toJson(ids))
-      }
-  }
-
-  def reserveIds(id: ObjectId): Action[ReserveIdParameters] =
-    sil.SecuredAction.fox(validateJson[ReserveIdParameters]) { implicit request =>
+  def reserveIdBlock(id: ObjectId): Action[ReserveIdBlockParameters] =
+    sil.SecuredAction.fox(validateJson[ReserveIdBlockParameters]) { implicit request =>
       logTime(slackNotificationService.noticeSlowRequest, durationThreshold = 1 second) {
         for {
           annotation <- provider.provideAnnotation(id, request.identity) ~> NOT_FOUND
@@ -605,18 +629,47 @@ class AnnotationController @Inject() (
             AnnotationIdentifier(annotation.typ, id)
           ) ?~> Msg.Annotation.Restrictions.notFound ~> NOT_FOUND
           _ <- Fox.assertTrue(restrictions.allowUpdate(request.identity)) ?~> Msg.notAllowed ~> FORBIDDEN
-          // Note: this limit should match what the frontend requests, see IDEAL_ID_BUFFER_SIZE in id_reservation_saga.
-          _ <- Fox.fromBool(request.body.numberOfIdsToReserve <= numberOfIdsToReservePerRequest) ?~> Msg.Annotation
-            .reserveTooManyIds(numberOfIdsToReservePerRequest) ~> FORBIDDEN
-          ids: Seq[Long] <- annotationIdReservationService.reserveIds(
+          // In other modes, the frontend creates ids locally. A counter created now would not know about those ids.
+          _ <- Fox.fromBool(
+            annotation.collaborationMode == CollaborationMode.Concurrent
+          ) ?~> Msg.Annotation.reserveIdsOnlyInConcurrentMode ~> CONFLICT
+          _ <- Fox.fromBool(request.body.count > 0) ?~> Msg.Annotation.reserveTooFewIds
+          _ <- Fox.fromBool(request.body.count <= maxIdBlockSize) ?~> Msg.Annotation.reserveTooManyIds(maxIdBlockSize)
+          _ <- annotationIdReservationService.assertTracingIdFitsDomain(request.body.tracingId, request.body.domain)
+          block <- annotationIdReservationService.reserveBlock(
             id,
             request.body.tracingId,
             request.body.domain,
-            request.identity._id,
-            request.body.numberOfIdsToReserve,
-            request.body.idsToRelease
+            request.body.count
           )
-        } yield Ok(Json.toJson(ids))
+        } yield Ok(Json.toJson(block))
+      }
+    }
+
+  // Called via navigator.sendBeacon when a client leaves the annotation.
+  def releaseUnusedIds(id: ObjectId): Action[ReleaseUnusedIdsParameters] =
+    sil.SecuredAction.fox(validateJson[ReleaseUnusedIdsParameters]) { implicit request =>
+      logTime(slackNotificationService.noticeSlowRequest, durationThreshold = 1 second) {
+        for {
+          annotation <- provider.provideAnnotation(id, request.identity) ~> NOT_FOUND
+          restrictions <- provider.restrictionsFor(
+            AnnotationIdentifier(annotation.typ, id)
+          ) ?~> Msg.Annotation.Restrictions.notFound ~> NOT_FOUND
+          _ <- Fox.assertTrue(restrictions.allowUpdate(request.identity)) ?~> Msg.notAllowed ~> FORBIDDEN
+          _ <- Fox.serialCombined(request.body.ranges) { range =>
+            for {
+              _ <- annotationIdReservationService.assertTracingIdFitsDomain(range.tracingId, range.domain)
+              _ <- annotationIdReservationService.releaseUnusedIds(
+                id,
+                range.tracingId,
+                range.domain,
+                range.firstUnusedId,
+                range.lastUnusedId,
+                range.reservationId
+              )
+            } yield ()
+          }
+        } yield Ok
       }
     }
 

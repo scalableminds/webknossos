@@ -18,7 +18,8 @@ case class PathStorageReport(
     usedStorageBytes: Long
 ) derives JsonAutoFormat
 
-case class PathStorageUsageResponse(reports: Seq[PathStorageReport]) derives JsonAutoFormat
+// failedPaths: requested paths that should have been measured, but could not be (e.g. due to a transient storage error).
+case class PathStorageUsageResponse(reports: Seq[PathStorageReport], failedPaths: Seq[String]) derives JsonAutoFormat
 
 case class PathPair(original: String, upath: UPath)
 
@@ -30,7 +31,7 @@ class DSUsedStorageService @Inject() (
   def measureStorageForPaths(paths: Seq[String])(implicit
       ec: ExecutionContext,
       tc: TokenContext
-  ): Fox[Seq[PathStorageReport]] =
+  ): Fox[PathStorageUsageResponse] =
     for {
       // Keep track of original path as its UPath might be normalized and turned into an absolute path.
       // The original path is needed in the returned storage reports to enable the core backend matching with the
@@ -64,5 +65,5 @@ class DSUsedStorageService @Inject() (
             }"
         )
       )
-    } yield successfulStorageUsedBoxes
+    } yield PathStorageUsageResponse(successfulStorageUsedBoxes, failedPaths)
 }

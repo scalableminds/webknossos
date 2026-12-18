@@ -1,13 +1,8 @@
 import {
-  CheckCircleTwoTone,
-  ClockCircleTwoTone,
   CloseCircleOutlined,
-  CloseCircleTwoTone,
   DownloadOutlined,
   EyeOutlined,
-  LoadingOutlined,
   PlayCircleOutlined,
-  QuestionCircleTwoTone,
   WarningOutlined,
 } from "@ant-design/icons";
 import { PropTypes } from "@scalableminds/prop-types";
@@ -35,63 +30,11 @@ import capitalize from "lodash-es/capitalize";
 import type * as React from "react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { ThemeIndependentStatusColor } from "theme";
 import { type APIJob, APIJobCommand } from "types/api_types";
 import { getViewDatasetURL } from "viewer/model/accessors/dataset_accessor";
 
-export const TOOLTIP_MESSAGES_AND_ICONS = {
-  UNKNOWN: {
-    tooltip:
-      "The status information for this job could not be retrieved. Please try again in a few minutes, or contact us if you need assistance.",
-    icon: (
-      <QuestionCircleTwoTone
-        twoToneColor={ThemeIndependentStatusColor.neutral}
-        className="icon-margin-right"
-      />
-    ),
-  },
-  SUCCESS: {
-    tooltip: "This job has successfully been executed.",
-    icon: (
-      <CheckCircleTwoTone
-        twoToneColor={ThemeIndependentStatusColor.success}
-        className="icon-margin-right"
-      />
-    ),
-  },
-  PENDING: {
-    tooltip: "This job will run as soon as a worker becomes available.",
-    icon: (
-      <ClockCircleTwoTone
-        twoToneColor={ThemeIndependentStatusColor.warning}
-        className="icon-margin-right"
-      />
-    ),
-  },
-  STARTED: {
-    tooltip: "This job is currently running.",
-    icon: <LoadingOutlined className="icon-margin-right" />,
-  },
-  FAILURE: {
-    tooltip:
-      "Something went wrong when executing this job. Feel free to contact us if you need assistance.",
-    icon: (
-      <CloseCircleTwoTone
-        twoToneColor={ThemeIndependentStatusColor.error}
-        className="icon-margin-right"
-      />
-    ),
-  },
-  CANCELLED: {
-    tooltip: "This job was cancelled.",
-    icon: (
-      <CloseCircleTwoTone
-        twoToneColor={ThemeIndependentStatusColor.neutral}
-        className="icon-margin-right"
-      />
-    ),
-  },
-};
+import { TOOLTIP_MESSAGES_AND_ICONS } from "./job_status_tooltips";
+
 const refreshInterval = 5000;
 const { Column } = Table;
 const { Search } = Input;

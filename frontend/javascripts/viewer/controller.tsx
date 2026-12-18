@@ -36,6 +36,17 @@ import { HANDLED_ERROR } from "viewer/model_initialization";
 import { Model } from "viewer/singletons";
 import type { TraceOrViewCommand, WebknossosState } from "viewer/store";
 import Store from "viewer/store";
+import { openAIJobDrawerFromUrl } from "viewer/view/ai_jobs/open_ai_job_drawer_from_url";
+import {
+  applyLayerRegistrationLandmarkIframeSettings,
+  blockLayerRegistrationLandmarkIframeNavigation,
+  reportLayerRegistrationAnnotationIframeSaveState,
+} from "viewer/view/layer_registration/layer_registration_landmark_iframe";
+import {
+  isLayerRegistrationAnnotationIframe,
+  isLayerRegistrationLandmarkIframe,
+} from "viewer/view/layer_registration/layer_registration_protocol";
+import { getViewerCapabilities } from "viewer/viewer_capabilities";
 import { AnnotationTool } from "./model/accessors/tool_accessor";
 import {
   toggleAllTreesAction,
@@ -47,6 +58,7 @@ import type {
   KeyboardShortcutsMap,
 } from "./view/keyboard_shortcuts/keyboard_shortcut_types";
 import { buildKeyBindingsFromConfig } from "./view/keyboard_shortcuts/keyboard_shortcut_utils";
+import { addBookmarkForCurrentViewFromAnywhere } from "./view/right_border_tabs/bookmarks_tab/add_bookmark";
 
 export type ControllerStatus = "loading" | "loaded" | "failedLoading";
 type OwnProps = {
@@ -213,19 +225,31 @@ class Controller extends PureComponent<PropsWithRouter, State> {
       return;
     };
 
-    window.onbeforeunload = beforeUnload;
+    const blockNavigation = isLayerRegistrationLandmarkIframe()
+      ? blockLayerRegistrationLandmarkIframeNavigation
+      : beforeUnload;
+    window.onbeforeunload = blockNavigation;
     this.props.setBlocking({
       // @ts-expect-error beforeUnload signature is overloaded
-      shouldBlock: beforeUnload,
+      shouldBlock: blockNavigation,
     });
 
     UrlManager.startUrlUpdater();
-    await initializeSceneController();
+    openAIJobDrawerFromUrl();
+    if (isLayerRegistrationLandmarkIframe()) {
+      applyLayerRegistrationLandmarkIframeSettings();
+    }
+    if (getViewerCapabilities().hasScene) {
+      await initializeSceneController();
+    }
     this.initKeyboard();
     this.initTaskScript();
     window.webknossos = new ApiLoader(Model);
     app.vent.emit("webknossos:initialized");
     Store.dispatch(wkInitializedAction());
+    if (isLayerRegistrationAnnotationIframe()) {
+      reportLayerRegistrationAnnotationIframeSaveState();
+    }
     this.props.setControllerStatus("loaded");
   }
 
@@ -326,6 +350,14 @@ class Controller extends PureComponent<PropsWithRouter, State> {
           event.preventDefault();
           event.stopPropagation();
           Store.dispatch(redoAction());
+        },
+      },
+      ADD_BOOKMARK: {
+        onPressed: (event: KeyboardEvent) => {
+          // Firefox would otherwise toggle its bookmarks sidebar.
+          event.preventDefault();
+          event.stopPropagation();
+          addBookmarkForCurrentViewFromAnywhere(Store.dispatch);
         },
       },
     };
@@ -451,6 +483,10 @@ class Controller extends PureComponent<PropsWithRouter, State> {
     // In this scenario, this `render` method here is called before `componentWillUnmount` of the TracingLayoutView is called.
     if (!this._isMounted || !isWkInitialized) {
       return cover;
+    }
+    // The view controllers render the scene and handle its input.
+    if (!getViewerCapabilities().hasScene) {
+      return null;
     }
 
     const isFlight = viewMode === constants.MODE_FLIGHT;

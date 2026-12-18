@@ -1,6 +1,6 @@
 # Managing Users & Access Permissions
 
-WEBKNOSSOS offers a built-in user management system to administer different user roles and permissions. In the following pages, you will learn more about:
+WEBKNOSSOS has a built-in user management system with different user roles and permissions. The following pages explain:
 
 - [Organizations](organizations.md)
 - [Teams](teams.md)

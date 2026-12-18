@@ -1,4 +1,6 @@
 import Icon, {
+  CaretDownOutlined,
+  CaretRightOutlined,
   DatabaseOutlined,
   DeleteOutlined,
   DragOutlined,
@@ -6,6 +8,7 @@ import Icon, {
   EllipsisOutlined,
   LockOutlined,
   MergeCellsOutlined,
+  NodeIndexOutlined,
   ReloadOutlined,
   ScanOutlined,
   UnlockOutlined,
@@ -25,6 +28,7 @@ import type { ItemType } from "antd/es/menu/interface";
 import type { SwitchChangeEventHandler } from "antd/es/switch";
 import FastTooltip from "components/fast_tooltip";
 import { HoverIconButton } from "components/hover_icon_button";
+import { rgbToHex } from "libs/colors";
 import { M4x4, V3 } from "libs/mjs";
 import { useWkSelector } from "libs/react_hooks";
 import Toast from "libs/toast";
@@ -74,11 +78,36 @@ import type { DatasetLayerConfiguration, StoreDataset, VolumeTracing } from "vie
 import Store from "viewer/store";
 import ButtonComponent from "viewer/view/components/button_component";
 import EditableTextLabel from "viewer/view/components/editable_text_label";
+import {
+  canRegisterLayers,
+  getLayerRegistrationListUrl,
+  isLayerRegistrationLandmarkIframe,
+} from "viewer/view/layer_registration/layer_registration_protocol";
 import { validateReadableLayerName } from "../modals/add_volume_layer_modal";
 import { DragHandle, DummyDragHandle } from "./drag_handle";
 import LayerInfoIconWithTooltip from "./layer_info_icon_with_tooltip";
 import { LayerTransformSettingsPopover } from "./layer_transform_settings_popover";
 import LayerTransformationIcon from "./layer_transformation_icon";
+
+// Same color as the caret that FlexLayout shows for overflowing tabs.
+const COLLAPSE_CARET_STYLE = { color: "var(--color-icon)" };
+
+function LayerColorDot({ color }: { color: Vector3 }) {
+  return (
+    <span
+      style={{
+        width: 10,
+        height: 10,
+        borderRadius: "50%",
+        flex: "none",
+        marginRight: 6,
+        backgroundColor: rgbToHex(color),
+        // Keeps colors visible that are similar to the background, e.g. white in the light theme.
+        boxShadow: "0 0 0 1px var(--ant-color-border)",
+      }}
+    />
+  );
+}
 
 function EnableDisableLayerSwitch({
   isDisabled,
@@ -92,7 +121,7 @@ function EnableDisableLayerSwitch({
       {/* This div is necessary for the tooltip to be displayed */}
       <div
         style={{
-          display: "inline-block",
+          display: "flex",
           marginRight: 8,
         }}
       >
@@ -174,6 +203,10 @@ export default function LayerSettingsHeader({
   isInEditMode,
   isHistogramAvailable,
   hasLessThanTwoColorLayers = true,
+  isColorDotVisible = false,
+  isCollapsible,
+  isCollapsed,
+  onToggleCollapse,
   onShowAddVolumeLayerModal,
   onSetLayerToMergeWithFallback,
 }: {
@@ -184,6 +217,10 @@ export default function LayerSettingsHeader({
   isInEditMode: boolean;
   isHistogramAvailable: boolean;
   hasLessThanTwoColorLayers?: boolean;
+  isColorDotVisible?: boolean;
+  isCollapsible: boolean;
+  isCollapsed: boolean;
+  onToggleCollapse: () => void;
   onShowAddVolumeLayerModal: (preselectedSegmentationLayerName: string) => void;
   onSetLayerToMergeWithFallback: (layer: APIDataLayer) => void;
 }) {
@@ -193,6 +230,10 @@ export default function LayerSettingsHeader({
   const isSegmentIndexFileJobAvailable = useIsJobAvailable(
     dataset.dataStore,
     APIJobCommand.COMPUTE_SEGMENT_INDEX_FILE,
+  );
+  const isMaterializeVolumeAnnotationJobAvailable = useIsJobAvailable(
+    dataset.dataStore,
+    APIJobCommand.MATERIALIZE_VOLUME_ANNOTATION,
   );
   const annotation = useWkSelector((state) => state.annotation);
   const controlMode = useWkSelector((state) => state.temporaryConfiguration.controlMode);
@@ -480,6 +521,18 @@ export default function LayerSettingsHeader({
     onClick: () => setIsTransformPopoverOpen(true),
   });
 
+  // Opens a new tab, so that the annotation in this tab stays open.
+  const getRegisterLayersItem = (): ItemType => ({
+    key: "registerLayers",
+    icon: <NodeIndexOutlined />,
+    label: "Register Layers…",
+    onClick: () => window.open(getLayerRegistrationListUrl(dataset), "_blank", "noopener"),
+  });
+  // Volume annotation layers are not part of the dataset, so they can't be registered. The views
+  // of a layer registration show the layers already.
+  const showRegisterLayersItem =
+    !isAnnotationLayer && canRegisterLayers(dataset) && !isLayerRegistrationLandmarkIframe();
+
   // --- Visibility logic ---
 
   const setSingleLayerVisibility = useCallback(
@@ -530,7 +583,11 @@ export default function LayerSettingsHeader({
   // --- Build menu items ---
 
   const possibleItems: MenuProps["items"] = [
-    isVolumeTracing && !isDisabled && maybeFallbackLayer != null && isAdminOrManager
+    isVolumeTracing &&
+    !isDisabled &&
+    maybeFallbackLayer != null &&
+    isAdminOrManager &&
+    isMaterializeVolumeAnnotationJobAvailable
       ? getMergeWithFallbackLayerItem()
       : null,
     dataset.isEditable ? getReloadDataItem() : null,
@@ -539,6 +596,7 @@ export default function LayerSettingsHeader({
     isHistogramAvailable && !isDisabled ? getEditMinMaxItem() : null,
     hasHistogram && !isDisabled ? getClipItem() : null,
     !isLayerWithoutTransformationConfigSupport(layer) ? getEditLayerTransformsItem() : null,
+    showRegisterLayersItem ? getRegisterLayersItem() : null,
     dataset.dataStore.jobsEnabled && isSegmentIndexFileJobAvailable
       ? getComputeSegmentIndexFileItem()
       : null,
@@ -563,6 +621,7 @@ export default function LayerSettingsHeader({
     <Flex align="center">
       {dragHandle}
       <EnableDisableLayerSwitch isDisabled={isDisabled} onChange={onChange} />
+      {isColorDotVisible ? <LayerColorDot color={layerSettings.color} /> : null}
       <div
         style={{
           fontWeight: 700,
@@ -676,6 +735,25 @@ export default function LayerSettingsHeader({
           </FastTooltip>
         ) : null}
         {isColorLayer ? null : getOptionalDownsampleVolumeIcon(maybeVolumeTracing)}
+        {isCollapsible ? (
+          <FastTooltip title={isCollapsed ? "Expand layer settings" : "Collapse layer settings"}>
+            <ButtonComponent
+              variant="text"
+              color="default"
+              size="small"
+              onClick={onToggleCollapse}
+              aria-label={`Settings of layer ${readableName}`}
+              aria-expanded={!isCollapsed}
+              icon={
+                isCollapsed ? (
+                  <CaretRightOutlined style={COLLAPSE_CARET_STYLE} />
+                ) : (
+                  <CaretDownOutlined style={COLLAPSE_CARET_STYLE} />
+                )
+              }
+            />
+          </FastTooltip>
+        ) : null}
         <Dropdown menu={{ items }} trigger={["hover"]} placement="bottomRight">
           <ButtonComponent
             variant="text"

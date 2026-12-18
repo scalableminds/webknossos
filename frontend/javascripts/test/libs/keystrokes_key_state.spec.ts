@@ -24,12 +24,82 @@ describe("keystrokes key state", () => {
     keystrokes.release(ev("shift", "ShiftLeft"));
     keystrokes.release(ev("/", "Slash"));
 
+    // A stranded key would stay in this list forever.
     expect(keystrokes.pressedKeys).toEqual([]);
 
-    // A stranded key sits at the head of the held-key list, and because combo
-    // matching is positional that stops every single-key combo from matching.
     keystrokes.press(ev("b", "KeyB"));
     expect(branchPointHandler).toHaveBeenCalledTimes(1);
+  });
+
+  // https://github.com/scalableminds/webknossos/issues/10456
+  describe("shortcuts held at the same time", () => {
+    const codes: Record<string, string> = {
+      d: "KeyD",
+      f: "KeyF",
+      arrowleft: "ArrowLeft",
+      arrowup: "ArrowUp",
+      shift: "ShiftLeft",
+    };
+
+    // Plays `+key` (press), `-key` (release) and `*key` (key repeat of a held key)
+    // and returns the handlers that fired, in order.
+    const bindShortcuts = (combos: string[]) => {
+      const keystrokes = createTestKeystrokes({ keyRemap: KEY_REMAP });
+      const fired: string[] = [];
+      for (const combo of combos) {
+        keystrokes.bindKeyCombo(combo, {
+          onPressed: () => fired.push(`+${combo}`),
+          onReleased: () => fired.push(`-${combo}`),
+        });
+      }
+      return (...steps: string[]) => {
+        for (const step of steps) {
+          const key = step.slice(1);
+          if (step[0] === "-") keystrokes.release(ev(key, codes[key]));
+          else keystrokes.press(ev(key, codes[key]));
+        }
+        return fired;
+      };
+    };
+    const movementShortcuts = ["d", "f", "arrowleft", "arrowup", "shift + f"];
+
+    it("moves along z and within the plane at the same time", () => {
+      expect(bindShortcuts(movementShortcuts)("+d", "+arrowleft", "-arrowleft", "-d")).toEqual([
+        "+d",
+        "+arrowleft",
+        "-arrowleft",
+        "-d",
+      ]);
+      expect(bindShortcuts(movementShortcuts)("+arrowleft", "+d", "-arrowleft", "-d")).toEqual([
+        "+arrowleft",
+        "+d",
+        "-arrowleft",
+        "-d",
+      ]);
+    });
+
+    it("moves diagonally within the plane", () => {
+      expect(
+        bindShortcuts(movementShortcuts)("+arrowleft", "+arrowup", "-arrowup", "-arrowleft"),
+      ).toEqual(["+arrowleft", "+arrowup", "-arrowup", "-arrowleft"]);
+    });
+
+    it("prefers the shortcut with the modifier over the plain key", () => {
+      expect(bindShortcuts(movementShortcuts)("+shift", "+f", "-f", "-shift")).toEqual([
+        "+shift + f",
+        "-shift + f",
+      ]);
+    });
+
+    // A movement loop that never gets its release keeps moving the viewport.
+    it("releases a held key whose repeats went to a shortcut with a modifier", () => {
+      expect(bindShortcuts(movementShortcuts)("+f", "+shift", "*f", "-f", "-shift")).toEqual([
+        "+f",
+        "+shift + f",
+        "-f",
+        "-shift + f",
+      ]);
+    });
   });
 
   it("exposes releaseAllKeys so held state can be recovered", () => {

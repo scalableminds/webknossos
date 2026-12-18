@@ -1,7 +1,6 @@
 import Icon from "@ant-design/icons";
 import AiAnalysisIcon from "@images/icons/icon-ai-analysis.svg?react";
 import { withAuthentication } from "admin/auth/authentication_modal";
-import { isJobAvailable } from "admin/organization/pricing_plan_utils";
 import { createExplorational } from "admin/rest_api";
 import { Alert, Button, Dropdown, Modal, Popover, Space } from "antd";
 import { AsyncButton, type AsyncButtonProps } from "components/async_clickables";
@@ -14,8 +13,13 @@ import { Fragment, PureComponent, useState } from "react";
 import { connect, useDispatch } from "react-redux";
 import { useNavigate } from "react-router";
 import { UserThemeConfigProvider } from "theme_provider";
-import type { APIDataset, APIOrganization, APISegmentationLayer, APIUser } from "types/api_types";
-import { type AdditionalCoordinate, APIJobCommand } from "types/api_types";
+import type {
+  AdditionalCoordinate,
+  APIDataset,
+  APIOrganization,
+  APISegmentationLayer,
+  APIUser,
+} from "types/api_types";
 import constants, {
   type ControlMode,
   ControlModeEnum,
@@ -25,12 +29,10 @@ import constants, {
 import { mayEditAnnotation } from "viewer/model/accessors/annotation_accessor";
 import {
   doesSupportVolumeWithFallback,
-  getColorLayers,
   getMappingInfoForSupportedLayer,
   getSegmentationLayers,
   getUnifiedAdditionalCoordinates,
   getVisibleSegmentationLayers,
-  is2dDataset,
 } from "viewer/model/accessors/dataset_accessor";
 import { setAdditionalCoordinatesAction } from "viewer/model/actions/flycam_actions";
 import { setAIJobDrawerStateAction } from "viewer/model/actions/ui_actions";
@@ -45,12 +47,18 @@ import TracingActionsView, {
 } from "viewer/view/action_bar/tracing_actions_view";
 import ViewDatasetActionsView from "viewer/view/action_bar/view_dataset_actions_view";
 import {
+  type AIJobDrawerTab,
+  getAIJobsUnsupportedReason,
+  getAvailableAIJobDrawerTabs,
+} from "viewer/view/ai_jobs/ai_job_url_param";
+import {
   addNewLayout,
   deleteLayout,
   getLayoutConfig,
   LayoutEvents,
   layoutEmitter,
 } from "viewer/view/layouting/layout_persistence";
+import { getViewerCapabilities } from "viewer/viewer_capabilities";
 import { ACTIONBAR_MARGIN_LEFT } from "./action_bar/tools/tool_helpers";
 import ToolkitView from "./action_bar/tools/toolkit_switcher_view";
 import NumberSliderSetting from "./left_border_tabs/components/number_slider_setting";
@@ -74,7 +82,6 @@ type StateProps = {
   activeOrganization: APIOrganization | null;
   controlMode: ControlMode;
   showVersionRestore: boolean;
-  is2d: boolean;
   viewMode: ViewMode;
 };
 type OwnProps = {
@@ -87,6 +94,12 @@ type State = {
 };
 
 const ADDITIONAL_COORDINATE_VALUE_SPAN = 4;
+
+const AI_JOB_MENU_LABELS: Record<AIJobDrawerTab, string> = {
+  open_ai_inference: "Run AI model",
+  open_ai_training: "Train new AI model",
+  open_ai_alignment: "Run AI Alignment",
+};
 
 function AdditionalCoordinatesInputView() {
   const additionalAxes = useWkSelector((state) => getUnifiedAdditionalCoordinates(state.dataset));
@@ -277,9 +290,10 @@ function ModesView() {
   const isOrthoMode = useWkSelector(
     (state) => state.temporaryConfiguration.viewMode === "orthogonal",
   );
+  const { fixedToolkit } = getViewerCapabilities();
 
   // The outer div is necessary for proper spacing.
-  return isViewMode || isReadOnly || !isOrthoMode ? null : (
+  return isViewMode || isReadOnly || !isOrthoMode || fixedToolkit != null ? null : (
     <div>
       <Space.Compact>
         <ToolkitView />
@@ -332,26 +346,18 @@ class ActionBarView extends PureComponent<Props, State> {
     }
   };
 
-  renderStartAIJobButton(disabled: boolean, tooltipTextIfDisabled: string): React.ReactNode {
-    const tooltipText = disabled ? tooltipTextIfDisabled : "Start a processing job using AI";
+  renderStartAIJobButton(
+    availableTabs: AIJobDrawerTab[],
+    disabledReason: string | null,
+  ): React.ReactNode {
+    const disabled = disabledReason != null;
+    const tooltipText = disabledReason ?? "Start a processing job using AI";
 
-    const menuItems = [
-      {
-        key: "open_ai_inference_button",
-        onClick: () => Store.dispatch(setAIJobDrawerStateAction("open_ai_inference")),
-        label: "Run AI model",
-      },
-      {
-        key: "open_ai_training_button",
-        onClick: () => Store.dispatch(setAIJobDrawerStateAction("open_ai_training")),
-        label: "Train new AI model",
-      },
-      {
-        key: "open_ai_alignment_button",
-        onClick: () => Store.dispatch(setAIJobDrawerStateAction("open_ai_alignment")),
-        label: "Run AI Alignment",
-      },
-    ];
+    const menuItems = availableTabs.map((tab) => ({
+      key: `${tab}_button`,
+      onClick: () => Store.dispatch(setAIJobDrawerStateAction(tab)),
+      label: AI_JOB_MENU_LABELS[tab],
+    }));
 
     let buttonText = "AI Analysis";
     if (this.state.windowWidth < constants.NARROW_SCREEN_WIDTH) {
@@ -391,45 +397,29 @@ class ActionBarView extends PureComponent<Props, State> {
   }
 
   render() {
-    const { dataset, is2d, showVersionRestore, controlMode, layoutProps, viewMode, activeUser } =
+    const { dataset, showVersionRestore, controlMode, layoutProps, viewMode, activeUser } =
       this.props;
     const isAdminOrManager = isUserAdminOrManager(activeUser);
     const isViewMode = controlMode === ControlModeEnum.VIEW;
-    const getIsAIAnalysisEnabled = () =>
-      [
-        APIJobCommand.INFER_NEURONS,
-        APIJobCommand.INFER_MITOCHONDRIA,
-        APIJobCommand.INFER_INSTANCES,
-        APIJobCommand.ALIGN_SECTIONS,
-      ].some((jobCommand) =>
-        isJobAvailable(dataset.dataStore, jobCommand, this.props.activeOrganization),
-      );
+    const availableAIJobTabs = getAvailableAIJobDrawerTabs(
+      dataset.dataStore,
+      this.props.activeOrganization,
+    );
+    const isAIAnalysisEnabled = availableAIJobTabs.length > 0;
 
-    const layoutMenu = getLayoutMenu({
-      ...layoutProps,
-      addNewLayout: () => {
-        this.setState({
-          isNewLayoutModalOpen: true,
-        });
-      },
-      onResetLayout: this.handleResetLayout,
-      onSelectLayout: layoutProps.setCurrentLayout,
-      onDeleteLayout: this.handleLayoutDeleted,
-    });
-
-    const colorLayers = getColorLayers(dataset);
-    const datasetHasNoColorLayer = colorLayers.length === 0;
-    const isNd = (colorLayers[0]?.additionalAxes ?? []).length > 0;
-    const is2DOrNDDataset = isNd || is2d;
-    const isAIAnalysisDisabled = !getIsAIAnalysisEnabled();
-    const shouldDisableAIJobButton =
-      isAIAnalysisDisabled || datasetHasNoColorLayer || is2DOrNDDataset;
-    let tooltip = "AI analysis is not enabled for this dataset.";
-    if (datasetHasNoColorLayer) {
-      tooltip = "The dataset needs to have a color layer to start AI processing jobs.";
-    } else if (is2DOrNDDataset) {
-      tooltip = `AI Analysis is not supported for ${is2d ? "2D" : "ND"} datasets.`;
-    }
+    const layoutMenu = getViewerCapabilities().showLayoutMenu
+      ? getLayoutMenu({
+          ...layoutProps,
+          addNewLayout: () => {
+            this.setState({
+              isNewLayoutModalOpen: true,
+            });
+          },
+          onResetLayout: this.handleResetLayout,
+          onSelectLayout: layoutProps.setCurrentLayout,
+          onDeleteLayout: this.handleLayoutDeleted,
+        })
+      : null;
 
     return (
       <Fragment>
@@ -442,8 +432,8 @@ class ActionBarView extends PureComponent<Props, State> {
           {showVersionRestore ? VersionRestoreWarning : null}
           <DatasetPositionAndRotationView />
           <AdditionalCoordinatesInputView />
-          {getIsAIAnalysisEnabled() && isAdminOrManager
-            ? this.renderStartAIJobButton(shouldDisableAIJobButton, tooltip)
+          {isAIAnalysisEnabled && isAdminOrManager
+            ? this.renderStartAIJobButton(availableAIJobTabs, getAIJobsUnsupportedReason(dataset))
             : null}
           {isViewMode ? this.renderStartTracingButton() : null}
           <ModesView />
@@ -471,7 +461,6 @@ const mapStateToProps = (state: WebknossosState): StateProps => ({
   activeOrganization: state.activeOrganization,
   controlMode: state.temporaryConfiguration.controlMode,
   showVersionRestore: state.uiInformation.showVersionRestore,
-  is2d: is2dDataset(state.dataset),
   viewMode: state.temporaryConfiguration.viewMode,
 });
 

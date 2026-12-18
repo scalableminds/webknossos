@@ -130,6 +130,9 @@ export class BackendMock {
   // variable here and instead use `backendMock.updateActionLog`
   // everywhere which is mostly equivalent.
   receivedDataPerSaveRequest: Array<SaveQueueEntry[]> = [];
+  // The received entries of transactions that were split into several entries, and aren't
+  // committed yet, because their last entry didn't arrive yet (see commitTransactions).
+  uncommittedTransactionEntries: SaveQueueEntry[] = [];
 
   constructor(
     public overrides: BucketOverride[],
@@ -217,6 +220,49 @@ export class BackendMock {
   };
   releaseAnnotationMutex = async (_annotationId: string, _sessionId: string) => {};
 
+  /*
+   * Like the tracingstore (see AnnotationTransactionService.handleUpdateGroupOfTransaction), the
+   * entries of a transaction that was split into several entries are stored as uncommitted until
+   * its last entry arrives. Then, they are committed as one version. Returns the entries that are
+   * committed.
+   */
+  private commitTransactions = (data: Array<SaveQueueEntry>): Array<SaveQueueEntry> => {
+    const committedEntries: Array<SaveQueueEntry> = [];
+    for (const entry of data) {
+      if (entry.transactionGroupCount === 1) {
+        committedEntries.push(entry);
+        continue;
+      }
+      const previousEntries = this.uncommittedTransactionEntries.filter(
+        (uncommittedEntry) => uncommittedEntry.transactionId === entry.transactionId,
+      );
+      if (
+        entry.transactionGroupIndex !== previousEntries.length ||
+        previousEntries.some((previousEntry) => previousEntry.version !== entry.version)
+      ) {
+        throw new Error(
+          `Incorrect transaction index ${entry.transactionGroupIndex} or version ${entry.version} for transaction ${entry.transactionId}.`,
+        );
+      }
+      if (entry.transactionGroupIndex + 1 < entry.transactionGroupCount) {
+        this.uncommittedTransactionEntries.push(entry);
+        continue;
+      }
+      this.uncommittedTransactionEntries = this.uncommittedTransactionEntries.filter(
+        (uncommittedEntry) => uncommittedEntry.transactionId !== entry.transactionId,
+      );
+      committedEntries.push({
+        ...entry,
+        actions: [...previousEntries, entry].flatMap(
+          (transactionEntry) => transactionEntry.actions,
+        ),
+        transactionGroupCount: 1,
+        transactionGroupIndex: 0,
+      });
+    }
+    return committedEntries;
+  };
+
   private saveQueueEntriesToUpdateActionBatch = (data: Array<SaveQueueEntry>) => {
     return data.map((entry) => ({
       version: entry.version,
@@ -247,10 +293,9 @@ export class BackendMock {
 
     // Convert the request to APIUpdateActionBatch
     // so that it can be stored within updateActionLog.
-    // Theoretically, multiple requests could form a transaction which
-    // would require merging the update actions. However, this does not happen
-    // in the tests yet.
-    const newItems = this.saveQueueEntriesToUpdateActionBatch(payload.data);
+    const newItems = this.saveQueueEntriesToUpdateActionBatch(
+      this.commitTransactions(payload.data),
+    );
     this.updateActionLog.push(...newItems);
 
     // Process received update actions and update agglomerateMapping.

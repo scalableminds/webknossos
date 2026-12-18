@@ -17,6 +17,8 @@ import utils.WkConf
 
 import javax.inject.Inject
 import scala.concurrent.ExecutionContext
+import scala.concurrent.duration.*
+import scala.math.Ordering.Implicits.infixOrderingOps
 import scala.util.Try
 
 class VoxelyticsController @Inject() (
@@ -31,6 +33,7 @@ class VoxelyticsController @Inject() (
     extends Controller {
 
   private val WORKFLOW_EVENT_INSERT_BATCH_SIZE = 500
+  private val LOG_TIME_RANGE_TOLERANCE = 7 days
   private lazy val conf = wkConf.Voxelytics
 
   def storeWorkflow: Action[WorkflowDescription] =
@@ -311,14 +314,19 @@ class VoxelyticsController @Inject() (
           runId,
           request.identity._organization
         ) ?~> Msg.Voxelytics.runNotFound ~> NOT_FOUND
+        // Loki is queried day by day, so the range is restricted to the time in which the run can have logs. The run's
+        // beginTime is not suitable for this, because it is overwritten when a run is resumed.
+        startTime = Instant(startTimestamp).max(runId.creationTime - LOG_TIME_RANGE_TOLERANCE)
+        endTime = Instant(endTimestamp).min(Instant.in(LOG_TIME_RANGE_TOLERANCE))
+        _ <- Fox.fromBool(startTime <= endTime) ?~> Msg.Voxelytics.invalidLogTimeRange ~> BAD_REQUEST
         organization <- organizationDAO.findOne(request.identity._organization)
         logEntries <- lokiClient.queryLogsBatched(
           runName,
           organization._id,
           taskName,
           minLevel.flatMap(VoxelyticsLogLevel.fromString).getOrElse(VoxelyticsLogLevel.INFO),
-          Instant(startTimestamp),
-          Instant(endTimestamp),
+          startTime,
+          endTime,
           limit
         )
       } yield JsonOk(JsArray(logEntries))

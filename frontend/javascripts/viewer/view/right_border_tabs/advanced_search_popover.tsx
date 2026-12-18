@@ -1,5 +1,5 @@
 import { CheckSquareOutlined, DownOutlined, UpOutlined } from "@ant-design/icons";
-import { Input, type InputRef, Popover, Space, Tooltip } from "antd";
+import { Input, type InputRef, Popover, Space, Tooltip, Typography, theme } from "antd";
 import Shortcut from "libs/shortcut_component";
 import { mod } from "libs/utils";
 import memoizeOne from "memoize-one";
@@ -16,6 +16,8 @@ type Props<S> = {
   children: React.ReactNode;
   provideShortcut?: boolean;
   targetId: string;
+  // Shown below the search input, e.g., to point out that only part of the items is searched.
+  hint?: React.ReactNode;
 };
 
 type State = {
@@ -24,6 +26,25 @@ type State = {
   currentPosition: number | null | undefined;
   areAllMatchesSelected: boolean;
 };
+
+const SEARCH_HINT_MAX_WIDTH = 450;
+
+function SearchHint({ children }: { children: React.ReactNode }) {
+  const { token } = theme.useToken();
+  return (
+    <Typography.Text
+      type="secondary"
+      style={{
+        display: "block",
+        maxWidth: SEARCH_HINT_MAX_WIDTH,
+        marginTop: token.marginXXS,
+        fontSize: token.fontSizeSM,
+      }}
+    >
+      {children}
+    </Typography.Text>
+  );
+}
 
 export default class AdvancedSearchPopover<S extends Record<string, any>> extends PureComponent<
   Props<S>,
@@ -223,6 +244,7 @@ export default class AdvancedSearchPopover<S extends Record<string, any>> extend
                     />
                   </Tooltip>
                 </Space.Compact>
+                {this.props.hint != null ? <SearchHint>{this.props.hint}</SearchHint> : null}
               </Fragment>
             )
           }

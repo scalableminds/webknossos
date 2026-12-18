@@ -55,9 +55,9 @@ const extractModifierState = <K extends keyof WindowEventMap>(event: WindowEvent
 
 /**
  * Registers window listeners that call setKeyPressed with whether targetKey is pressed.
- * @returns A function that removes the keydown and keyup listeners
+ * @returns A function that removes all listeners registered by this function
  */
-function subscribeToKeyPress(
+export function subscribeToKeyPress(
   targetKey: "Shift" | "Alt" | "ControlOrMeta",
   setKeyPressed: (isPressed: boolean) => void,
 ) {
@@ -111,6 +111,7 @@ function subscribeToKeyPress(
   return () => {
     window.removeEventListener("keydown", downHandler);
     window.removeEventListener("keyup", upHandler);
+    window.removeEventListener("blur", releaseKey);
   };
 }
 
@@ -441,6 +442,23 @@ export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(subscribe, () =>
     typeof window.matchMedia === "function" ? window.matchMedia(query).matches : false,
   );
+}
+
+/**
+ * The current device pixel ratio. Updates when it changes, e.g., when zooming or moving
+ * the window to a screen with a different pixel density.
+ */
+export function useDevicePixelRatio(): number {
+  const [pixelRatio, setPixelRatio] = useState(() => window.devicePixelRatio || 1);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    // The query only matches the current ratio, so it has to be renewed after each change.
+    const mediaQueryList = window.matchMedia(`(resolution: ${pixelRatio}dppx)`);
+    const onChange = () => setPixelRatio(window.devicePixelRatio || 1);
+    mediaQueryList.addEventListener("change", onChange);
+    return () => mediaQueryList.removeEventListener("change", onChange);
+  }, [pixelRatio]);
+  return pixelRatio;
 }
 
 const MIN_WIDTH_TOKEN_BY_BREAKPOINT = {

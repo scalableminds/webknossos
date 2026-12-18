@@ -14,8 +14,8 @@ import { getSomeMagInfoForDataset } from "viewer/model/accessors/dataset_accesso
 import { getTransformedDatasetBoundingBox } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import { getSomeTracing } from "viewer/model/accessors/tracing_accessor";
 import type { Action } from "viewer/model/actions/actions";
-import { dispatchGetNewIdAsync } from "viewer/model/actions/actions";
 import { addUserBoundingBoxAction } from "viewer/model/actions/annotation_actions";
+import { dispatchGetNewIdsAsync } from "viewer/model/actions/id_reservation_actions";
 import BoundingBox from "viewer/model/bucket_data_handling/bounding_box";
 import { waitUntilRebaseFinished } from "viewer/model/helpers/rebase_helpers";
 import type { StoreAnnotation, StoreDataset, UserBoundingBox } from "viewer/store";
@@ -164,26 +164,28 @@ async function generateBoundingBoxes({
     }
 
     placedBoxes.push(candidate);
-    // Reserved sequentially so every generated box gets a collision-free id, even in
-    // collaborative annotations where other users might be creating bounding boxes too.
-    // If this turns out to become a bottleneck, we can batch-allocate ID before this
-    // loop. This will only be relevant when generating bounding boxes in a collaborative
-    // context, though.
-    const id = await dispatchGetNewIdAsync(dispatch, tracingId, "BoundingBox");
+    placed++;
+  }
+
+  // Reserve the ids for all placed boxes at once, so every generated box gets a collision-free
+  // id, even in collaborative annotations where other users might be creating bounding boxes too.
+  const ids = await dispatchGetNewIdsAsync(dispatch, tracingId, "BoundingBox", placed);
+  // placedBoxes may start with the existing boxes, so the new ones are at the end.
+  const newBoxes = placedBoxes.slice(placedBoxes.length - placed);
+  newBoxes.forEach((box, index) => {
     actions.push(
       addUserBoundingBoxAction(
         {
-          boundingBox: { min: boxMin, max: boxMax },
-          name: `Generated Bounding Box ${placed + 1}`,
+          boundingBox: { min: box.min, max: box.max },
+          name: `Generated Bounding Box ${index + 1}`,
           color: getRandomColor(),
           isVisible: true,
         },
         undefined,
-        id,
+        ids[index],
       ),
     );
-    placed++;
-  }
+  });
 
   if (actions.length > 0) {
     // Wait out any active rebase so the batch is not dropped by the rebase edit guard

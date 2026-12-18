@@ -8,6 +8,18 @@ import com.scalableminds.util.objectid.ObjectId
 import com.scalableminds.util.tools.StringNumberConversions.{toBooleanOpt, toDoubleOpt, toFloatOpt, toIntOpt, toLongOpt}
 import com.scalableminds.util.tools.{Fox, MathUtils}
 import com.scalableminds.util.tools.Fox.toFox
+import com.scalableminds.webknossos.datastore.AnnotationBookmark.{
+  AnnotationBookmarkProto,
+  AnnotationBookmarkStateProto,
+  BookmarkLayerStateProto,
+  BookmarkMappingProto,
+  BookmarkMeshProto,
+  BookmarkTdCameraProto
+}
+import com.scalableminds.webknossos.datastore.AnnotationBookmark.AnnotationBookmarkStateProto.{
+  MappingTypeProto,
+  ViewModeProto
+}
 import com.scalableminds.webknossos.datastore.SkeletonTracing.*
 import com.scalableminds.webknossos.datastore.MetadataEntry.MetadataEntryProto
 import com.scalableminds.webknossos.datastore.VolumeTracing.VolumeTracing.ElementClassProto
@@ -17,10 +29,13 @@ import com.scalableminds.webknossos.datastore.geometry.{
   AdditionalCoordinateProto,
   ColorProto,
   NamedBoundingBoxProto,
+  Vec2DoubleProto,
   Vec2IntProto,
+  Vec3DoubleProto,
   Vec3IntProto
 }
 import com.scalableminds.webknossos.datastore.helpers.{NodeDefaults, ProtoGeometryConversions, SkeletonTracingDefaults}
+import com.scalableminds.webknossos.tracingstore.annotation.BookmarkThumbnailSize
 import com.scalableminds.webknossos.tracingstore.tracings.ColorGenerator
 import com.scalableminds.webknossos.tracingstore.tracings.skeleton.updating.TreeType
 import com.scalableminds.webknossos.tracingstore.tracings.skeleton.{MultiComponentTreeSplitter, TreeValidator}
@@ -32,7 +47,9 @@ import java.io.InputStream
 import javax.inject.Inject
 import scala.collection.{immutable, mutable}
 import scala.concurrent.ExecutionContext
-import scala.xml.{Attribute, NodeSeq, XML, Node as XMLNode}
+import scala.util.Try
+import org.xml.sax.Attributes
+import scala.xml.{Attribute, NodeSeq, Text, Utility, Node as XMLNode}
 
 class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
     extends LazyLogging
@@ -49,6 +66,7 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
 
   private val stringListValueRegex = "^stringListValue-(\\d+)".r
   private val additionalCoordinateRegex = "^additionalCoordinate-(\\w)".r
+  private val additionalCoordinatePrefix = "additionalCoordinate-"
 
   def parse(
       name: String,
@@ -101,7 +119,7 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
             additionalAxes = nmlParams.additionalAxisProtos,
             hasEditableMapping = if (v.editedMappingEdgesLocation.isDefined) Some(true) else None
           ),
-          basePath.getOrElse("") + v.dataZipPath,
+          if (v.dataZipPath.isEmpty) "" else basePath.getOrElse("") + v.dataZipPath,
           v.name,
           v.editedMappingEdgesLocation.map(location => basePath.getOrElse("") + location),
           v.editedMappingBaseMappingName
@@ -124,12 +142,18 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
         nmlParams.editPositionAdditionalCoordinates,
         additionalAxes = nmlParams.additionalAxisProtos
       )
+      bookmarks = nmlParams.bookmarks.map(parsedBookmark =>
+        parsedBookmark.copy(thumbnailLocations =
+          parsedBookmark.thumbnailLocations.view.mapValues(basePath.getOrElse("") + _).toMap
+        )
+      )
     } yield NmlParseSuccessWithoutFile(
       skeletonTracing,
       volumeLayers,
       dataset._id,
       nmlParams.description,
-      nmlParams.wkUrl
+      nmlParams.wkUrl,
+      bookmarks
     )
 
   private def getParametersFromNML(
@@ -138,13 +162,18 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
       sharedParsingParameters: SharedParsingParameters
   ): Box[NmlParsedParameters] =
     try {
-      val nmlData = XML.load(nmlInputStream)
+      val (nmlData, streamedTrees) = NmlXmlLoader.load(nmlInputStream, parseNode, parseEdge)
       for {
         parameters <- Box.fromOption((nmlData \ "parameters").headOption) ?~> Msg.Nml.parametersNotFound
         timestamp = parseTime(parameters \ "time")
         comments <- parseComments(nmlData \ "comments")
         branchPoints <- parseBranchPoints(nmlData \ "branchpoints", timestamp)
-        trees <- parseTrees(nmlData \ "thing", buildBranchPointMap(branchPoints), buildCommentMap(comments))
+        trees <- parseTrees(
+          nmlData \ "thing",
+          streamedTrees,
+          buildBranchPointMap(branchPoints),
+          buildCommentMap(comments)
+        )
         treeGroups <- extractTreeGroups(nmlData \ "groups")
         volumes = extractVolumes(nmlData \ "volume")
         _ <- Box.fromBool(volumes.length == volumes.map(_.name).distinct.length) ?~> Msg.Nml.duplicateVolumeLayerNames
@@ -176,6 +205,7 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
           if (sharedParsingParameters.isTaskUpload)
             parseTaskBoundingBox(parameters \ "taskBoundingBox")
           else None
+        bookmarks <- parseBookmarks(nmlData \ "bookmarks" \ "bookmark")
       } yield {
         var userBoundingBoxes = parseBoundingBoxes(parameters \ "userBoundingBox")
         if (!sharedParsingParameters.isTaskUpload) {
@@ -200,7 +230,8 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
           userBoundingBoxes,
           treesSplit,
           activeNodeId,
-          treeGroupsAfterSplit
+          treeGroupsAfterSplit,
+          bookmarks
         )
       }
     } catch {
@@ -317,10 +348,17 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
 
   private def parseTrees(
       treeNodes: NodeSeq,
+      streamedTrees: Seq[StreamedTreeElements],
       branchPoints: Map[Int, List[BranchPoint]],
       comments: Map[Int, List[Comment]]
-  ) =
-    Box.combined(treeNodes)(parseTree(_, branchPoints, comments)) ?~> Msg.Nml.invalidElements("tree")
+  ) = {
+    // NmlXmlLoader streams the nodes and edges of exactly the <thing> children of the document element, in order.
+    if (treeNodes.length != streamedTrees.length)
+      throw new IllegalStateException(s"Streamed ${streamedTrees.length} trees, but found ${treeNodes.length}")
+    Box.combined(treeNodes.zip(streamedTrees)) { case (treeNode, streamedTree) =>
+      parseTree(treeNode, streamedTree, branchPoints, comments)
+    } ?~> Msg.Nml.invalidElements("tree")
+  }
 
   @SuppressWarnings(Array("TraversableHead")) // We check that size == 1 before accessing head
   private def parseBoundingBoxes(boundingBoxNodes: NodeSeq): Seq[NamedBoundingBoxProto] =
@@ -388,6 +426,189 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
     }
   }
 
+  private def parseBookmarks(bookmarkNodes: NodeSeq): Box[Seq[NmlParsedAnnotationBookmark]] =
+    for {
+      bookmarks <- Box.combined(bookmarkNodes)(parseBookmark) ?~> Msg.Nml.invalidElements("bookmark")
+      bookmarkIds = bookmarks.map(_.bookmark.id)
+      _ <- Box.fromBool(bookmarkIds.distinct.length == bookmarkIds.length) ?~> Msg.Nml.duplicateBookmarkIds
+    } yield bookmarks
+
+  // createdAtVersion and thumbnailSavedAtVersion are set when the annotation is created from the NML.
+  private def parseBookmark(node: XMLNode): Box[NmlParsedAnnotationBookmark] = {
+    val idText = getSingleAttribute(node, "id")
+    for {
+      id <- Box.fromOption(idText.toIntOpt) ?~> Msg.Nml.invalidBookmarkId(idText)
+      created <- requiredBookmarkField(getSingleAttribute(node, "created").toLongOpt, "created", id)
+      stateNode <- requiredBookmarkField((node \ "state").headOption, "state", id)
+      state <- parseBookmarkState(stateNode) ?~> Msg.Nml.invalidBookmarkField("state", id)
+      // Thumbnails are optional, invalid ones are ignored.
+      thumbnailLocations = (node \ "thumbnail").flatMap { thumbnailNode =>
+        for {
+          size <- getSingleAttributeOpt(thumbnailNode, "size").flatMap(BookmarkThumbnailSize.fromString)
+          location <- getSingleAttributeOpt(thumbnailNode, "location")
+        } yield size -> location
+      }.toMap
+      // All thumbnails of a bookmark show the same viewport. An unknown or ambiguous one is ignored, too.
+      thumbnailViewport = (node \ "thumbnail").flatMap(getSingleAttributeOpt(_, "viewport")).distinct match {
+        case Seq(viewportName) => NmlAnnotationBookmarks.thumbnailViewportFromString(viewportName)
+        case _                 => None
+      }
+    } yield NmlParsedAnnotationBookmark(
+      AnnotationBookmarkProto(
+        id = id,
+        created = created,
+        name = getSingleAttributeOpt(node, "name"),
+        description = getSingleAttributeOpt(node, "description"),
+        state = state,
+        createdAtVersion = 0L,
+        metadata = parseMetadata(node \ "metadata" \ "metadataEntry"),
+        thumbnailViewport = thumbnailViewport
+      ),
+      thumbnailLocations
+    )
+  }
+
+  private def requiredBookmarkField[T](value: Option[T], fieldName: String, bookmarkId: Int): Box[T] =
+    Box.fromOption(value) ?~> Msg.Nml.invalidBookmarkField(fieldName, bookmarkId)
+
+  private def sequenceOption[T](boxOpt: Option[Box[T]]): Box[Option[T]] =
+    boxOpt match {
+      case Some(box) => box.map(Some(_))
+      case None      => Full(None)
+    }
+
+  private def requiredField[T](value: Option[T], fieldName: String): Box[T] =
+    Box.fromOption(value) ?~> Msg.Nml.missingOrInvalid(fieldName)
+
+  private def parseBookmarkState(node: XMLNode): Box[AnnotationBookmarkStateProto] =
+    for {
+      mode <- requiredField(getSingleAttributeOpt(node, "mode").flatMap(ViewModeProto.fromName), "mode")
+      zoomStep <- requiredField(getSingleAttribute(node, "zoomStep").toDoubleOpt, "zoomStep")
+      clippingDistance <- requiredField(getSingleAttribute(node, "clippingDistance").toDoubleOpt, "clippingDistance")
+      clipSkeletonToCurrentSection <- requiredField(
+        getSingleAttribute(node, "clipSkeletonToCurrentSection").toBooleanOpt,
+        "clipSkeletonToCurrentSection"
+      )
+      positionNode <- requiredField((node \ "position").headOption, "position")
+      position <- requiredField(parseVec3Int(positionNode), "position")
+      rotationNode <- requiredField((node \ "rotation").headOption, "rotation")
+      rotation <- requiredField(parseRotationForParams(rotationNode), "rotation")
+      nativelyRenderedLayerName <- sequenceOption(
+        (node \ "nativelyRenderedLayer").headOption.map(parseBookmarkLayerRef)
+      )
+      tdCamera <- sequenceOption((node \ "tdCamera").headOption.map(parseBookmarkTdCamera))
+      layers <- Box.combined(node \ "layer")(parseBookmarkLayer)
+    } yield AnnotationBookmarkStateProto(
+      position = vec3IntToProto(position),
+      mode = mode,
+      zoomStep = zoomStep,
+      rotation = vec3DoubleToProto(rotation),
+      activeNodeId = getSingleAttribute(node, "activeNodeId").toIntOpt,
+      additionalCoordinates = parseAdditionalCoordinateValues(positionNode),
+      nativelyRenderedLayerName = nativelyRenderedLayerName,
+      clippingDistance = clippingDistance,
+      clipSkeletonToCurrentSection = clipSkeletonToCurrentSection,
+      tdCamera = tdCamera,
+      showSkeletons = getSingleAttribute(node, "showSkeletons").toBooleanOpt,
+      layers = layers
+    )
+
+  private def parseBookmarkTdCamera(node: XMLNode): Box[BookmarkTdCameraProto] =
+    for {
+      left <- requiredField(getSingleAttribute(node, "left").toDoubleOpt, "tdCamera left")
+      right <- requiredField(getSingleAttribute(node, "right").toDoubleOpt, "tdCamera right")
+      top <- requiredField(getSingleAttribute(node, "top").toDoubleOpt, "tdCamera top")
+      bottom <- requiredField(getSingleAttribute(node, "bottom").toDoubleOpt, "tdCamera bottom")
+      position <- requiredField((node \ "position").headOption.flatMap(parseVec3Double), "tdCamera position")
+      up <- requiredField((node \ "up").headOption.flatMap(parseVec3Double), "tdCamera up")
+    } yield BookmarkTdCameraProto(vec3DoubleToProto(position), vec3DoubleToProto(up), left, right, top, bottom)
+
+  private def parseBookmarkLayer(node: XMLNode): Box[BookmarkLayerStateProto] =
+    for {
+      layerName <- parseBookmarkLayerRef(node)
+      intensityRange <- sequenceOption((node \ "intensityRange").headOption.map { rangeNode =>
+        requiredField(
+          for {
+            min <- getSingleAttribute(rangeNode, "min").toDoubleOpt
+            max <- getSingleAttribute(rangeNode, "max").toDoubleOpt
+          } yield Vec2DoubleProto(min, max),
+          "intensityRange"
+        )
+      })
+      color <- sequenceOption((node \ "color").headOption.map { colorNode =>
+        requiredField(
+          for {
+            r <- getSingleAttribute(colorNode, "r").toDoubleOpt
+            g <- getSingleAttribute(colorNode, "g").toDoubleOpt
+            b <- getSingleAttribute(colorNode, "b").toDoubleOpt
+          } yield Vec3DoubleProto(r, g, b),
+          "color"
+        )
+      })
+      mapping <- sequenceOption((node \ "mapping").headOption.map { mappingNode =>
+        for {
+          mappingName <- requiredField(parseBookmarkMappingRef(mappingNode), "mapping name")
+          mappingType <- requiredField(parseMappingType(mappingNode), "mappingType")
+        } yield BookmarkMappingProto(mappingName, mappingType)
+      })
+      meshes <- Box.combined(node \ "mesh")(parseBookmarkMesh)
+    } yield BookmarkLayerStateProto(
+      layerName = layerName,
+      isDisabled = getSingleAttribute(node, "isDisabled").toBooleanOpt,
+      intensityRange = intensityRange,
+      color = color,
+      isInverted = getSingleAttribute(node, "isInverted").toBooleanOpt,
+      gammaCorrectionValue = getSingleAttribute(node, "gammaCorrectionValue").toDoubleOpt,
+      mapping = mapping,
+      meshFileName = getSingleAttributeOpt(node, "meshFileName"),
+      meshes = meshes
+    )
+
+  private def parseBookmarkMesh(node: XMLNode): Box[BookmarkMeshProto] =
+    for {
+      segmentId <- requiredField(
+        Try(java.lang.Long.parseUnsignedLong(getSingleAttribute(node, "segmentId"))).toOption,
+        "mesh segmentId"
+      )
+      isPrecomputed <- requiredField(getSingleAttribute(node, "isPrecomputed").toBooleanOpt, "mesh isPrecomputed")
+      seedPosition <- requiredField((node \ "seedPosition").headOption.flatMap(parseVec3Int), "mesh seedPosition")
+    } yield BookmarkMeshProto(
+      segmentId = segmentId,
+      seedPosition = vec3IntToProto(seedPosition),
+      isPrecomputed = isPrecomputed,
+      meshFileName = getSingleAttributeOpt(node, "meshFileName"),
+      mappingName = parseBookmarkMappingRef(node),
+      mappingType = parseMappingType(node)
+    )
+
+  // Encodes references to annotation layers, see NmlAnnotationLayerRef.
+  private def parseBookmarkLayerRef(node: XMLNode): Box[String] =
+    (
+      getSingleAttributeOpt(node, "volumeLayer"),
+      getSingleAttribute(node, "skeletonLayer").toBooleanOpt,
+      getSingleAttributeOpt(node, "datasetLayer")
+    ) match {
+      case (Some(volumeLayerName), _, _)  => Full(NmlAnnotationLayerRef.encode(NmlVolumeLayerRef(volumeLayerName)))
+      case (_, Some(true), _)             => Full(NmlAnnotationLayerRef.encode(NmlSkeletonLayerRef))
+      case (_, _, Some(datasetLayerName)) => Full(datasetLayerName)
+      case _                              => Failure(Msg.Nml.missingOrInvalid("layer reference"))
+    }
+
+  private def parseBookmarkMappingRef(node: XMLNode): Option[String] =
+    getSingleAttributeOpt(node, "editableMappingOfVolumeLayer")
+      .map(volumeLayerName => NmlAnnotationLayerRef.encode(NmlVolumeLayerRef(volumeLayerName)))
+      .orElse(getSingleAttributeOpt(node, "mappingName"))
+
+  private def parseMappingType(node: XMLNode): Option[MappingTypeProto] =
+    getSingleAttributeOpt(node, "mappingType").flatMap(MappingTypeProto.fromName)
+
+  private def parseVec3Double(node: XMLNode): Option[Vec3Double] =
+    for {
+      x <- getSingleAttribute(node, "x").toDoubleOpt
+      y <- getSingleAttribute(node, "y").toDoubleOpt
+      z <- getSingleAttribute(node, "z").toDoubleOpt
+    } yield Vec3Double(x, y, z)
+
   private def parseDatasetName(nodes: NodeSeq): String =
     nodes.headOption.map(node => getSingleAttribute(node, "name")).getOrElse("")
 
@@ -431,16 +652,18 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
       } ?~> Msg.Nml.invalidNodeId(" branchpoint", getSingleAttribute(branchPoint, "id"))
     } ?~> Msg.Nml.invalidElements("branchpoint")
 
-  private def parseVec3Int(node: XMLNode) = {
-    val xText = getSingleAttribute(node, "x")
-    val yText = getSingleAttribute(node, "y")
-    val zText = getSingleAttribute(node, "z")
+  private def parseVec3Int(node: XMLNode): Option[Vec3Int] =
+    parseVec3Int(getSingleAttribute(node, "x"), getSingleAttribute(node, "y"), getSingleAttribute(node, "z"))
+
+  private def parseVec3Int(node: Attributes): Option[Vec3Int] =
+    parseVec3Int(getSingleAttribute(node, "x"), getSingleAttribute(node, "y"), getSingleAttribute(node, "z"))
+
+  private def parseVec3Int(xText: String, yText: String, zText: String): Option[Vec3Int] =
     for {
       x <- xText.toIntOpt.orElse(xText.toFloatOpt.map(math.round))
       y <- yText.toIntOpt.orElse(yText.toFloatOpt.map(math.round))
       z <- zText.toIntOpt.orElse(zText.toFloatOpt.map(math.round))
     } yield Vec3Int(x, y, z)
-  }
 
   private def parseRotationForParams(node: XMLNode) =
     for {
@@ -449,7 +672,7 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
       rotZ <- getSingleAttribute(node, "zRot").toDoubleOpt
     } yield Vec3Double(rotX, rotY, rotZ)
 
-  private def parseRotationForNode(node: XMLNode) =
+  private def parseRotationForNode(node: Attributes) =
     for {
       rotX <- getSingleAttribute(node, "rotX").toDoubleOpt
       rotY <- getSingleAttribute(node, "rotY").toDoubleOpt
@@ -485,6 +708,7 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
 
   private def parseTree(
       tree: XMLNode,
+      streamedTree: StreamedTreeElements,
       branchPoints: Map[Int, List[BranchPoint]],
       comments: Map[Int, List[Comment]]
   ): Box[Tree] = {
@@ -496,8 +720,8 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
       treeType = parseType(tree)
       groupId = parseGroupId(tree)
       isVisible = parseVisibility(tree, color)
-      nodes <- Box.combined(tree \ "nodes" \ "node")(parseNode) ?~> Msg.Nml.invalidTreeElements("nodes", id)
-      edges <- Box.combined(tree \ "edges" \ "edge")(parseEdge) ?~> Msg.Nml.invalidTreeElements("edges", id)
+      nodes <- streamedTree.nodes.combined ?~> Msg.Nml.invalidTreeElements("nodes", id)
+      edges <- streamedTree.edges.combined ?~> Msg.Nml.invalidTreeElements("edges", id)
       nodeIds = nodes.map(_.id)
       treeBranchPoints = nodeIds.flatMap(nodeId => branchPoints.getOrElse(nodeId, List()))
       treeComments = nodeIds.flatMap(nodeId => comments.getOrElse(nodeId, List()))
@@ -561,7 +785,11 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
   private def getSingleAttributeOpt(xmlNode: XMLNode, attribute: String): Option[String] =
     xmlNode.attribute(attribute).flatMap(_.headOption.map(_.text))
 
-  private def parseEdge(edge: XMLNode): Box[Edge] = {
+  // Nodes and edges are parsed from the SAX attributes while the NML is streamed, see NmlXmlLoader.
+  private def getSingleAttribute(attributes: Attributes, attribute: String): String =
+    Option(attributes.getValue(attribute)).getOrElse("")
+
+  private def parseEdge(edge: Attributes): Box[Edge] = {
     val sourceStr = getSingleAttribute(edge, "source")
     val targetStr = getSingleAttribute(edge, "target")
     for {
@@ -570,22 +798,22 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
     } yield Edge(source, target)
   }
 
-  private def parseViewport(node: XMLNode) =
+  private def parseViewport(node: Attributes) =
     getSingleAttribute(node, "inVp").toIntOpt.getOrElse(DEFAULT_VIEWPORT)
 
-  private def parseMag(node: XMLNode) =
+  private def parseMag(node: Attributes) =
     getSingleAttribute(node, "inMag").toIntOpt.getOrElse(DEFAULT_MAG)
 
-  private def parseBitDepth(node: XMLNode) =
+  private def parseBitDepth(node: Attributes) =
     getSingleAttribute(node, "bitDepth").toIntOpt.getOrElse(DEFAULT_BITDEPTH)
 
-  private def parseInterpolation(node: XMLNode) =
+  private def parseInterpolation(node: Attributes) =
     getSingleAttribute(node, "interpolation").toBooleanOpt.getOrElse(DEFAULT_INTERPOLATION)
 
-  private def parseTimestamp(node: XMLNode) =
+  private def parseTimestamp(node: Attributes) =
     getSingleAttribute(node, "time").toLongOpt.getOrElse(DEFAULT_TIMESTAMP)
 
-  private def parseNode(node: XMLNode): Box[Node] = {
+  private def parseNode(node: Attributes): Box[Node] = {
     val nodeIdText = getSingleAttribute(node, "id")
     for {
       id <- Box.fromOption(nodeIdText.toIntOpt) ?~> Msg.Nml.invalidNodeId("", nodeIdText)
@@ -624,5 +852,24 @@ class NmlParser @Inject() (datasetDAO: DatasetDAOLike)
         }
       case _ => None
     }.toSeq
+
+  // Matches the XMLNode version above on the attributes scala-xml would build for the element: namespace declarations
+  // are no attributes, the key of a prefixed attribute is its local part, and the value is a scala.xml.Text.
+  // This runs for every node, so it skips the regex for the other attributes.
+  private def parseAdditionalCoordinateValues(node: Attributes): Seq[AdditionalCoordinateProto] = {
+    val additionalCoordinates = mutable.ListBuffer[AdditionalCoordinateProto]()
+    for (i <- 0 until node.getLength) {
+      val qname = node.getQName(i)
+      if (qname.contains(additionalCoordinatePrefix)) {
+        val (prefix, key) = Utility.splitName(qname)
+        key match {
+          case additionalCoordinateRegex(axisName) if !prefix.contains("xmlns") =>
+            additionalCoordinates += new AdditionalCoordinateProto(axisName, Text(node.getValue(i)).toString().toInt)
+          case _ => ()
+        }
+      }
+    }
+    additionalCoordinates.toList
+  }
 
 }

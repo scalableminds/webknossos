@@ -11,8 +11,8 @@ import { ensureWkInitialized } from "viewer/model/sagas/ready_sagas";
 import type { WebknossosState } from "viewer/store";
 import { getOrCreateOperationContext } from "../operation_context_saga";
 import { waitFor } from "../saga_helpers";
-import type { RebasingFailure } from "./rebasing/applying_update_artifacts";
 import { performRebasingIfNecessary } from "./rebasing/rebasing_sagas";
+import type { RebasingFailure } from "./rebasing/rebasing_types";
 
 /*
  * This module polls the server for newer versions of the current annotation and triggers a rebase
@@ -25,10 +25,20 @@ const VERSION_POLL_INTERVAL_READ_ONLY = process.env.IS_TESTING ? 250 : 5 * 1000;
 const VERSION_POLL_INTERVAL_SINGLE_EDITOR = process.env.IS_TESTING ? 1 * 1000 : 30 * 1000;
 
 const REBASING_BUSY_BLOCK_REASON = "Syncing Annotation";
+
+// When the newest annotation version was last known to be the current one: when the annotation
+// was loaded, when a poll found no newer versions or rebased onto them, or when polling wasn't
+// needed. Set when this saga starts, as the module outlives switching to another annotation.
+let timeOfLastVersionCheck = 0;
+export function getTimeOfLastVersionCheck(): number {
+  return timeOfLastVersionCheck;
+}
 const RETRY_DELAY_WHILE_OTHER_OPERATION_IS_RUNNING = process.env.IS_TESTING ? 100 : 1000;
 
 export function* watchForNewerAnnotationVersion(): Saga<void> {
   yield* call(ensureWkInitialized);
+  // The annotation was just loaded in its newest version.
+  timeOfLastVersionCheck = Date.now();
 
   const channel = yield* actionChannel<EnsureHasNewestVersionAction>(
     ["ENSURE_HAS_NEWEST_VERSION"],
@@ -88,10 +98,38 @@ export function* watchForNewerAnnotationVersion(): Saga<void> {
       yield* call(fulfillAllEnsureHasNewestVersionActions, ensureHasNewestVersion, channel);
     } else {
       yield* call(reportRebasingFailure, rebasingResult.failure, ensureHasNewestVersion != null);
+      // A caller that can handle the failure isn't kept waiting (see ensureHasNewestVersionAction).
+      ensureHasNewestVersion?.onFailure?.();
       // The user was already notified about the current annotation being outdated.
-      // There is not much else we can do now. Sleep for 5 minutes.
-      yield* delay(5 * 60 * 1000);
+      // There is not much else we can do now. Pause for 5 minutes.
+      yield* call(pauseAfterFailedSync, channel);
     }
+  }
+}
+
+const PAUSE_AFTER_FAILED_SYNC = 5 * 60 * 1000;
+
+// No new check is made for a while after a failed sync. Requests whose callers can handle a
+// failure (undo and redo, see tryToEnsureHasNewestVersionAsync) fail right away meanwhile, so that
+// a retry doesn't keep the caller's operation (and thus editing) locked until the pause is over.
+// Other requests stay queued until then.
+function* pauseAfterFailedSync(channel: Channel<EnsureHasNewestVersionAction>): Saga<void> {
+  const endTime = Date.now() + PAUSE_AFTER_FAILED_SYNC;
+  const postponedRequests: EnsureHasNewestVersionAction[] = [];
+  while (true) {
+    const remainingTime = endTime - Date.now();
+    if (remainingTime <= 0) break;
+    const { request: untypedRequest } = yield* race({
+      sleep: delay(remainingTime),
+      request: take(channel),
+    });
+    const request = untypedRequest as EnsureHasNewestVersionAction | undefined;
+    if (request == null) break;
+    if (request.onFailure != null) request.onFailure();
+    else postponedRequests.push(request);
+  }
+  for (const request of postponedRequests) {
+    yield* put(request);
   }
 }
 
@@ -205,6 +243,7 @@ function* fulfillAllEnsureHasNewestVersionActions(
   ensureHasNewestVersion: Action | undefined,
   channel: Channel<EnsureHasNewestVersionAction>,
 ): Saga<void> {
+  timeOfLastVersionCheck = Date.now();
   // drain all accumulated actions at once
   const pendingActions: EnsureHasNewestVersionAction[] = yield* flush(channel);
 

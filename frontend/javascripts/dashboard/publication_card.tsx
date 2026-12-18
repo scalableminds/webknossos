@@ -1,4 +1,5 @@
 import { LinkOutlined } from "@ant-design/icons";
+import inactiveDatasetThumbnail from "@images/inactive-dataset-thumbnail.svg";
 import { Button, Card, Flex, Tooltip, Typography } from "antd";
 import classNames from "classnames";
 import { copyToClipboard } from "libs/clipboard";
@@ -119,6 +120,20 @@ function PermalinkButton({ publicationId }: { publicationId: string }) {
   );
 }
 
+function DatasetThumbnail({ dataset, size }: { dataset: APIDataset; size: number }) {
+  const url = `${getDatasetThumbnailURL(dataset)}&w=${size}&h=${size}`;
+  // Remember the URL that failed, so that another dataset's thumbnail is tried again.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+  return (
+    <img
+      src={failedUrl === url ? inactiveDatasetThumbnail : url}
+      alt=""
+      onError={() => setFailedUrl(url)}
+    />
+  );
+}
+
 type PublicationItemListProps = {
   items: Array<PublicationItem>;
   activeItem: PublicationItem | null;
@@ -150,10 +165,7 @@ function PublicationItemList({
             })}
             onMouseEnter={() => setActiveItem(item)}
           >
-            <img
-              src={`${getDatasetThumbnailURL(item.dataset)}&w=${listThumbnailDimension}&h=${listThumbnailDimension}`}
-              alt=""
-            />
+            <DatasetThumbnail dataset={item.dataset} size={listThumbnailDimension} />
             <Typography.Text ellipsis className="publication-item-row-name">
               {getDisplayName(item)}
             </Typography.Text>
@@ -207,10 +219,9 @@ function PublicationPreview({ item }: { item: PublicationItem | null }) {
     return <div className="publication-preview" />;
   }
 
-  const imageSize = `&w=${thumbnailDimension}&h=${thumbnailDimension}`;
   return (
     <div className="publication-preview">
-      <img src={`${getDatasetThumbnailURL(item.dataset)}${imageSize}`} alt="" />
+      <DatasetThumbnail dataset={item.dataset} size={thumbnailDimension} />
       <PublicationPreviewCaption item={item} />
     </div>
   );
@@ -224,7 +235,10 @@ type Props = {
 
 function PublicationCard({ publication, showDetailedLink, defaultExpanded = false }: Props) {
   const sortedItems = usePublicationItems(publication);
-  const [activeItem, setActiveItem] = useState<PublicationItem | null>(sortedItems[0]);
+  // Only the URL is stored, so that the preview never shows an item of outdated publication data.
+  const [activeItemUrl, setActiveItemUrl] = useState<string | null>(null);
+  const activeItem =
+    sortedItems.find((item) => getUrl(item) === activeItemUrl) ?? sortedItems[0] ?? null;
 
   return (
     <Card
@@ -250,7 +264,7 @@ function PublicationCard({ publication, showDetailedLink, defaultExpanded = fals
           <PublicationItemList
             items={sortedItems}
             activeItem={activeItem}
-            setActiveItem={setActiveItem}
+            setActiveItem={(item) => setActiveItemUrl(getUrl(item))}
             defaultExpanded={defaultExpanded}
           />
         )}

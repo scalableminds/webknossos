@@ -7,6 +7,7 @@ import type {
   Vector3,
 } from "viewer/model/volumetracing/core/volume_annotation_types";
 import type {
+  AffineMap,
   DataDependentShape,
   MaskShape,
 } from "viewer/model/volumetracing/core/volume_edit_intents";
@@ -33,6 +34,7 @@ export class VolumeEditingSession {
     path: Vector3[];
     radius: Vector3;
     planeAxis: 0 | 1 | 2 | null;
+    voxelToShapeSpace?: AffineMap;
   } | null = null;
 
   /** Every committed transaction, in order. Stands in for the save queue. */
@@ -71,12 +73,15 @@ export class VolumeEditingSession {
     /** Per-axis radius in source-mag voxels (§ volume_edit_intents.ts). */
     radius: Vector3,
     planeAxis: 0 | 1 | 2 | null = 2,
+    /** See the brush shape in volume_edit_intents.ts. */
+    voxelToShapeSpace?: AffineMap,
   ): void {
     if (this.stroke != null) throw new Error("A brush stroke is already open");
     const tx = this.nextTransaction(ctx);
-    this.stroke = { tx, ctx, path: [start], radius, planeAxis };
-    // A pointer-down alone already paints a dab.
-    rasterize({ kind: "brush", path: [start], radius, planeAxis }, ctx, tx);
+    // A pointer-down alone already paints a dab. The stroke is only opened once the dab
+    // was rasterized, so that a throwing dab (e.g., for a singular map) leaves no stroke open.
+    rasterize({ kind: "brush", path: [start], radius, planeAxis, voxelToShapeSpace }, ctx, tx);
+    this.stroke = { tx, ctx, path: [start], radius, planeAxis, voxelToShapeSpace };
     tx.flushToCube();
   }
 
@@ -95,6 +100,7 @@ export class VolumeEditingSession {
         path: [previous, point],
         radius: stroke.radius,
         planeAxis: stroke.planeAxis,
+        voxelToShapeSpace: stroke.voxelToShapeSpace,
       },
       stroke.ctx,
       stroke.tx,

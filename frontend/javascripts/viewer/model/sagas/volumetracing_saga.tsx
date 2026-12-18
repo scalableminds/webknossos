@@ -5,7 +5,12 @@ import type { Channel } from "redux-saga";
 import type { ActionPattern } from "redux-saga/effects";
 import { actionChannel, call, fork, put, takeEvery, takeLatest } from "typed-redux-saga";
 import type { ContourMode, OverwriteMode, Vector3 } from "viewer/constants";
-import { ContourModeEnum, OrthoViews, OverwriteModeEnum } from "viewer/constants";
+import {
+  ContourModeEnum,
+  IdentityTransform,
+  OrthoViews,
+  OverwriteModeEnum,
+} from "viewer/constants";
 import { getSegmentIdsAtPosition } from "viewer/controller/combinations/volume_handlers";
 import getSceneController from "viewer/controller/scene_controller_provider";
 import { CONTOUR_COLOR_DELETE, CONTOUR_COLOR_NORMAL } from "viewer/geometries/helper_geometries";
@@ -29,13 +34,17 @@ import {
   enforceActiveVolumeTracing,
   getActiveSegmentationTracing,
   getBrushCenterInMag,
+  getBrushCenterOnGrid,
   getBrushDiameterInMag,
   getContourTracingMode,
   getEraseBrushDiameterInMag,
+  getGridOriginInRenderedSpace,
+  getMagInRenderedSpace,
   getMaximumBrushSize,
   getRenderableMagForSegmentationTracing,
   getRequestedOrVisibleSegmentationLayer,
   getSegmentsForLayer,
+  getTransformForSegmentationTracing,
   isVolumeAnnotationDisallowedForZoom,
 } from "viewer/model/accessors/volumetracing_accessor";
 import type { Action } from "viewer/model/actions/actions";
@@ -64,6 +73,10 @@ import { markVolumeTransactionEnd } from "viewer/model/bucket_data_handling/buck
 import type DataCube from "viewer/model/bucket_data_handling/data_cube";
 import Dimensions from "viewer/model/dimensions";
 import { getSegmentIdRangeForElementClass } from "viewer/model/helpers/element_class_ranges";
+import {
+  getTransformPointUnscaledFn,
+  roundIfAlmostInteger,
+} from "viewer/model/helpers/transformation_helpers";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select, take } from "viewer/model/sagas/effect_generators";
 import {
@@ -81,7 +94,10 @@ import { deleteSegmentDataVolumeAction } from "viewer/model/sagas/volume/update_
 import { getVoxelPerPixel } from "viewer/model/scaleinfo";
 import { runAxisForPlane } from "viewer/model/volumetracing/core/bucket_diff";
 import type { RunAxis } from "viewer/model/volumetracing/core/bucket_voxel_mask";
-import { BrushDriver } from "viewer/model/volumetracing/integration/brush_driver";
+import {
+  BrushDriver,
+  voxelToRenderedSpaceMap,
+} from "viewer/model/volumetracing/integration/brush_driver";
 import { maskShapeFromVoxelBuffer2D } from "viewer/model/volumetracing/integration/fill_mask";
 import type { SaveMode } from "viewer/model/volumetracing/integration/tool_driver_types";
 import type SectionLabeler from "viewer/model/volumetracing/legacy/section_labeling";
@@ -100,6 +116,9 @@ import {
 import maybeInterpolateSegmentationLayer from "./volume/volume_interpolation_saga";
 
 const NO_VOXELS_CHANGED_WARNING_KEY = "NO-VOXELS-CHANGED-WARNING";
+// Shifts the brush plane of a transformed layer off a voxel boundary, in mag-1 voxels of
+// the rendered space. Must be larger than the tolerance of the rasterizer's plane test.
+const PLANE_NUDGE = 1e-3;
 
 // Brushing runs through viewer/model/volumetracing, not the VoxelBuffer2D
 // path. Buckets are mutated in place; nothing reaches the save queue or the
@@ -229,6 +248,17 @@ export function* editVolumeLayerAsync(): Saga<never> {
       continue;
     }
 
+    // Only the brush supports a transformed segmentation layer. The tool rules
+    // disable the other tools in that case (see disabled_tool_accessor.ts).
+    const layerTransform = yield* select((state) =>
+      getTransformForSegmentationTracing(state, volumeTracing),
+    );
+    const isLayerTransformed = layerTransform !== IdentityTransform;
+    if (isLayerTransformed && (!isBrushTool(activeTool) || layerTransform.type !== "affine")) {
+      console.warn("Ignoring volume action: The tool does not support the layer's transform.");
+      continue;
+    }
+
     const maybeLabeledMagWithZoomStep = yield* select((state) =>
       getRenderableMagForSegmentationTracing(state, volumeTracing),
     );
@@ -270,13 +300,18 @@ export function* editVolumeLayerAsync(): Saga<never> {
     );
     const { zoomStep: labeledZoomStep, mag: labeledMag } = maybeLabeledMagWithZoomStep;
 
-    const currentSectionLabeler = yield* call(
-      createSectionLabeler,
-      volumeTracing,
-      startEditingAction.planeId,
-      labeledMag,
-      (thirdDim) => startEditingAction.positionInLayerSpace[thirdDim],
-    );
+    // The section labeler works in an axis-aligned plane of the layer, which the
+    // viewport plane isn't for a transformed layer. Without it, the brush neither
+    // fills closed strokes nor registers them for volume interpolation.
+    const currentSectionLabeler = isLayerTransformed
+      ? null
+      : yield* call(
+          createSectionLabeler,
+          volumeTracing,
+          startEditingAction.planeId,
+          labeledMag,
+          (thirdDim) => startEditingAction.positionInLayerSpace[thirdDim],
+        );
     const initialViewport = yield* select((state) => state.viewModeData.plane.activeViewport);
     const segmentationLayer = yield* call(
       [Model, Model.getSegmentationTracingLayer],
@@ -303,20 +338,70 @@ export function* editVolumeLayerAsync(): Saga<never> {
       const voxelPerPixel = getVoxelPerPixel(voxelSize);
       const dimIndices = Dimensions.getIndices(startEditingAction.planeId);
       const planeAxis = dimIndices[2] as 0 | 1 | 2;
-      const drawDiameterInMag = getBrushDiameterInMag(brushSize, voxelPerPixel, labeledMag);
+      // For a transformed layer, the brush is defined in the rendered space, in mag-1
+      // voxels of that space, and the voxels of the layer are mapped into it. The
+      // brush snaps to the layer's mag, aligned with the rendered axes, just as the
+      // brush preview does.
+      const brushMag = isLayerTransformed
+        ? getMagInRenderedSpace(labeledMag, layerTransform)
+        : labeledMag;
+      const drawDiameterInMag = getBrushDiameterInMag(brushSize, voxelPerPixel, brushMag);
       // The eraser is slightly larger than the draw brush (see getEraseBrushDiameterInMag).
       const diameterInMag =
         contourTracingMode === ContourModeEnum.DELETE
           ? getEraseBrushDiameterInMag(
               drawDiameterInMag,
-              getBrushDiameterInMag(maximumBrushSize, voxelPerPixel, labeledMag),
+              getBrushDiameterInMag(maximumBrushSize, voxelPerPixel, brushMag),
             )
           : drawDiameterInMag;
       // Not rounded: together with the strict inside test of the rasterizer, a
       // brush of size 1 paints exactly the hovered voxel.
-      const radius = V3.scale(diameterInMag, 0.5);
-      getBrushCenter = (position) =>
-        getBrushCenterInMag(position, labeledMag, diameterInMag, planeAxis);
+      const radiusInMag = V3.scale(diameterInMag, 0.5);
+      let radius = radiusInMag;
+      let voxelToShapeSpace;
+      if (isLayerTransformed) {
+        radius = V3.scale3(radiusInMag, brushMag);
+        voxelToShapeSpace = voxelToRenderedSpaceMap(layerTransform, labeledMag);
+        const brushGrid = {
+          mag: brushMag,
+          origin: getGridOriginInRenderedSpace(brushMag, layerTransform),
+        };
+        const layerToRenderedSpace = getTransformPointUnscaledFn(layerTransform);
+        getBrushCenter = (position) => {
+          // The position was mapped from the rendered space to the layer before.
+          // Mapping it back can turn 192 into 191.99999999, which would select
+          // the wrong slice.
+          const positionInLayer = position.map(roundIfAlmostInteger) as Vector3;
+          const positionInRenderedSpace = layerToRenderedSpace(positionInLayer).map(
+            roundIfAlmostInteger,
+          ) as Vector3;
+          const center = getBrushCenterOnGrid(
+            positionInRenderedSpace,
+            brushGrid,
+            diameterInMag,
+            planeAxis,
+          );
+          // The viewport shows every layer voxel that its plane cuts through. The
+          // rasterizer paints exactly these if the brush lies in that plane. Any offset
+          // along the plane axis leaves holes when the transform is oblique.
+          // If the plane lies on a voxel boundary (e.g., for a rotation by 90°), it only
+          // touches the voxels on both sides of it with a face. The viewport shows the
+          // voxel that contains the position. If the transform mirrors the plane axis,
+          // that voxel lies below the plane in the rendered space, not above it. So, the
+          // brush is nudged towards the center of that voxel to paint it.
+          const hoveredVoxelCenter = positionInLayer.map(
+            (value, axis) => (Math.floor(value / labeledMag[axis]) + 0.5) * labeledMag[axis],
+          ) as Vector3;
+          const planePosition = positionInRenderedSpace[planeAxis];
+          const hoveredVoxelOffset =
+            layerToRenderedSpace(hoveredVoxelCenter)[planeAxis] - planePosition;
+          center[planeAxis] = planePosition + Math.sign(hoveredVoxelOffset) * PLANE_NUDGE;
+          return center;
+        };
+      } else {
+        getBrushCenter = (position) =>
+          getBrushCenterInMag(position, labeledMag, diameterInMag, planeAxis);
+      }
       lastBrushCenter = getBrushCenter(startEditingAction.floatingPositionInLayerSpace);
       const saveMode = yield* call(getVolumeSaveMode);
       const driver = new BrushDriver(
@@ -334,6 +419,7 @@ export function* editVolumeLayerAsync(): Saga<never> {
           additionalCoordinates: additionalCoordinates ?? null,
           radius,
           planeAxis,
+          voxelToShapeSpace,
           saveMode,
         },
         lastBrushCenter,
@@ -374,6 +460,17 @@ export function* editVolumeLayerAsync(): Saga<never> {
         continue;
       }
 
+      const currentLayerTransform = yield* select((state) =>
+        getTransformForSegmentationTracing(state, volumeTracing),
+      );
+      if (currentLayerTransform !== layerTransform) {
+        // The stroke maps positions with the transform from pointer-down. If the
+        // transform changed (e.g., native rendering was toggled), the positions belong
+        // to another space, so the stroke ends here.
+        channel.close();
+        break;
+      }
+
       if (brushStroke != null && getBrushCenter != null && lastBrushCenter != null) {
         // The brush center can change within a mag-1 voxel (see getBrushCenterInMag),
         // which is why this happens before the check below.
@@ -392,7 +489,10 @@ export function* editVolumeLayerAsync(): Saga<never> {
         continue;
       }
 
-      if (isTraceTool(activeTool) || (isBrushTool(activeTool) && isDrawing)) {
+      if (
+        currentSectionLabeler != null &&
+        (isTraceTool(activeTool) || (isBrushTool(activeTool) && isDrawing))
+      ) {
         // Close the polygon. When brushing, this causes an auto-fill which is why
         // it's only performed when drawing (not when erasing): a common way to
         // clean up an overfilled cell is to erase along its membrane, and an
@@ -408,8 +508,8 @@ export function* editVolumeLayerAsync(): Saga<never> {
     if (brushStroke != null) {
       // A stroke released near its start fills the area it encloses. The fill
       // joins the stroke's transaction, so both are propagated and saved as one.
-      const fill = currentSectionLabeler.getFillingVoxelBuffer2D(activeTool);
-      if (!fill.isEmpty()) {
+      const fill = currentSectionLabeler?.getFillingVoxelBuffer2D(activeTool);
+      if (fill != null && !fill.isEmpty()) {
         brushStroke.driver.fill(maskShapeFromVoxelBuffer2D(fill, startEditingAction.planeId));
       }
       // Pointer-up: mag propagation runs once over the coalesced write set.
@@ -473,7 +573,7 @@ export function* editVolumeLayerAsync(): Saga<never> {
 }
 
 export function* finishSectionLabeler(
-  sectionLabeler: SectionLabeler | TransformedSectionLabeler,
+  sectionLabeler: SectionLabeler | TransformedSectionLabeler | null,
   activeTool: AnnotationTool,
   contourTracingMode: ContourMode,
   overwriteMode: OverwriteMode,

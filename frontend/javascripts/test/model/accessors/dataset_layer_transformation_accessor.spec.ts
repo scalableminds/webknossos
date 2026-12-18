@@ -1,4 +1,6 @@
+import DATASET from "test/fixtures/dataset_server_object";
 import { almostEqual } from "test/libs/transform_spec_helpers";
+import type { APIDataset } from "types/api_types";
 import type { Vector3 } from "viewer/constants";
 import {
   buildLiveTransforms,
@@ -7,6 +9,7 @@ import {
   extractPivotFromTransforms,
   extractSRTFromTransforms,
   hasValidLiveTransformationPattern,
+  isValidNativelyRenderedLayerName,
   makeTranslationMatrix,
   rebaseTranslationToPivot,
   type SRTValues,
@@ -248,5 +251,42 @@ describe("Live layer transforms", () => {
 
     expect(hasValidLiveTransformationPattern(transforms)).toBe(true);
     expect(hasValidLiveTransformationPattern(asymmetric)).toBe(false);
+  });
+});
+
+const TRANSLATION = makeTranslationMatrix(10, 0, 0);
+
+function withTransformsOnFirstLayer(dataset: APIDataset): APIDataset {
+  return {
+    ...dataset,
+    dataSource: {
+      ...dataset.dataSource,
+      dataLayers: dataset.dataSource.dataLayers.map((layer, index) =>
+        index === 0 ? { ...layer, coordinateTransformations: [TRANSLATION] } : layer,
+      ),
+    },
+  };
+}
+
+describe("isValidNativelyRenderedLayerName", () => {
+  const layerName = DATASET.dataSource.dataLayers[0].name;
+
+  it("accepts an existing layer of a dataset with transforms", () => {
+    expect(isValidNativelyRenderedLayerName(withTransformsOnFirstLayer(DATASET), layerName)).toBe(
+      true,
+    );
+  });
+
+  it("rejects a layer that doesn't exist", () => {
+    expect(isValidNativelyRenderedLayerName(withTransformsOnFirstLayer(DATASET), "missing")).toBe(
+      false,
+    );
+  });
+
+  it("rejects any layer if the dataset has no transforms", () => {
+    expect(DATASET.dataSource.dataLayers.some((layer) => layer.coordinateTransformations)).toBe(
+      false,
+    );
+    expect(isValidNativelyRenderedLayerName(DATASET, layerName)).toBe(false);
   });
 });

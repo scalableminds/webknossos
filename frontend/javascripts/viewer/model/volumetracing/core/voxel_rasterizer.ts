@@ -160,10 +160,25 @@ function rasterizeTransformedCapsule(
   const box = clipBox({ min, max }, tx.getEditableBoundingBox(ctx.sourceMagIndex));
   if (box == null) return;
 
+  // The box is axis-aligned in voxel space, but an oblique slab fills only a small part of it.
+  const slab =
+    planeAxis == null
+      ? null
+      : createPlaneSlab(voxelToShapeSpace, planeAxis, from[planeAxis], halfThickness);
   // Stepping one voxel along x moves the mapped point by the first column.
   const step: Vector3 = [linear[0], linear[3], linear[6]];
   const point: Vector3 = [0, 0, 0];
-  forEachBucketRow(box, ctx, tx, (writer, address, rowY, rowZ, xStart, xEnd) => {
+  const visitRow = (
+    writer: BucketWriter,
+    address: BucketAddress,
+    rowY: number,
+    rowZ: number,
+    boxXStart: number,
+    boxXEnd: number,
+  ) => {
+    const [xStart, xEnd] =
+      slab == null ? [boxXStart, boxXEnd] : slab.rowRange(rowY, rowZ, boxXStart, boxXEnd);
+    if (xStart >= xEnd) return;
     const rowBase = rowBaseIndex(address, rowY, rowZ);
     const rowStart = applyAffineMap(voxelToShapeSpace, [0.5, rowY + 0.5, rowZ + 0.5]);
     emitSpansAlongRow(writer, rowBase, address, xStart, xEnd, ctx, (x) => {
@@ -184,10 +199,71 @@ function rasterizeTransformedCapsule(
       }
       return isInsideCapsule(point, from, to, radius, planeAxis);
     });
-  });
+  };
+  forEachBucketRow(box, ctx, tx, visitRow, slab?.reachesBox);
 }
 
 const PLANE_EPSILON = 1e-6;
+
+/**
+ * The slab of a 2D brush in voxel space: the voxels whose centers have a signed distance d
+ * to the brush plane with -halfThickness < d <= halfThickness (up to PLANE_EPSILON, as in
+ * rasterizeTransformedCapsule). d is an affine function of the voxel coordinates. So, its
+ * extremes over a box lie at the box's corners, and along a row it is linear in x.
+ * Both results are conservative: the exact test per voxel still happens in the rasterizer.
+ */
+function createPlaneSlab(
+  voxelToShapeSpace: AffineMap,
+  planeAxis: 0 | 1 | 2,
+  planePosition: number,
+  halfThickness: number,
+) {
+  const { linear, offset } = voxelToShapeSpace;
+  const coefficients: Vector3 = [
+    linear[planeAxis * 3],
+    linear[planeAxis * 3 + 1],
+    linear[planeAxis * 3 + 2],
+  ];
+  const [cx, cy, cz] = coefficients;
+  const constant = offset[planeAxis] - planePosition;
+  // The bounds of the per-voxel test, widened by PLANE_EPSILON against rounding differences
+  // between the two computations.
+  const lower = -halfThickness;
+  const upper = halfThickness + 2 * PLANE_EPSILON;
+
+  /** Whether any voxel center of the box (min inclusive, max exclusive) can lie in the slab. */
+  const reachesBox = (box: BoundingBox): boolean => {
+    let minDistance = constant;
+    let maxDistance = constant;
+    for (let axis = 0; axis < 3; axis++) {
+      const atMin = coefficients[axis] * (box.min[axis] + 0.5);
+      const atMax = coefficients[axis] * (box.max[axis] - 0.5);
+      minDistance += Math.min(atMin, atMax);
+      maxDistance += Math.max(atMin, atMax);
+    }
+    return maxDistance > lower && minDistance <= upper;
+  };
+
+  /**
+   * The part of [xStart, xEnd) of the row (rowY, rowZ) whose voxel centers can lie in the
+   * slab, widened by one voxel on each side against rounding errors.
+   */
+  const rowRange = (rowY: number, rowZ: number, xStart: number, xEnd: number): [number, number] => {
+    const distanceAtZero = cx * 0.5 + cy * (rowY + 0.5) + cz * (rowZ + 0.5) + constant;
+    if (cx === 0) {
+      const isInSlab = distanceAtZero > lower && distanceAtZero <= upper;
+      return isInSlab ? [xStart, xEnd] : [xStart, xStart];
+    }
+    // distanceAtZero + x * cx lies in (lower, upper] between these two bounds.
+    const boundA = (lower - distanceAtZero) / cx;
+    const boundB = (upper - distanceAtZero) / cx;
+    const first = Math.floor(Math.min(boundA, boundB)) - 1;
+    const last = Math.ceil(Math.max(boundA, boundB)) + 1;
+    return [Math.max(xStart, first), Math.min(xEnd, last + 1)];
+  };
+
+  return { reachesBox, rowRange };
+}
 
 function applyAffineMap(map: AffineMap, point: Vector3): Vector3 {
   const { linear, offset } = map;
@@ -269,6 +345,9 @@ function forEachBucketRow(
     xStart: number,
     xEnd: number,
   ) => void,
+  // Whether the part of the box within a bucket can contain voxels to write. If not, the
+  // bucket is skipped before its writer is resolved.
+  reachesBucketBox?: (bucketBox: BoundingBox) => boolean,
 ): void {
   const bucketMin: Vector3 = [
     floorDiv(box.min[0], BUCKET_WIDTH),
@@ -295,6 +374,15 @@ function forEachBucketRow(
         // reach must not get an empty entry in the transaction's write set
         // (spurious startDataMutation/GPU-refresh on flush for no real edit).
         if (xStart >= xEnd) continue;
+        if (
+          reachesBucketBox != null &&
+          !reachesBucketBox({
+            min: [xStart, yStart, zStart],
+            max: [xEnd, yEnd, zEnd],
+          })
+        ) {
+          continue;
+        }
 
         const writer = tx.writerFor(address, ctx.activeSegmentId);
         for (let z = zStart; z < zEnd; z++) {

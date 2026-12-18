@@ -21,6 +21,7 @@ import com.scalableminds.webknossos.datastore.SkeletonTracing.{SkeletonTracing, 
 import com.scalableminds.webknossos.datastore.VolumeTracing.VolumeTracing
 import com.scalableminds.webknossos.datastore.helpers.ProtoGeometryConversions
 import com.scalableminds.webknossos.datastore.models.annotation.AnnotationLayerType
+import com.scalableminds.webknossos.datastore.models.datasource.LayerAttachmentDataformat
 import com.scalableminds.webknossos.tracingstore.tracings.*
 import com.scalableminds.webknossos.tracingstore.tracings.editablemapping.{
   EditableMappingLayer,
@@ -472,6 +473,55 @@ class TSAnnotationService @Inject() (
         targetVersion
       )
     } yield annotationWithTracings.addEditableMapping(action.actionTracingId, editableMappingInfo, updater)
+
+  def assertMappingIsNotChunkedGraph(
+      annotationId: ObjectId,
+      volumeTracing: VolumeTracing,
+      mappingName: String
+  )(using ec: ExecutionContext, tc: TokenContext): Fox[Unit] =
+    for {
+      isChunkedGraph <- isChunkedGraphMapping(annotationId, volumeTracing, mappingName)
+      _ <- Fox.fromBool(!isChunkedGraph) ?~> Msg.Annotation.makeEditableChunkedGraphMapping
+    } yield ()
+
+  /** Restoring an older version is refused while a volume layer uses a chunkedgraph (CAVE) mapping. Edits of the graph
+    * go to CAVE directly and are not part of the annotation's history, so a restore could not take them back.
+    */
+  def assertNoChunkedGraphMappingIsUsed(annotationId: ObjectId)(using
+      ec: ExecutionContext,
+      tc: TokenContext
+  ): Fox[Unit] =
+    for {
+      annotation <- get(annotationId, None)
+      volumeTracingIds = annotation.annotationLayers.filter(_.typ == AnnotationLayerTypeProto.Volume).map(_.tracingId)
+      _ <- Fox.serialCombined(volumeTracingIds.toList) { tracingId =>
+        for {
+          volumeTracing <- findVolume(annotationId, tracingId)
+          isChunkedGraph <- Fox
+            .runOptional(volumeTracing.mappingName)(isChunkedGraphMapping(annotationId, volumeTracing, _))
+            .map(_.getOrElse(false))
+          _ <- Fox.fromBool(!isChunkedGraph) ?~> Msg.Annotation.revertWithChunkedGraphMapping
+        } yield ()
+      }
+    } yield ()
+
+  // The mapping is an agglomerate attachment of the fallback layer with the data format pcg.
+  private def isChunkedGraphMapping(
+      annotationId: ObjectId,
+      volumeTracing: VolumeTracing,
+      mappingName: String
+  )(using ec: ExecutionContext, tc: TokenContext): Fox[Boolean] =
+    volumeTracing.fallbackLayer match {
+      case None            => Fox.successful(false)
+      case Some(layerName) =>
+        for {
+          dataSource <- remoteWebknossosClient.getDataSourceForAnnotation(annotationId)
+        } yield (for {
+          layer <- dataSource.getDataLayer(layerName)
+          attachments <- layer.attachments
+          agglomerate <- attachments.agglomerates.find(_.name == mappingName)
+        } yield agglomerate.dataFormat == LayerAttachmentDataformat.pcg).getOrElse(false)
+    }
 
   private def assertMappingIsNotLocked(volumeTracing: VolumeTracing)(implicit ec: ExecutionContext): Fox[Unit] =
     Fox.fromBool(!volumeTracing.mappingIsLocked.getOrElse(false)) ?~> Msg.Annotation.ApplyUpdate.mappingIsLocked

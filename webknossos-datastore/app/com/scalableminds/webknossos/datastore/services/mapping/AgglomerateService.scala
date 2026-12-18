@@ -6,6 +6,7 @@ import com.scalableminds.util.box.{Box, Empty}
 import com.scalableminds.util.box.Box.tryo
 import com.scalableminds.util.cache.AlfuCache
 import com.scalableminds.util.geometry.Vec3Int
+import com.scalableminds.util.objectid.ObjectId
 import com.scalableminds.util.time.Instant
 import com.scalableminds.util.tools.Fox
 import com.scalableminds.util.tools.Fox.toFox
@@ -13,6 +14,7 @@ import com.scalableminds.webknossos.datastore.AgglomerateGraph.{AgglomerateGraph
 import com.scalableminds.webknossos.datastore.DataStoreConfig
 import com.scalableminds.webknossos.datastore.SkeletonTracing.SkeletonTracing
 import com.scalableminds.webknossos.datastore.models.datasource.{DataLayer, DataSourceId, LayerAttachmentDataformat}
+import com.scalableminds.webknossos.datastore.models.VoxelSize
 import com.scalableminds.webknossos.datastore.models.requests.DataServiceDataRequest
 import com.scalableminds.webknossos.datastore.storage.AgglomerateFileKey
 import com.typesafe.scalalogging.LazyLogging
@@ -24,7 +26,8 @@ import scala.concurrent.duration.DurationInt
 class AgglomerateService @Inject() (
     config: DataStoreConfig,
     zarrAgglomerateService: ZarrAgglomerateService,
-    hdf5AgglomerateService: Hdf5AgglomerateService
+    hdf5AgglomerateService: Hdf5AgglomerateService,
+    pcgAgglomerateService: PcgAgglomerateService
 ) extends LazyLogging {
 
   private val agglomerateFileKeyCache: AlfuCache[(DataSourceId, String, String), AgglomerateFileKey] =
@@ -46,7 +49,11 @@ class AgglomerateService @Inject() (
       agglomerateFileKey.dataSourceId == dataSourceId && layerNameOpt.forall(agglomerateFileKey.layerName == _)
     }
 
-    clearedHdf5Count + clearedZarrCount
+    val clearedPcgCount = pcgAgglomerateService.clearCache { agglomerateFileKey =>
+      agglomerateFileKey.dataSourceId == dataSourceId && layerNameOpt.forall(agglomerateFileKey.layerName == _)
+    }
+
+    clearedHdf5Count + clearedZarrCount + clearedPcgCount
   }
 
   def lookUpAgglomerateFileKey(dataSourceId: DataSourceId, dataLayer: DataLayer, mappingName: String)(implicit
@@ -86,11 +93,13 @@ class AgglomerateService @Inject() (
           zarrAgglomerateService.applyAgglomerate(agglomerateFileKey, elementClass)(data)
         case LayerAttachmentDataformat.hdf5 =>
           hdf5AgglomerateService.applyAgglomerate(agglomerateFileKey, request)(data).toFox
+        case LayerAttachmentDataformat.pcg =>
+          pcgAgglomerateService.applyAgglomerate(agglomerateFileKey, elementClass)(data)
         case _ => unsupportedDataFormat(agglomerateFileKey)
       }
     } yield data
 
-  def generateTreeAsSkeleton(agglomerateFileKey: AgglomerateFileKey, agglomerateId: Long)(using
+  def generateTreeAsSkeleton(agglomerateFileKey: AgglomerateFileKey, agglomerateId: Long, voxelSize: VoxelSize)(using
       ec: ExecutionContext,
       tc: TokenContext
   ): Fox[SkeletonTracing] =
@@ -101,6 +110,8 @@ class AgglomerateService @Inject() (
           zarrAgglomerateService.generateTree(agglomerateFileKey, agglomerateId)
         case LayerAttachmentDataformat.hdf5 =>
           hdf5AgglomerateService.generateTree(agglomerateFileKey, agglomerateId).toFox
+        case LayerAttachmentDataformat.pcg =>
+          pcgAgglomerateService.generateTree(agglomerateFileKey, agglomerateId, voxelSize)
         case _ => unsupportedDataFormat(agglomerateFileKey)
       }
       _ = if (Instant.since(before) > (100 milliseconds)) {
@@ -120,6 +131,7 @@ class AgglomerateService @Inject() (
     agglomerateFileKey.attachment.dataFormat match {
       case LayerAttachmentDataformat.zarr3 => zarrAgglomerateService.largestAgglomerateId(agglomerateFileKey)
       case LayerAttachmentDataformat.hdf5  => hdf5AgglomerateService.largestAgglomerateId(agglomerateFileKey).toFox
+      case LayerAttachmentDataformat.pcg   => pcgAgglomerateService.largestAgglomerateId(agglomerateFileKey)
       case _                               => unsupportedDataFormat(agglomerateFileKey)
     }
 
@@ -132,6 +144,8 @@ class AgglomerateService @Inject() (
         zarrAgglomerateService.segmentIdsForAgglomerateId(agglomerateFileKey, agglomerateId)
       case LayerAttachmentDataformat.hdf5 =>
         hdf5AgglomerateService.segmentIdsForAgglomerateId(agglomerateFileKey, agglomerateId).toFox
+      case LayerAttachmentDataformat.pcg =>
+        pcgAgglomerateService.segmentIdsForAgglomerateId(agglomerateFileKey, agglomerateId)
       case _ => unsupportedDataFormat(agglomerateFileKey)
     }
 
@@ -144,10 +158,21 @@ class AgglomerateService @Inject() (
         zarrAgglomerateService.agglomerateIdsForSegmentIds(agglomerateFileKey, segmentIds)
       case LayerAttachmentDataformat.hdf5 =>
         hdf5AgglomerateService.agglomerateIdsForSegmentIds(agglomerateFileKey, segmentIds).toFox
+      case LayerAttachmentDataformat.pcg =>
+        pcgAgglomerateService.agglomerateIdsForSegmentIds(agglomerateFileKey, segmentIds)
       case _ => unsupportedDataFormat(agglomerateFileKey)
     }
 
-  def positionForSegmentId(agglomerateFileKey: AgglomerateFileKey, segmentId: Long)(using
+  /** `datasetId` and `dataLayer` are only used by the PCG branch, which has no stored positions and has to find one by
+    * reading the layer itself. The file formats keep positions in the agglomerate file and ignore both.
+    */
+  def positionForSegmentId(
+      agglomerateFileKey: AgglomerateFileKey,
+      segmentId: Long,
+      datasetId: Option[ObjectId],
+      dataLayer: DataLayer,
+      loadBucket: DataServiceDataRequest => Fox[Array[Byte]]
+  )(using
       ec: ExecutionContext,
       tc: TokenContext
   ): Fox[Vec3Int] =
@@ -156,6 +181,8 @@ class AgglomerateService @Inject() (
         zarrAgglomerateService.positionForSegmentId(agglomerateFileKey, segmentId)
       case LayerAttachmentDataformat.hdf5 =>
         hdf5AgglomerateService.positionForSegmentId(agglomerateFileKey, segmentId).toFox
+      case LayerAttachmentDataformat.pcg =>
+        pcgAgglomerateService.positionForSegmentId(agglomerateFileKey, segmentId, datasetId, dataLayer, loadBucket)
       case _ => unsupportedDataFormat(agglomerateFileKey)
     }
 
@@ -173,6 +200,8 @@ class AgglomerateService @Inject() (
         hdf5AgglomerateService
           .generateAgglomerateGraph(agglomerateFileKey, agglomerateId, edgeLimit, includeAffinities)
           .toFox
+      case LayerAttachmentDataformat.pcg =>
+        pcgAgglomerateService.generateAgglomerateGraph(agglomerateFileKey, agglomerateId, edgeLimit, includeAffinities)
       case _ => unsupportedDataFormat(agglomerateFileKey)
     }
 
@@ -209,6 +238,44 @@ class AgglomerateService @Inject() (
       diff <- tryo(AgglomerateGraphDiffer.diff(graph, referenceGraph, referenceAgglomerateId)).toFox
     } yield diff
   }
+
+  // Root ids retired and created since a time. Only a CAVE graph changes outside WEBKNOSSOS.
+  def rootChangesSince(agglomerateFileKey: AgglomerateFileKey, sinceMillis: Long)(using
+      ec: ExecutionContext
+  ): Fox[PcgRootChanges] =
+    agglomerateFileKey.attachment.dataFormat match {
+      case LayerAttachmentDataformat.pcg => pcgAgglomerateService.rootChangesSince(agglomerateFileKey, sinceMillis)
+      case _                             => Fox.failure(Msg.AgglomerateFile.Pcg.editOnlyOnPcg)
+    }
+
+  def undoOrRedoAgglomerateEdit(
+      agglomerateFileKey: AgglomerateFileKey,
+      operationId: Long,
+      segmentIds: Seq[Long],
+      redo: Boolean,
+      editorToken: String
+  )(using ec: ExecutionContext): Fox[PcgEditResult] =
+    agglomerateFileKey.attachment.dataFormat match {
+      case LayerAttachmentDataformat.pcg =>
+        pcgAgglomerateService.undoOrRedoEdit(agglomerateFileKey, operationId, segmentIds, redo, editorToken)
+      case _ => Fox.failure(Msg.AgglomerateFile.Pcg.editOnlyOnPcg)
+    }
+
+  // Changes the agglomeration itself, which only a CAVE graph supports. Agglomerate files are read-only.
+  def editAgglomerates(
+      agglomerateFileKey: AgglomerateFileKey,
+      edit: PcgEdit,
+      merge: Boolean,
+      voxelSize: VoxelSize,
+      editorToken: String
+  )(using ec: ExecutionContext): Fox[PcgEditResult] =
+    agglomerateFileKey.attachment.dataFormat match {
+      case LayerAttachmentDataformat.pcg if merge =>
+        pcgAgglomerateService.mergeSupervoxels(agglomerateFileKey, edit, voxelSize, editorToken)
+      case LayerAttachmentDataformat.pcg =>
+        pcgAgglomerateService.splitSupervoxels(agglomerateFileKey, edit, voxelSize, editorToken)
+      case _ => Fox.failure(Msg.AgglomerateFile.Pcg.editOnlyOnPcg)
+    }
 
   private def unsupportedDataFormat(agglomerateFileKey: AgglomerateFileKey)(implicit ec: ExecutionContext) =
     Fox.failure(

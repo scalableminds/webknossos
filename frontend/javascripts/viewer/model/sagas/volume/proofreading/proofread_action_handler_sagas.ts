@@ -36,6 +36,11 @@ import {
   subscribeToAnnotationMutexInLiveCollab,
   syncAndUpdatePostProcessingInfo,
 } from "./backend_sync_helper_sagas";
+import {
+  performCaveEdit,
+  performCaveEditFrom3DViewport,
+  performCaveMultiSplit,
+} from "./cave_edit_sagas";
 import { performCutFromNeighbors, performMinCut } from "./cut_operation_helper_sagas";
 import { splitAgglomerateInMapping, updateMappingWithMerge } from "./local_mapping_update_sagas";
 import {
@@ -115,7 +120,7 @@ export function* performPartitionedMinCut(
     return;
   }
 
-  const preparation = yield* call(prepareSplitOrMerge, false, ctx);
+  const preparation = yield* call(prepareSplitOrMerge, false, ctx, true);
   if (!preparation) {
     return;
   }
@@ -132,6 +137,17 @@ export function* performPartitionedMinCut(
   if (agglomerateId == null) {
     console.error(messages["proofreading.multi_cut.no_valid_agglomerate"]);
     Toast.error(messages["proofreading.multi_cut.no_valid_agglomerate"]);
+    return;
+  }
+  if (preparation.isCaveMapping) {
+    yield* call(
+      performCaveMultiSplit,
+      preparation,
+      partitions.partitionA,
+      partitions.partitionB,
+      ctx,
+    );
+    yield* put(resetMultiCutToolPartitionsAction());
     return;
   }
 
@@ -251,8 +267,12 @@ export function* handleProofreadMerge(action: ProofreadMergeAction, ctx: Operati
   const allowUpdate = yield* select((state) => mayEditAnnotation(state));
   if (!allowUpdate) return;
 
-  const preparation = yield* call(prepareSplitOrMerge, false, ctx);
+  const preparation = yield* call(prepareSplitOrMerge, false, ctx, true);
   if (!preparation) return;
+  if (preparation.isCaveMapping && action.position == null) {
+    yield* call(performCaveEditFrom3DViewport, "merge", preparation, action, ctx);
+    return;
+  }
 
   let { volumeTracing, activeMapping } = preparation;
   const { tracingId: volumeTracingId } = volumeTracing;
@@ -270,6 +290,11 @@ export function* handleProofreadMerge(action: ProofreadMergeAction, ctx: Operati
     Toast.error(
       `Segments that should be merged need to be in different agglomerates. Both segments belong to agglomerate id=${sourceAgglomerateId}`,
     );
+    return;
+  }
+
+  if (preparation.isCaveMapping) {
+    yield* call(performCaveEdit, "merge", preparation, sourceInfo, targetInfo, ctx);
     return;
   }
 
@@ -381,8 +406,12 @@ export function* handleMinCutAgglomerate(
   const allowUpdate = yield* select((state) => mayEditAnnotation(state));
   if (!allowUpdate) return;
 
-  const preparation = yield* call(prepareSplitOrMerge, false, ctx);
+  const preparation = yield* call(prepareSplitOrMerge, false, ctx, true);
   if (!preparation) return;
+  if (preparation.isCaveMapping && action.position == null) {
+    yield* call(performCaveEditFrom3DViewport, "split", preparation, action, ctx);
+    return;
+  }
 
   let { agglomerateFileMag, volumeTracing, activeMapping, annotationVersion } = preparation;
   const { tracingId: volumeTracingId } = volumeTracing;
@@ -400,6 +429,11 @@ export function* handleMinCutAgglomerate(
     Toast.error(
       "The selected positions are both part of the same base segment and cannot be split. Please select another position or use the nodes of the agglomerate tree to perform the split.",
     );
+    return;
+  }
+
+  if (preparation.isCaveMapping) {
+    yield* call(performCaveEdit, "split", preparation, sourceInfo, targetInfo, ctx);
     return;
   }
 

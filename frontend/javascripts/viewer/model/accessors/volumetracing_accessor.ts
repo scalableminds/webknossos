@@ -8,6 +8,7 @@ import type {
   APIAnnotation,
   APIDataLayer,
   APIDataset,
+  APIMeshFileInfo,
   APISegmentationLayer,
   ServerTracing,
   ServerVolumeTracing,
@@ -1035,6 +1036,45 @@ export function hasAgglomerateMapping(state: WebknossosState) {
   return AGGLOMERATE_STATES.YES;
 }
 
+/** Whether the mapping of this volume tracing is a CAVE graph. Proofreading such a mapping sends each
+ * merge or split to the graph directly, which everyone reads, so it never gets an editable mapping.
+ */
+export function isCaveMappingOfVolumeTracing(
+  state: WebknossosState,
+  volumeTracing: VolumeTracing,
+): boolean {
+  const { mappingName } = volumeTracing;
+  if (mappingName == null || volumeTracing.hasEditableMapping) {
+    return false;
+  }
+  const layer = getSegmentationLayerForTracing(state, volumeTracing);
+  // The tracing layer carries the attachments of the dataset layer it falls back to.
+  const attachments = layer.attachments ?? layer.fallbackLayerInfo?.attachments;
+  return (
+    attachments?.agglomerates?.find((agglomerate) => agglomerate.name === mappingName)
+      ?.dataFormat === "pcg"
+  );
+}
+
+/*
+ * Whether the mesh file holds the meshes of a CAVE graph's agglomerates, i.e. it belongs to the CAVE
+ * mapping of the volume tracing with this layer name. CAVE updates these meshes after every edit, in
+ * the background.
+ */
+export function isMeshFileOfCaveMapping(
+  state: WebknossosState,
+  layerName: string,
+  meshFile: APIMeshFileInfo | null | undefined,
+): boolean {
+  const volumeTracing = getVolumeTracingByLayerName(state.annotation, layerName);
+  return (
+    volumeTracing != null &&
+    meshFile?.mappingName != null &&
+    meshFile.mappingName === volumeTracing.mappingName &&
+    isCaveMappingOfVolumeTracing(state, volumeTracing)
+  );
+}
+
 export function isZoomThresholdExceededForAgglomerateMapping(
   state: WebknossosState,
   segmentationLayerName: string,
@@ -1090,7 +1130,11 @@ export function needsLocalHdf5Mapping(state: WebknossosState, layerName: string)
     // An annotation that has an editable mapping is likely proofread a lot.
     // Switching between tools should not require a reload which is why
     // needsLocalHdf5Mapping() will always return true in that case.
-    volumeTracing.hasEditableMapping || state.uiInformation.activeTool === AnnotationTool.PROOFREAD
+    volumeTracing.hasEditableMapping ||
+    state.uiInformation.activeTool === AnnotationTool.PROOFREAD ||
+    // A CAVE graph changes through edits by anyone. With a local mapping, such a change only needs
+    // a mapping update instead of reloading the buckets (see cave_root_changes_saga).
+    isCaveMappingOfVolumeTracing(state, volumeTracing)
   );
 }
 

@@ -22,6 +22,8 @@ object Msg {
   }
   object AgglomerateGraph {
     val failed: String = "Could not look up an agglomerate graph for requested agglomerate."
+    def tooManyNodes(count: Int, limit: Int): String = s"Agglomerate has too many nodes ($count > $limit)"
+    def tooManyEdges(count: Int, limit: Int): String = s"Agglomerate has too many edges ($count > $limit)"
   }
   object AgglomerateTree {
     val failed: String = "Could not generate agglomerate tree."
@@ -156,6 +158,11 @@ object Msg {
     val getNewestMaterializedFailed: String = "Could not find newest materialized annotation."
     val getWithTracingsFailed: String = "Could not retrieve annotation with tracings."
     val makeEditableNoBaseMapping: String = "Cannot make editable: no base mapping is set."
+    val makeEditableChunkedGraphMapping: String =
+      "Cannot make editable: this mapping is served by a chunkedgraph (CAVE). Its edits are sent to CAVE directly."
+    val revertWithChunkedGraphMapping: String =
+      "Cannot restore an older version: a volume layer uses a chunkedgraph (CAVE) mapping. " +
+        "Edits of the graph are not part of the annotation's history, so restoring could not take them back."
     val updateRemoteFailed: String = "Could not update remote annotation info."
     val downloadNoLayers: String = "Cannot download annotation that has no layers."
     val uploadEditableMappingIncompleteInformation: String =
@@ -898,6 +905,14 @@ object Msg {
         s"Zero mesh chunks for segment $segmentIds in mesh file “$name”."
       val loadChunkFailed: String = "Could not load mesh chunk for segment."
       val pathNotAbsolute = "Path of mesh file is ambiguous, must be absolute."
+      object Pcg {
+        def invalidFragment(fragment: String): String =
+          s"The CAVE meshing service listed the mesh fragment “$fragment” in an unknown format."
+        val oneAgglomeratePerChunkRequest: String =
+          "Mesh chunks of a CAVE graph can only be requested for one agglomerate at a time."
+        def unknownChunk(id: Long): String =
+          s"Mesh chunk $id is not part of the agglomerate's mesh. Its mesh may have changed, please reload it."
+      }
     }
   }
   object ConnectomeFile {
@@ -913,6 +928,42 @@ object Msg {
     def getSegmentPositionFailed(fileName: String): String =
       s"Could not read segment position from agglomerate file “$fileName”."
     val pathNotAbsolute = "Path of agglomerate file is ambiguous, must be absolute."
+    object Pcg {
+      def rootCountMismatch(returned: Int, requested: Int): String =
+        s"PCG returned $returned roots for $requested supervoxels"
+      val credentialNotAToken =
+        "The credential of a PCG attachment must be a token (a CAVE token), not a username/password or cloud key"
+      def editFailed(operation: String): String = s"CAVE refused or failed the $operation"
+      def noEditSupervoxels(operationId: Long): String =
+        s"CAVE's change log names no supervoxels for operation $operationId"
+      val editOnlyOnPcg: String = "Only a mapping served by a CAVE graph can be edited this way."
+      // WEBKNOSSOS's reason follows in the error chain: editing is switched off for the dataset, or no token is stored
+      // (PUT /api/user/caveToken).
+      val caveTokenUnavailable: String = "WEBKNOSSOS did not provide your CAVE token for this edit."
+      val mergeNeedsTwoPoints: String = "A merge in a CAVE graph joins exactly two supervoxels."
+      def singleLevel2Node(agglomerateId: Long): String =
+        s"Agglomerate $agglomerateId lies within one chunk of the CAVE graph, so it has no level-2 graph to show as a tree."
+      val noLevel2Positions: String =
+        "This CAVE deployment has no L2 cache, which provides the node positions of agglomerate skeletons."
+      val splitNeedsBothSides: String = "A split in a CAVE graph needs at least one supervoxel on each side."
+      def chunkMappingNotPaired(valueCount: Int, chunk: String): String =
+        s"PCG returned $valueCount values for chunk $chunk, which is not a list of pairs"
+      def subgraphAffinityCountMismatch(edgeCount: Int, affinityCount: Int): String =
+        s"PCG returned $affinityCount affinities for $edgeCount subgraph edges"
+      def noChunkBitWidth(layer: Long, id: Long): String =
+        s"PCG reports no chunk bit width for layer $layer (id $id)"
+      def chunkTooLargeToScan(segmentId: Long, bucketCount: Int, limit: Int): String =
+        s"Supervoxel $segmentId sits in a PCG chunk of $bucketCount buckets, more than the $limit this lookup will read"
+      def segmentNotFoundInChunk(segmentId: Long, chunkBox: String): String =
+        s"Supervoxel $segmentId was not found in its own PCG chunk $chunkBox"
+      def chunkOutsideLayerBoundingBox(segmentId: Long, chunkBox: String, layerBox: String): String =
+        s"The PCG chunk $chunkBox of supervoxel $segmentId lies outside the bounding box $layerBox of this layer"
+      val positionsNotStored: String =
+        "This PyChunkedGraph graph has no stored node positions, so the nodes of an agglomerate cannot be placed. Positions are only available for graphs ingested with store_positions."
+      def largestIdUnavailable(attachmentName: String): String =
+        s"largestAgglomerateId is not available for PCG-backed mapping $attachmentName: " +
+          "PyChunkedGraph agglomerate ids are chunk-encoded and sparse, so there is no largest id to allocate from."
+    }
   }
   object SegmentIndexFile {
     val pathNotAbsolute = "Path of segment index file is ambiguous, must be absolute."

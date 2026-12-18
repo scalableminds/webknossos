@@ -13,6 +13,7 @@ import {
   getActiveUnmappedSegmentId,
   getEditableMappingForVolumeTracingId,
   getSegmentsForLayer,
+  isCaveMappingOfVolumeTracing,
 } from "viewer/model/accessors/volumetracing_accessor";
 import type {
   MinCutAgglomerateWithPositionAction,
@@ -115,9 +116,15 @@ export function lookupAgglomerateId(
 export const MISSING_INFORMATION_WARNING =
   "Please use either the data viewports OR the 3D viewport (but not both) for selecting the partners of a proofreading operation.";
 
+export const CAVE_OPERATION_NOT_SUPPORTED =
+  "This proofreading operation is not supported for CAVE graphs yet. Merge (shift-click) or split (ctrl-click) in a data viewport instead.";
+
+// supportsCaveMapping: whether the caller sends its edit to a CAVE graph (see performCaveEdit) instead
+// of the save queue. Otherwise, a CAVE mapping is refused.
 export function* prepareSplitOrMerge(
   isTreeProofreading: boolean,
   ctx: OperationContext,
+  supportsCaveMapping = false,
 ): Saga<Preparation | null> {
   const volumeTracingLayer = yield* select((state) => getActiveSegmentationTracingLayer(state));
   const volumeTracing = yield* select((state) => getActiveSegmentationTracing(state));
@@ -134,7 +141,15 @@ export function* prepareSplitOrMerge(
     return null;
   }
 
-  if (!volumeTracing.hasEditableMapping) {
+  // A CAVE graph is edited directly, which everyone reads, so it never gets an editable mapping.
+  const isCaveMapping = yield* select((state) =>
+    isCaveMappingOfVolumeTracing(state, volumeTracing),
+  );
+  if (isCaveMapping && !supportsCaveMapping) {
+    Toast.warning(CAVE_OPERATION_NOT_SUPPORTED);
+    return null;
+  }
+  if (!volumeTracing.hasEditableMapping && !isCaveMapping) {
     try {
       mappingName = yield* call(createEditableMapping, ctx);
     } catch (e) {
@@ -236,6 +251,7 @@ export function* prepareSplitOrMerge(
     activeMapping,
     volumeTracing: { ...volumeTracing, mappingName },
     annotationVersion,
+    isCaveMapping,
   };
 }
 

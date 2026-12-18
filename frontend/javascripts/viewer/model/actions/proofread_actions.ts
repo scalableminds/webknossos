@@ -16,6 +16,10 @@ export type CutAgglomerateFromNeighborsAction = ReturnType<
 type ResetMultiCutToolPartitionsAction = ReturnType<typeof resetMultiCutToolPartitionsAction>;
 export type MinCutPartitionsAction = ReturnType<typeof minCutPartitionsAction>;
 export type SetMultiCutAgglomerateIdAction = ReturnType<typeof setMultiCutAgglomerateIdAction>;
+export type RefreshExpiredCaveAgglomeratesAction = ReturnType<
+  typeof refreshExpiredCaveAgglomeratesAction
+>;
+export type UndoOrRedoCaveEditAction = ReturnType<typeof undoOrRedoCaveEditAction>;
 
 export type ProofreadAction =
   | ProofreadAtPositionAction
@@ -27,7 +31,9 @@ export type ProofreadAction =
   | ToggleSegmentInPartitionAction
   | ResetMultiCutToolPartitionsAction
   | MinCutPartitionsAction
-  | SetMultiCutAgglomerateIdAction;
+  | SetMultiCutAgglomerateIdAction
+  | RefreshExpiredCaveAgglomeratesAction
+  | UndoOrRedoCaveEditAction;
 
 export const proofreadAtPosition = (
   position: Vector3,
@@ -48,6 +54,7 @@ export const proofreadMergeAction = (
   position: Vector3 | null, // the clicked target position (if data viewports were used)
   segmentId?: bigint | null, // the target segment id (if 3D viewport was used)
   agglomerateId?: bigint | null, // the target agglomerate id (if 3D viewport was used)
+  meshClickPosition?: Vector3, // where the target's mesh was clicked (3D viewport), for CAVE graphs
 ) =>
   // Note that the source ID is derived by the active segment ID and is NOT encoded in this action.
   ({
@@ -55,6 +62,7 @@ export const proofreadMergeAction = (
     position,
     segmentId,
     agglomerateId,
+    meshClickPosition,
   }) as const;
 
 export const minCutAgglomerateAction = (sourceNodeId: number, targetNodeId: number) =>
@@ -72,12 +80,15 @@ export const minCutAgglomerateWithPositionAction = (
   // ...or specify the unmapped and mapped id of the clicked supervoxel
   segmentId?: bigint | null,
   agglomerateId?: bigint | null,
+  // Where the target's mesh was clicked (3D viewport). Splitting a CAVE graph needs it.
+  meshClickPosition?: Vector3,
 ) =>
   ({
     type: "MIN_CUT_AGGLOMERATE",
     position,
     segmentId,
     agglomerateId,
+    meshClickPosition,
   }) as const;
 
 export const cutAgglomerateFromNeighborsAction = (
@@ -94,16 +105,26 @@ export const cutAgglomerateFromNeighborsAction = (
     agglomerateId,
   }) as const;
 
+// position: where the segment was clicked, if in a data viewport. Splitting a CAVE graph needs it.
 export const toggleSegmentInPartitionAction = (
   unmappedSegmentId: bigint,
   partition: "partitionA" | "partitionB",
   agglomerateId: bigint,
+  position?: Vector3,
 ) =>
   ({
     type: "TOGGLE_SEGMENT_IN_PARTITION",
     unmappedSegmentId,
     partition,
     agglomerateId,
+    position,
+  }) as const;
+
+// Undo or redo of the user's own last edit of a CAVE graph (see performCaveUndoOrRedo).
+export const undoOrRedoCaveEditAction = (direction: "undo" | "redo") =>
+  ({
+    type: "UNDO_OR_REDO_CAVE_EDIT",
+    direction,
   }) as const;
 
 export const resetMultiCutToolPartitionsAction = () =>
@@ -123,4 +144,16 @@ export const setMultiCutAgglomerateIdAction = (agglomerateId: bigint) =>
   ({
     type: "SET_MULTI_CUT_AGGLOMERATE_ID",
     agglomerateId,
+  }) as const;
+
+// Agglomerate ids of a CAVE graph that edits by anyone retired since the last check. The ones shown
+// in the annotation are replaced by their new ids (see cave_root_changes_saga).
+export const refreshExpiredCaveAgglomeratesAction = (
+  volumeTracingId: string,
+  expiredAgglomerateIds: bigint[],
+) =>
+  ({
+    type: "REFRESH_EXPIRED_CAVE_AGGLOMERATES",
+    volumeTracingId,
+    expiredAgglomerateIds,
   }) as const;

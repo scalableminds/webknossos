@@ -208,6 +208,55 @@ export function* splitAgglomerateInMapping(
   );
 }
 
+/**
+ * Returns a copy of the mapping in which every segment that maps to one of `oldAgglomerateIds` maps to
+ * `newAgglomerateId`. Used after a merge in a CAVE graph, which retires both merged ids.
+ */
+export function relabelAgglomeratesInMapping(
+  mapping: Mapping,
+  oldAgglomerateIds: Iterable<bigint>,
+  newAgglomerateId: bigint,
+): Mapping {
+  const adaptToType = getAdaptToTypeFunction(mapping);
+  const oldIds = new Set(Array.from(oldAgglomerateIds, (id) => adaptToType(id)));
+  const newId = adaptToType(newAgglomerateId);
+  return new Map(
+    Array.from(mapping as NumberLikeMap, ([key, value]) =>
+      oldIds.has(value) ? [key, newId] : [key, value],
+    ),
+  ) as Mapping;
+}
+
+/**
+ * Returns a copy of the mapping in which the segments that map to one of `oldAgglomerateIds`, and the
+ * `additionalSegmentIds`, map to what `fetchAgglomerateIds` answers for them. Used after a split in a
+ * CAVE graph, which retires the split id and creates two new ones.
+ */
+export function* remapAgglomeratesInMapping(
+  activeMapping: ActiveMappingInfo,
+  oldAgglomerateIds: Iterable<bigint>,
+  additionalSegmentIds: Iterable<bigint>,
+  fetchAgglomerateIds: (segmentIds: Set<bigint>) => Promise<Mapping>,
+): Saga<{ mapping: Mapping; fetched: Mapping }> {
+  const mapping = activeMapping.mapping as Mapping;
+  const affectedSegmentIds = new Set([
+    ...Array.from(oldAgglomerateIds).flatMap((id) =>
+      getSegmentIdsThatMapToAgglomerate(activeMapping, id),
+    ),
+    ...additionalSegmentIds,
+  ]);
+  const fetched = yield* call(fetchAgglomerateIds, affectedSegmentIds);
+  const adaptToType = getAdaptToTypeFunction(mapping);
+  const remapped = new Map(mapping as NumberLikeMap) as Map<number | bigint, number | bigint>;
+  affectedSegmentIds.forEach((segmentId) => {
+    const agglomerateId = getMappedIdAsBigInt(fetched, segmentId);
+    if (agglomerateId != null) {
+      remapped.set(adaptToType(segmentId), adaptToType(agglomerateId));
+    }
+  });
+  return { mapping: remapped as Mapping, fetched };
+}
+
 function* mergeAgglomeratesInMapping(
   activeMapping: ActiveMappingInfo,
   sourceAgglomerateId: bigint,

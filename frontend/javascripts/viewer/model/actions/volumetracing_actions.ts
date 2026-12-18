@@ -242,6 +242,8 @@ export const setActiveCellAction = (
   activeUnmappedSegmentId?: bigint | null,
   // Set when the mapping saga adapts the active segment to the segment at the proofreading marker.
   isAdaptedToProofreadingMarker: boolean = false,
+  // Where the active unmapped segment was clicked in the 3D viewport. Editing a CAVE graph needs it.
+  activeUnmappedSegmentPosition?: Vector3,
 ) =>
   ({
     type: "SET_ACTIVE_CELL",
@@ -250,6 +252,7 @@ export const setActiveCellAction = (
     additionalCoordinates,
     activeUnmappedSegmentId,
     isAdaptedToProofreadingMarker,
+    activeUnmappedSegmentPosition,
   }) as const;
 
 export const setHideUnregisteredSegmentsAction = (value: boolean, layerName?: string) =>

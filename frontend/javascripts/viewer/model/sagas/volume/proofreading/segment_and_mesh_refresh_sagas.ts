@@ -6,7 +6,11 @@ import { all, call, put } from "typed-redux-saga";
 import type { AdditionalCoordinate } from "types/api_types";
 import Constants, { type Vector3 } from "viewer/constants";
 import { getLayerByName, getMappingInfo } from "viewer/model/accessors/dataset_accessor";
-import { getMeshInfoForSegment, isMeshLoaded } from "viewer/model/accessors/volumetracing_accessor";
+import {
+  getMeshInfoForSegment,
+  isMeshFileOfCaveMapping,
+  isMeshLoaded,
+} from "viewer/model/accessors/volumetracing_accessor";
 import {
   dispatchMaybeFetchMeshFilesAsync,
   removeMeshAction,
@@ -88,13 +92,19 @@ function* loadCoarseMesh(
     return;
   }
 
+  const isCaveMeshFile = yield* select((state) =>
+    isMeshFileOfCaveMapping(state, layerName, currentMeshFile),
+  );
+
   if (
     currentMeshFile != null &&
     currentMeshFile.formatVersion >= 3 &&
-    currentMeshFile.mappingName == null
+    (currentMeshFile.mappingName == null || isCaveMeshFile)
   ) {
-    // If a mesh file is active which was computed without a mapping, use that instead of computing
-    // meshes ad-hoc.
+    // Use the active mesh file instead of computing meshes ad-hoc if it fits the agglomerates:
+    // either it was computed without a mapping, or it belongs to a CAVE graph, which updates its
+    // meshes with every edit (in the background, so a new agglomerate's mesh may be incomplete for
+    // a while).
     yield* put(
       loadPrecomputedMeshAction(
         segmentId,

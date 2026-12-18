@@ -297,6 +297,7 @@ class TDController extends PureComponent<Props> {
                 intersection.unmappedSegmentId,
                 "partitionB",
                 intersection.meshId,
+                V3.floor(unscaledPosition),
               ),
             );
           } else {
@@ -313,6 +314,7 @@ class TDController extends PureComponent<Props> {
                 intersection.unmappedSegmentId,
                 "partitionA",
                 intersection.meshId,
+                V3.floor(unscaledPosition),
               ),
             );
           } else {
@@ -328,6 +330,8 @@ class TDController extends PureComponent<Props> {
                 undefined,
                 undefined,
                 deselect ? null : intersection.unmappedSegmentId,
+                false,
+                V3.floor(unscaledPosition),
               ),
             );
           }

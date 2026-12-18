@@ -51,7 +51,7 @@ function FinishResetPasswordView() {
 
   return (
     <Row className="login-view" justify="center" align="middle">
-      <Col>
+      <Col xs={22} sm={20} md={16} lg={12} xl={8}>
         <Card className="login-content">
           <Typography.Title level={3}>Reset Password</Typography.Title>
           <Form onFinish={onFinish} form={form}>

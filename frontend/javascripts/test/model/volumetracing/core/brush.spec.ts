@@ -307,6 +307,27 @@ describe("volume annotation core — brush", () => {
     expect(cube.peek([16, 16, 5], 0)).toBe(SEGMENT);
   });
 
+  it("doesn't touch buckets that the stroke's bounding box reaches but the brush misses", () => {
+    const { journal, session } = createHarness();
+    const ctx = editContext({ sourceMagIndex: 0, activeSegmentId: SEGMENT });
+
+    // The disk's bounding box spans the buckets 0 to 2 along x and y. Even the voxel of a
+    // corner bucket that is closest to the center, e.g. [31, 31, 5], lies about 23 voxels
+    // away from it, beyond the radius of 20.
+    session.beginBrushStroke(ctx, [48, 48, 5], iso(20), 2);
+    session.endBrushStroke();
+
+    expect(journal.hasLog([1, 0, 0, 0, null])).toBe(true);
+    for (const [x, y] of [
+      [0, 0],
+      [2, 0],
+      [0, 2],
+      [2, 2],
+    ]) {
+      expect(journal.hasLog([x, y, 0, 0, null])).toBe(false);
+    }
+  });
+
   it("honours overwrite-empty-only against loaded data", async () => {
     const { cube, session, backend } = createHarness();
     const address: BucketAddress = [0, 0, 0, 0, null];

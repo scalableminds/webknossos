@@ -346,7 +346,7 @@ function forEachBucketRow(
     xEnd: number,
   ) => void,
   // Whether the part of the box within a bucket can contain voxels to write. If not, the
-  // bucket is skipped before its writer is resolved.
+  // bucket's rows are skipped.
   reachesBucketBox?: (bucketBox: BoundingBox) => boolean,
 ): void {
   const bucketMin: Vector3 = [
@@ -370,10 +370,6 @@ function forEachBucketRow(
         const yEnd = Math.min(box.max[1], (by + 1) * BUCKET_WIDTH);
         const xStart = Math.max(box.min[0], bx * BUCKET_WIDTH);
         const xEnd = Math.min(box.max[0], (bx + 1) * BUCKET_WIDTH);
-        // Bail before resolving a writer: a bucket this box doesn't actually
-        // reach must not get an empty entry in the transaction's write set
-        // (spurious startDataMutation/GPU-refresh on flush for no real edit).
-        if (xStart >= xEnd) continue;
         if (
           reachesBucketBox != null &&
           !reachesBucketBox({

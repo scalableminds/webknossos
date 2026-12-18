@@ -24,7 +24,7 @@ import { makeComponentLazy } from "libs/react_helpers";
 import { useApi, useQueryWithErrorHandling, useWkSelector } from "libs/react_hooks";
 import Request from "libs/request";
 import Toast from "libs/toast";
-import { animationFrame, sleep } from "libs/utils";
+import { afterNextPaint, sleep } from "libs/utils";
 import { location } from "libs/window";
 import messages from "messages";
 import { useState } from "react";
@@ -155,9 +155,9 @@ function MergeModalViewInner({ isOpen, onOk }: Props) {
 
     // @ts-expect-error ts-migrate(2339) FIXME: Property 'trees' does not exist on type 'ServerTra... Remove this comment to see the full error message
     const { trees, treeGroups } = tracing;
-    // Wait for an animation frame (but not longer than a second) so that the loading
-    // animation is kicked off
-    await animationFrame(1000);
+    // Wait until the loading animation is painted (but not longer than a second), since
+    // adding the trees blocks the main thread.
+    await afterNextPaint(1000);
     dispatch(addTreesAndGroupsAction(createMutableTreeMapFromTreeArray(trees), treeGroups));
     Toast.success(messages["tracing.merged"]);
     onOk();

@@ -1,9 +1,11 @@
+import { LoadingOutlined } from "@ant-design/icons";
 import { Checkbox, Form, InputNumber, Modal, Select, Space, Typography } from "antd";
 import { getRandomColor } from "libs/colors";
 import { handleGenericError } from "libs/error_handling";
 import { V3 } from "libs/mjs";
 import { useWkSelector } from "libs/react_hooks";
 import Toast from "libs/toast";
+import { afterNextPaint } from "libs/utils";
 import { useState } from "react";
 import { useDispatch } from "react-redux";
 import type { Dispatch } from "redux";
@@ -49,6 +51,11 @@ const TRAINING_DEFAULTS: Record<
 };
 
 const DEFAULT_TRAINING_TYPE = APIJobCommand.TRAIN_NEURON_MODEL;
+
+// With a custom icon, the button shows the spinner at full size right away. The default
+// spinner grows in with a CSS transition, which cannot progress while the generation
+// blocks the main thread.
+const LOADING_CONFIG_WITHOUT_TRANSITION = { icon: <LoadingOutlined /> };
 
 function getDefaults(jobType: string) {
   return TRAINING_DEFAULTS[jobType] ?? TRAINING_DEFAULTS[DEFAULT_TRAINING_TYPE];
@@ -265,33 +272,34 @@ function GenerateBoundingBoxesModalInner({ isOpen, onClose, magnification, jobTy
   const sizeInMag1: Vector3 = V3.scale3([sizeX, sizeY, sizeZ], selectedMag);
   const isMag1 = V3.equals(selectedMag, [1, 1, 1]);
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     if (hasSizeError || isGenerating) return;
     setIsGenerating(true);
 
-    // Defer the loop to allow the loading state to render first.
-    setTimeout(async () => {
-      try {
-        await generateBoundingBoxes({
-          dispatch,
-          annotation,
-          dataset,
-          nativelyRenderedLayerName,
-          existingBoundingBoxes,
-          restrictToBox,
-          restrictToBoxId,
-          avoidExistingBoxes,
-          mag: selectedMag,
-          sizeInMag1,
-          numberOfBoxes,
-          onClose,
-        });
-      } catch (error) {
-        handleGenericError(error as Error, "Could not generate the bounding boxes.");
-      } finally {
-        setIsGenerating(false);
-      }
-    }, 0);
+    // Defer the loop, which blocks the main thread, until the loading state is painted.
+    // The timeout lets the generation start in a background tab, where no frames are painted.
+    await afterNextPaint(1000);
+
+    try {
+      await generateBoundingBoxes({
+        dispatch,
+        annotation,
+        dataset,
+        nativelyRenderedLayerName,
+        existingBoundingBoxes,
+        restrictToBox,
+        restrictToBoxId,
+        avoidExistingBoxes,
+        mag: selectedMag,
+        sizeInMag1,
+        numberOfBoxes,
+        onClose,
+      });
+    } catch (error) {
+      handleGenericError(error as Error, "Could not generate the bounding boxes.");
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const magLabel = `${selectedMag[0]}-${selectedMag[1]}-${selectedMag[2]}`;
@@ -303,7 +311,10 @@ function GenerateBoundingBoxesModalInner({ isOpen, onClose, magnification, jobTy
       onCancel={onClose}
       onOk={handleGenerate}
       okText="Generate"
-      okButtonProps={{ disabled: hasSizeError || isGenerating, loading: isGenerating }}
+      okButtonProps={{
+        disabled: hasSizeError || isGenerating,
+        loading: isGenerating && LOADING_CONFIG_WITHOUT_TRANSITION,
+      }}
     >
       <Typography.Paragraph type="secondary">
         Bounding boxes mark the regions used for AI model training. This tool places non-overlapping

@@ -6,6 +6,7 @@ import { clearCache, updateDatasetDefaultConfiguration } from "admin/rest_api";
 import { Button, Divider, Row } from "antd";
 import FastTooltip from "components/fast_tooltip";
 import update from "immutability-helper";
+import { rgbToHex } from "libs/colors";
 import ErrorHandling from "libs/error_handling";
 import { V3 } from "libs/mjs";
 import Toast from "libs/toast";
@@ -106,6 +107,7 @@ class DatasetSettings extends React.PureComponent<DatasetSettingsProps, State> {
     isColorLayer,
     isLastLayer,
     hasLessThanTwoColorLayers = true,
+    showColorDotWhenCollapsed = false,
     isCollapsible,
     shouldCollapseByDefault,
   }: {
@@ -114,6 +116,7 @@ class DatasetSettings extends React.PureComponent<DatasetSettingsProps, State> {
     isColorLayer: boolean;
     isLastLayer: boolean;
     hasLessThanTwoColorLayers?: boolean;
+    showColorDotWhenCollapsed?: boolean;
     isCollapsible: boolean;
     shouldCollapseByDefault: boolean;
   }) => {
@@ -165,6 +168,7 @@ class DatasetSettings extends React.PureComponent<DatasetSettingsProps, State> {
           isInEditMode={isInEditMode}
           isHistogramAvailable={isHistogramAvailable}
           hasLessThanTwoColorLayers={hasLessThanTwoColorLayers}
+          isColorDotVisible={isCollapsed && showColorDotWhenCollapsed}
           isCollapsed={isCollapsed}
           isCollapsible={isCollapsible}
           onToggleCollapse={() => setIsCollapsedOverride(!isCollapsed)}
@@ -360,6 +364,12 @@ class DatasetSettings extends React.PureComponent<DatasetSettingsProps, State> {
       (layerName) => !getIsColorLayer(this.props.dataset, layerName),
     );
     const hasLessThanTwoColorLayers = colorLayerOrder.length < 2;
+    // Collapsed layers show their color as a dot. White is the default color, so the dots
+    // only help if some layer has another color.
+    const hasNonWhiteColorLayer = colorLayerOrder.some((layerName) => {
+      const color = layers[layerName]?.color;
+      return color != null && rgbToHex(color) !== "#ffffff";
+    });
     // Expanded settings take up a lot of space, so they are collapsible when
     // there are several layers, and initially collapsed when there are many.
     const layerCount = colorLayerOrder.length + segmentationLayerNames.length;
@@ -374,6 +384,7 @@ class DatasetSettings extends React.PureComponent<DatasetSettingsProps, State> {
           isColorLayer
           isLastLayer={index === colorLayerOrder.length - 1}
           hasLessThanTwoColorLayers={hasLessThanTwoColorLayers}
+          showColorDotWhenCollapsed={hasNonWhiteColorLayer}
           isCollapsible={areLayersCollapsible}
           shouldCollapseByDefault={shouldCollapseByDefault}
         />

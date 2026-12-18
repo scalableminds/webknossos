@@ -92,6 +92,23 @@ import LayerTransformationIcon from "./layer_transformation_icon";
 // Same color as the caret that FlexLayout shows for overflowing tabs.
 const COLLAPSE_CARET_STYLE = { color: "var(--color-icon)" };
 
+function LayerColorDot({ color }: { color: Vector3 }) {
+  return (
+    <span
+      style={{
+        width: 10,
+        height: 10,
+        borderRadius: "50%",
+        flex: "none",
+        marginRight: 6,
+        backgroundColor: rgbToHex(color),
+        // Keeps colors visible that are similar to the background, e.g. white in the light theme.
+        boxShadow: "0 0 0 1px var(--ant-color-border)",
+      }}
+    />
+  );
+}
+
 function EnableDisableLayerSwitch({
   isDisabled,
   onChange,
@@ -104,7 +121,7 @@ function EnableDisableLayerSwitch({
       {/* This div is necessary for the tooltip to be displayed */}
       <div
         style={{
-          display: "inline-block",
+          display: "flex",
           marginRight: 8,
         }}
       >
@@ -186,6 +203,7 @@ export default function LayerSettingsHeader({
   isInEditMode,
   isHistogramAvailable,
   hasLessThanTwoColorLayers = true,
+  isColorDotVisible = false,
   isCollapsible,
   isCollapsed,
   onToggleCollapse,
@@ -199,6 +217,7 @@ export default function LayerSettingsHeader({
   isInEditMode: boolean;
   isHistogramAvailable: boolean;
   hasLessThanTwoColorLayers?: boolean;
+  isColorDotVisible?: boolean;
   isCollapsible: boolean;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
@@ -586,16 +605,11 @@ export default function LayerSettingsHeader({
 
   // --- Drag handle ---
 
-  const layerColorHex =
-    isColorLayer && layerSettings.color ? rgbToHex(layerSettings.color) : undefined;
   const dragHandle = isColorLayer ? (
     hasLessThanTwoColorLayers ? (
-      <DummyDragHandle
-        tooltipTitle="Order is only changeable with more than one color layer."
-        color={layerColorHex}
-      />
+      <DummyDragHandle tooltipTitle="Order is only changeable with more than one color layer." />
     ) : (
-      <DragHandle id={layerName} color={layerColorHex} />
+      <DragHandle id={layerName} />
     )
   ) : (
     <DummyDragHandle tooltipTitle="Layer not movable: Volume layers are always rendered on top." />
@@ -607,6 +621,7 @@ export default function LayerSettingsHeader({
     <Flex align="center">
       {dragHandle}
       <EnableDisableLayerSwitch isDisabled={isDisabled} onChange={onChange} />
+      {isColorDotVisible ? <LayerColorDot color={layerSettings.color} /> : null}
       <div
         style={{
           fontWeight: 700,

@@ -2,38 +2,28 @@ import { MenuOutlined } from "@ant-design/icons";
 import { useSortable } from "@dnd-kit/sortable";
 import FastTooltip from "components/fast_tooltip";
 
-// With a color (only color layers have one), shows a dot in that color
-// instead of the grip icon, so the color stays visible when collapsed.
-function DragHandleIcon({ isDisabled = false, color }: { isDisabled?: boolean; color?: string }) {
+function DragHandleIcon({ isDisabled = false }: { isDisabled?: boolean }) {
   return (
     <div
       style={{
-        display: "inline-flex",
+        display: "flex",
         justifyContent: "center",
         cursor: isDisabled ? "default" : "grab",
         alignItems: "center",
         opacity: isDisabled ? 0.3 : 0.6,
-        marginRight: 8,
       }}
     >
-      {color != null ? (
-        <div
-          style={{
-            width: 10,
-            height: 10,
-            borderRadius: "50%",
-            backgroundColor: color,
-            border: "1px solid rgba(0, 0, 0, 0.35)",
-          }}
-        />
-      ) : (
-        <MenuOutlined style={{ display: "inline-block" }} />
-      )}
+      <MenuOutlined
+        style={{
+          display: "inline-block",
+          marginRight: 8,
+        }}
+      />
     </div>
   );
 }
 
-export function DragHandle({ id, color }: { id: string; color?: string }) {
+export function DragHandle({ id }: { id: string }) {
   const { attributes, listeners } = useSortable({
     id,
   });
@@ -42,16 +32,16 @@ export function DragHandle({ id, color }: { id: string; color?: string }) {
     <FastTooltip title="Drag to reorder layers">
       {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: the attributes of useSortable set role="button" */}
       <div {...attributes} {...listeners} aria-label={`Reorder layer ${id}`}>
-        <DragHandleIcon color={color} />
+        <DragHandleIcon />
       </div>
     </FastTooltip>
   );
 }
 
-export function DummyDragHandle({ tooltipTitle, color }: { tooltipTitle: string; color?: string }) {
+export function DummyDragHandle({ tooltipTitle }: { tooltipTitle: string }) {
   return (
     <FastTooltip title={tooltipTitle}>
-      <DragHandleIcon isDisabled color={color} />
+      <DragHandleIcon isDisabled />
     </FastTooltip>
   );
 }

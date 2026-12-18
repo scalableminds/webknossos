@@ -166,7 +166,8 @@ export default function SkeletonLayerSettings() {
         align="center"
       >
         <DummyDragHandle tooltipTitle="Layer not movable: Skeleton layers are always rendered on top." />
-        <div
+        <Flex
+          align="center"
           style={{
             flexGrow: 1,
             marginRight: 8,
@@ -180,7 +181,7 @@ export default function SkeletonLayerSettings() {
             {/* This div is necessary for the tooltip to be displayed */}
             <div
               style={{
-                display: "inline-block",
+                display: "flex",
                 marginRight: 8,
               }}
             >
@@ -200,7 +201,7 @@ export default function SkeletonLayerSettings() {
           >
             {readableName}
           </span>
-        </div>
+        </Flex>
         <Flex
           style={{
             paddingRight: 1,

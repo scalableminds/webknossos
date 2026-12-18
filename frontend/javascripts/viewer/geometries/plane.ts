@@ -23,6 +23,7 @@ import {
 import PlaneMaterialFactory, {
   type PlaneShaderMaterial,
 } from "viewer/geometries/materials/plane_material_factory";
+import { WideLine } from "viewer/geometries/wide_lines";
 import { getGlobalVoxelSizeFromState } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import { listenToStoreProperty } from "viewer/model/helpers/listener_helpers";
 
@@ -55,6 +56,8 @@ class Plane {
   // Caches the materials handed out by getLineBasicMaterial, so that identical
   // materials are shared and all of them can be disposed in destroy().
   private lineMaterialByKey: Map<string, LineBasicMaterial> = new Map();
+  // Renders the crosshairs and borders 1 CSS pixel wide with HiDPI rendering (see WideLine).
+  private wideLines: WideLine[] = [];
 
   constructor(planeID: OrthoView) {
     this.planeID = planeID;
@@ -115,6 +118,11 @@ class Plane {
     this.TDViewBorders = new Line(
       tdBorderGeometry,
       this.getLineBasicMaterial(OrthoViewColors[this.planeID], 1),
+    );
+
+    // The crosshairs and borders lie on the plane, which is tilted in the 3D viewport.
+    this.wideLines = [this.TDViewBorders, ...this.crosshair].map(
+      (line) => new WideLine(line, { liesOnLocalXyPlane: true }),
     );
   }
 
@@ -213,6 +221,10 @@ class Plane {
     });
     this.storePropertyUnsubscribers = [];
 
+    for (const wideLine of this.wideLines) {
+      wideLine.dispose();
+    }
+    this.wideLines = [];
     for (const mesh of this.getMeshes()) {
       mesh.geometry.dispose();
     }

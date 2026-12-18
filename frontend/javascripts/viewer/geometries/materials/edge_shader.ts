@@ -9,6 +9,10 @@ import {
   DIMMED_TREE_OPACITY,
 } from "viewer/geometries/materials/node_shader";
 import type { Uniforms } from "viewer/geometries/materials/plane_material_factory";
+import {
+  createWideLineUniforms,
+  WIDE_LINE_MATERIAL_PARAMETERS,
+} from "viewer/geometries/wide_lines";
 import { getTransformsForSkeletonLayer } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import { listenToStoreProperty } from "viewer/model/helpers/listener_helpers";
 import shaderEditor from "viewer/model/helpers/shader_editor";
@@ -17,10 +21,14 @@ import {
   generateTpsInitialization,
 } from "viewer/shaders/thin_plate_spline.glsl";
 import { formatNumberAsGLSLFloat } from "viewer/shaders/utils.glsl";
+import { wideLineVertexFunctions } from "viewer/shaders/wide_lines.glsl";
 import { Store } from "viewer/singletons";
 
 class EdgeShader {
   material: RawShaderMaterial;
+  // Renders the edges as screen-space quads with a configurable width (see WideLine).
+  // It shares the uniforms with the regular material.
+  wideLineMaterial: RawShaderMaterial;
   uniforms: Uniforms = {};
   scaledTps: TPS3D | null = null;
   oldVertexShaderCode: string | null = null;
@@ -36,6 +44,15 @@ class EdgeShader {
       glslVersion: GLSL3,
     });
     shaderEditor.addMaterial("edge", this.material);
+    this.wideLineMaterial = new RawShaderMaterial({
+      uniforms: this.uniforms,
+      vertexShader: this.getVertexShader(true),
+      fragmentShader: this.getFragmentShader(true),
+      transparent: true,
+      glslVersion: GLSL3,
+      ...WIDE_LINE_MATERIAL_PARAMETERS,
+    });
+    shaderEditor.addMaterial("wideEdge", this.wideLineMaterial);
   }
 
   setupUniforms(treeColorTexture: DataTexture): void {
@@ -56,6 +73,7 @@ class EdgeShader {
       currentSectionFlycamPosition: {
         value: [0, 0, 0],
       },
+      ...createWideLineUniforms(),
     };
 
     const dataset = Store.getState().dataset;
@@ -128,9 +146,13 @@ class EdgeShader {
     this.oldVertexShaderCode = newVertexShaderCode;
     this.material.vertexShader = newVertexShaderCode;
     this.material.needsUpdate = true;
+    this.wideLineMaterial.vertexShader = this.getVertexShader(true);
+    this.wideLineMaterial.needsUpdate = true;
   }
 
-  getVertexShader(): string {
+  // If isWideLine is true, each edge is rendered as an instanced quad. Then, the attributes
+  // of both edge vertices are available as <name>Start and <name>End (see WideLine).
+  getVertexShader(isWideLine: boolean = false): string {
     const { additionalCoordinates } = Store.getState().flycam;
 
     return template(`
@@ -155,19 +177,61 @@ uniform mat4 transform;
   uniform float currentAdditionalCoord_<%= coord.name %>;
 <% }) %>
 
-in vec3 position;
-in float treeId;
+<% if (isWideLine) { %>
+  uniform float lineWidth;
+  uniform float pixelRatio;
+  uniform vec2 resolution;
 
-<% additionalCoordinates.map((coord) => { %>
-  in float additionalCoord_<%= coord.name %>;
-<% }) %>
+  ${wideLineVertexFunctions}
+
+  in vec2 corner;
+  in vec3 positionStart;
+  in vec3 positionEnd;
+  in float treeIdStart;
+
+  <% additionalCoordinates.map((coord) => { %>
+    in float additionalCoord_<%= coord.name %>Start;
+    in float additionalCoord_<%= coord.name %>End;
+  <% }) %>
+<% } else { %>
+  in vec3 position;
+  in float treeId;
+
+  <% additionalCoordinates.map((coord) => { %>
+    in float additionalCoord_<%= coord.name %>;
+  <% }) %>
+<% } %>
 
 out float alpha;
 // Passed to the fragment shader so edges can be clipped partway along their
 // length to the currently visible section (in voxel coordinates).
 out vec3 v_position;
 
+vec4 transformPosition(vec3 untransformedPosition) {
+    <% if (tpsTransform != null) { %>
+      vec3 tpsOffset = calculateTpsOffsetForSkeleton(untransformedPosition);
+      return vec4(untransformedPosition + tpsOffset, 1.);
+    <% } else { %>
+      return transform * vec4(untransformedPosition, 1.);
+    <% } %>
+}
+
 void main() {
+    <% if (isWideLine) { %>
+      // Deleted edges (and unused buffer slots) have the same start and end position.
+      if (positionStart == positionEnd) {
+        gl_Position = vec4(-1.0, -1.0, -1.0, -1.0);
+        return;
+      }
+      bool isEnd = corner.x > 0.5;
+      vec3 position = isEnd ? positionEnd : positionStart;
+      float treeId = treeIdStart;
+      <% additionalCoordinates.map((coord) => { %>
+        float additionalCoord_<%= coord.name %> =
+          isEnd ? additionalCoord_<%= coord.name %>End : additionalCoord_<%= coord.name %>Start;
+      <% }) %>
+    <% } %>
+
     alpha = 1.0;
     <% additionalCoordinates.map((coord) => { %>
       if (!isnan(additionalCoord_<%= coord.name %>) && additionalCoord_<%= coord.name %> != currentAdditionalCoord_<%= coord.name %>) {
@@ -198,18 +262,24 @@ void main() {
     vec3 positionWithOffset = position + vec3(0.5);
     v_position = positionWithOffset;
 
-    <% if (tpsTransform != null) { %>
-      vec3 tpsOffset = calculateTpsOffsetForSkeleton(positionWithOffset);
-      vec4 transformedCoord = vec4(positionWithOffset + tpsOffset, 1.);
+    <% if (isWideLine) { %>
+      gl_Position = getWideLineClipPosition(
+        modelViewMatrix * transformPosition(positionStart + vec3(0.5)),
+        modelViewMatrix * transformPosition(positionEnd + vec3(0.5)),
+        corner,
+        // Thinner quads would not be rasterized without gaps.
+        max(lineWidth * pixelRatio, 1.0),
+        resolution
+      );
     <% } else { %>
-      vec4 transformedCoord = transform * vec4(positionWithOffset, 1.);
+      gl_Position = projectionMatrix * modelViewMatrix * transformPosition(positionWithOffset);
     <% } %>
-    gl_Position = projectionMatrix * modelViewMatrix * transformedCoord;
 
 
     color = rgba.rgb;
 }`)({
       additionalCoordinates: additionalCoordinates || [],
+      isWideLine,
       tpsTransform: this.scaledTps,
       generateTpsInitialization,
       generateCalculateTpsOffsetFunction,
@@ -217,7 +287,9 @@ void main() {
     });
   }
 
-  getFragmentShader(): string {
+  // If isWideLine is true, invisible fragments are discarded. Otherwise, they would write depth
+  // across the line width before the nodes and other transparent objects are rendered.
+  getFragmentShader(isWideLine: boolean = false): string {
     return `
 precision highp float;
 precision highp int;
@@ -244,6 +316,7 @@ void main()
       }
     }
 
+    ${isWideLine ? "if (alpha <= 0.0) discard;" : ""}
     fragColor = vec4(color, alpha);
 }`;
   }

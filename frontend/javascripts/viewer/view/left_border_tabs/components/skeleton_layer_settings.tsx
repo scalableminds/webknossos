@@ -1,7 +1,7 @@
 import { DeleteOutlined } from "@ant-design/icons";
 import { App, Flex, Switch } from "antd";
 import FastTooltip from "components/fast_tooltip";
-import { useWkSelector } from "libs/react_hooks";
+import { useDevicePixelRatio, useWkSelector } from "libs/react_hooks";
 import { location } from "libs/window";
 import { settings, settingsTooltips } from "messages";
 import React, { useCallback } from "react";
@@ -10,7 +10,9 @@ import type { AnnotationLayerType } from "types/api_types";
 import { AnnotationLayerEnum } from "types/api_types";
 import { userSettings } from "types/schemas/user_settings.schema";
 import Constants, { ControlModeEnum, LongUnitToShortUnitMap } from "viewer/constants";
+import { computeViewportPixelRatio } from "viewer/controller/renderer";
 import defaultState from "viewer/default_state";
+import { shouldRenderWideLines } from "viewer/geometries/wide_lines";
 import { isEditingAnnotationLayerSetDisabled } from "viewer/model/accessors/annotation_accessor";
 import { isRotated } from "viewer/model/accessors/flycam_accessor";
 import {
@@ -31,6 +33,7 @@ import { DummyDragHandle } from "./drag_handle";
 import LayerTransformationIcon from "./layer_transformation_icon";
 import { LogSliderSetting } from "./log_slider_setting";
 import NumberSliderSetting from "./number_slider_setting";
+import { PERFORMANCE_WARNING_ICON } from "./setting_input_helper";
 import SwitchSetting from "./switch_setting";
 
 export default function SkeletonLayerSettings() {
@@ -43,6 +46,10 @@ export default function SkeletonLayerSettings() {
       getActiveNode(state.annotation.skeleton, state.localSkeletonState.activeTreeId)?.radius ?? 0,
   );
   const userConfiguration = useWkSelector((state) => state.userConfiguration);
+  const viewportPixelRatio = computeViewportPixelRatio(
+    userConfiguration.hiDpiRendering,
+    useDevicePixelRatio(),
+  );
   const dataset = useWkSelector((state) => state.dataset);
   const controlMode = useWkSelector((state) => state.temporaryConfiguration.controlMode);
   const isFlightMode = useWkSelector(
@@ -107,6 +114,11 @@ export default function SkeletonLayerSettings() {
 
   const onChangeParticleSize = useCallback(
     (value: number) => onChangeUser("particleSize", value),
+    [onChangeUser],
+  );
+
+  const onChangeEdgeWidth = useCallback(
+    (value: number) => onChangeUser("edgeWidth", value),
     [onChangeUser],
   );
 
@@ -257,6 +269,28 @@ export default function SkeletonLayerSettings() {
             value={userConfiguration.particleSize}
             onChange={onChangeParticleSize}
             defaultValue={defaultState.userConfiguration.particleSize}
+          />
+          <NumberSliderSetting
+            label={
+              <>
+                <FastTooltip title={settingsTooltips.edgeWidth}>{settings.edgeWidth}</FastTooltip>
+                {
+                  // Only warn while the edges are rendered as wide lines (not for the native lines).
+                  // The icon is part of the label, so that the slider stays aligned with the others.
+                  shouldRenderWideLines(userConfiguration.edgeWidth, viewportPixelRatio) ? (
+                    <FastTooltip title="Consider setting the edge width to 0 if you notice degraded rendering performance.">
+                      {PERFORMANCE_WARNING_ICON}
+                    </FastTooltip>
+                  ) : null
+                }
+              </>
+            }
+            min={userSettings.edgeWidth.minimum}
+            max={userSettings.edgeWidth.maximum}
+            step={0.5}
+            value={userConfiguration.edgeWidth}
+            onChange={onChangeEdgeWidth}
+            defaultValue={defaultState.userConfiguration.edgeWidth}
           />
           {isFlightMode ? (
             <NumberSliderSetting

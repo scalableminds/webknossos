@@ -73,6 +73,14 @@ export const userSettings = {
     minimum: 1,
     maximum: 20,
   },
+  // The width of skeleton edges is measured in CSS pixels - it's independent of zoom and dataset scale
+  // Edges are never thinner than one rendered pixel, e.g., 0.5 is as thin as possible with
+  // HiDPI rendering on a display with two device pixels per CSS pixel.
+  edgeWidth: {
+    type: "number",
+    minimum: 0.5,
+    maximum: 10,
+  },
   radius: {
     type: "number",
     minimum: 1,

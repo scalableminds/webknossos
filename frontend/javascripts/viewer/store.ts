@@ -443,6 +443,8 @@ export type UserConfiguration = {
   readonly renderWatermark: boolean;
   readonly antialiasRendering: boolean;
   readonly hiDpiRendering: boolean;
+  // The width of the skeleton edges in the viewports in CSS pixels.
+  readonly edgeWidth: number;
   readonly activeToolkit: Toolkit;
   readonly timestampsForTools: Record<AnnotationToolId, number>;
   readonly erasePreference: "ERASE_BRUSH" | "ERASE_TRACE";

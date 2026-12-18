@@ -24,12 +24,28 @@ export function destroyRenderer(): void {
   notifyAboutDisposedRenderer();
 }
 
+// Rendering at a higher pixel ratio hardly looks sharper, but would multiply the number of
+// rendered fragments further (e.g., 9x for a ratio of 3).
+const MAX_VIEWPORT_PIXEL_RATIO = 2;
+
 // The ratio between drawing buffer pixels and CSS pixels of the main render canvas.
-// Rendering at the native device pixel ratio produces sharper output on HiDPI screens,
-// but multiplies the number of rendered fragments (e.g., 4x for a ratio of 2).
+// Rendering at the device pixel ratio (capped at MAX_VIEWPORT_PIXEL_RATIO) produces sharper
+// output on HiDPI screens, but multiplies the number of rendered fragments (e.g., 4x for a
+// ratio of 2).
 export function getViewportPixelRatio(): number {
-  if (!Store.getState().userConfiguration.hiDpiRendering) return 1;
-  return typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const devicePixelRatio = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  return computeViewportPixelRatio(
+    Store.getState().userConfiguration.hiDpiRendering,
+    devicePixelRatio,
+  );
+}
+
+export function computeViewportPixelRatio(
+  hiDpiRendering: boolean,
+  devicePixelRatio: number,
+): number {
+  if (!hiDpiRendering) return 1;
+  return Math.min(devicePixelRatio, MAX_VIEWPORT_PIXEL_RATIO);
 }
 
 // Calls the callback whenever window.devicePixelRatio changes, e.g., when the browser window is

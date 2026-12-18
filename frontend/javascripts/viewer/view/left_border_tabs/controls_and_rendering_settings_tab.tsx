@@ -1,4 +1,3 @@
-import { ExclamationCircleOutlined } from "@ant-design/icons";
 import { PricingPlanEnum } from "admin/organization/pricing_plan_utils";
 import { clearCache } from "admin/rest_api";
 import { Collapse, type CollapseProps } from "antd";
@@ -29,6 +28,7 @@ import type { DatasetConfiguration, UserConfiguration, WebknossosState } from "v
 import { DropdownSetting } from "./components/dropdown_setting";
 import { LogSliderSetting } from "./components/log_slider_setting";
 import NumberSliderSetting from "./components/number_slider_setting";
+import { PERFORMANCE_WARNING_ICON } from "./components/setting_input_helper";
 import SwitchSetting from "./components/switch_setting";
 
 type ControlsAndRenderingSettingsTabProps = {
@@ -49,12 +49,6 @@ function askUserToReload() {
     sticky: true,
   });
 }
-
-const PERFORMANCE_WARNING_ICON = (
-  <ExclamationCircleOutlined
-    style={{ marginLeft: 8, color: "var(--ant-color-warning)", verticalAlign: "middle" }}
-  />
-);
 
 class ControlsAndRenderingSettingsTab extends PureComponent<ControlsAndRenderingSettingsTabProps> {
   // @ts-expect-error ts-migrate(2564) FIXME: Property 'onChangeUser' has no initializer and is ... Remove this comment to see the full error message

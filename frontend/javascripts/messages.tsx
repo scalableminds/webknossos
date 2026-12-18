@@ -27,7 +27,7 @@ export const settings: Partial<Record<keyof RecommendedConfiguration, string>> =
   applyNodeRotationOnActivation: "Auto-rotate to Nodes",
   highlightCommentedNodes: "Highlight Commented Nodes",
   overrideNodeRadius: "Override Node Radius",
-  particleSize: "Particle Size",
+  particleSize: "Node Size",
   tdViewDisplayPlanes: "Plane Display Mode in 3D View",
   tdViewDisplayDatasetBorders: "Display Dataset Borders in 3D View",
   fourBit: "4 Bit",

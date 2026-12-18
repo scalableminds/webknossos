@@ -50,7 +50,7 @@ The following settings are supported:
       | d/f-Switching                             | `dynamicSpaceDirection`      | true                   |                                         |
       | Highlight Commented Nodes                  | `highlightCommentedNodes`    | false                  |                                         |
       | Override Node Radius                       | `overrideNodeRadius`         | true                   |                                         |
-      | Particle Size                              | `particleSize`               | 5                      |                                         |
+      | Node Size                                  | `particleSize`               | 5                      |                                         |
       | Keyboard delay (ms)                        | `keyboardDelay`              | 0                      |                                         |
       | Show Crosshairs                            | `displayCrosshair`           | true                   |                                         |
       | Classic Controls                           | `useLegacyBindings`          | false                  |                                         |

@@ -67,7 +67,7 @@ export const userSettings = {
   overrideNodeRadius: {
     type: "boolean",
   },
-  // The particle size is measured in pixels - it's independent of zoom and dataset scale
+  // The node size is measured in pixels - it's independent of zoom and dataset scale
   particleSize: {
     type: "number",
     minimum: 1,

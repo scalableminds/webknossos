@@ -17,6 +17,7 @@ export {
   decodeBucketDiff,
   encodeBucketDiff,
   runAxisForPlane,
+  runAxisForPlaneNormal,
   type TransactionDiff,
   type TransactionId,
   toRuns,

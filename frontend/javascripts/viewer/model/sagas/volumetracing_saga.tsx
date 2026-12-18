@@ -96,6 +96,7 @@ import { runAxisForPlane } from "viewer/model/volumetracing/core/bucket_diff";
 import type { RunAxis } from "viewer/model/volumetracing/core/bucket_voxel_mask";
 import {
   BrushDriver,
+  getRunAxisForTransformedBrush,
   voxelToRenderedSpaceMap,
 } from "viewer/model/volumetracing/integration/brush_driver";
 import { maskShapeFromVoxelBuffer2D } from "viewer/model/volumetracing/integration/fill_mask";
@@ -198,7 +199,7 @@ function* warnAboutInvalidSegmentId(): Saga<void> {
 type BrushStroke = {
   driver: BrushDriver;
   cube: DataCube;
-  // Run order of the wire encoding, in which this viewport's strokes are contiguous.
+  // Run order of the wire encoding in which the stroke is most compact.
   runAxis: RunAxis;
   saveMode: SaveMode;
 };
@@ -427,7 +428,10 @@ export function* editVolumeLayerAsync(): Saga<never> {
       brushStroke = {
         driver,
         cube: segmentationLayer.cube,
-        runAxis: runAxisForPlane(startEditingAction.planeId),
+        runAxis:
+          voxelToShapeSpace == null
+            ? runAxisForPlane(startEditingAction.planeId)
+            : getRunAxisForTransformedBrush(voxelToShapeSpace, planeAxis),
         saveMode,
       };
     }

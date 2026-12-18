@@ -19,7 +19,8 @@ import {
 import { getDisabledInfoForTools } from "viewer/model/accessors/disabled_tool_accessor";
 import { AnnotationTool, VolumeTools } from "viewer/model/accessors/tool_accessor";
 import { setCollaborationModeAction } from "viewer/model/actions/annotation_actions";
-import { setPositionAction } from "viewer/model/actions/flycam_actions";
+import { setLayerTransformsAction } from "viewer/model/actions/dataset_actions";
+import { setPositionAction, setZoomStepAction } from "viewer/model/actions/flycam_actions";
 import { dispatchUndoAsync } from "viewer/model/actions/save_actions";
 import { updateUserSettingAction } from "viewer/model/actions/settings_actions";
 import { setToolAction } from "viewer/model/actions/ui_actions";
@@ -159,6 +160,21 @@ function sentVoxelsInBucketOf(
   return { voxels, values };
 }
 
+// The voxels of the loaded mag-1 bucket that contains `voxel` which hold `value`, in the
+// format of sentVoxelsInBucketOf.
+function localVoxelsWithValueInBucketOf(voxel: Vector3, value: number): Set<string> {
+  const { cube } = Model.getSegmentationTracingLayer(VOLUME_TRACING_ID);
+  const [x, y, z] = voxel.map((coordinate) => Math.floor(coordinate / 32));
+  const bucket = cube.getBucket([x, y, z, 0]);
+  if (bucket.type !== "data") throw new Error(`The bucket of ${voxel} doesn't exist.`);
+  const data = bucket.getData();
+  const voxels = new Set<string>();
+  for (let index = 0; index < data.length; index++) {
+    if (Number(data[index]) === value) voxels.add(voxelOffsetOf(index).join(","));
+  }
+  return voxels;
+}
+
 const bucketLocalKey = (voxel: Vector3) => voxel.map((coordinate) => coordinate % 32).join(",");
 
 async function waitUntilNoOperationIsRunning() {
@@ -258,6 +274,45 @@ describe("Volume save mode", () => {
     for (const { position: bucketPosition } of sent) {
       expect(Math.min(...bucketPosition)).toBeGreaterThanOrEqual(0);
     }
+  });
+
+  it<WebknossosTestContext>("sends a stroke on a rotated layer as partial updates in the run order of the layer's plane", async (context) => {
+    await setup(context, "Concurrent");
+    // Rotates the layer by 90° around the y axis through `position`: the rendered z is
+    // position[0] + position[2] - x. So, the rendered XY plane is a YZ plane of the layer.
+    const [centerX, , centerZ] = position;
+    Store.dispatch(
+      setLayerTransformsAction(VOLUME_TRACING_ID, [
+        {
+          type: "affine",
+          matrix: [
+            [0, 0, 1, centerX - centerZ],
+            [0, 1, 0, 0],
+            [-1, 0, 0, centerX + centerZ],
+            [0, 0, 0, 1],
+          ],
+        },
+      ]),
+    );
+    // Brushes at mag 1. A coarser mag's voxels are more than one mag-1 voxel thick along x.
+    Store.dispatch(setZoomStepAction(1));
+    brushAt(position);
+    await context.api.tracing.save();
+
+    const sent = sentPartialBucketUpdates(context);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const { voxelRunsBase64 } of sent) {
+      // The run order y, z, x, whose two fastest axes span the layer's YZ plane.
+      expect(atob(voxelRunsBase64).charCodeAt(1)).toBe(1);
+    }
+    // The other users receive exactly what the stroke painted: a slice of the layer at x = 40.
+    const { voxels, values } = sentVoxelsInBucketOf(context, position);
+    expect(values).toEqual(new Set([5n]));
+    expect(voxels).toEqual(localVoxelsWithValueInBucketOf(position, 5));
+    const offsets = [...voxels].map((key) => key.split(",").map(Number));
+    expect(new Set(offsets.map(([x]) => x))).toEqual(new Set([position[0] % 32]));
+    expect(new Set(offsets.map(([, y]) => y)).size).toBeGreaterThan(1);
+    expect(new Set(offsets.map(([, , z]) => z)).size).toBeGreaterThan(1);
   });
 
   it<WebknossosTestContext>("saves flood fills as partial updates in live collaboration", async (context) => {

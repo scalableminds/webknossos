@@ -11,6 +11,8 @@
  */
 
 import { roundIfAlmostInteger, type Transform } from "viewer/model/helpers/transformation_helpers";
+import { runAxisForPlaneNormal } from "../core/bucket_diff";
+import type { RunAxis } from "../core/bucket_voxel_mask";
 import type {
   EditContext,
   OverwriteMode,
@@ -56,6 +58,24 @@ export function voxelToRenderedSpaceMap(transform: Transform, mag: Vector3): Aff
   ) as unknown as AffineMap["linear"];
   const offset = [0, 1, 2].map((row) => roundIfAlmostInteger(matrix[row * 4 + 3])) as Vector3;
   return { linear, offset };
+}
+
+/**
+ * The run order in which the bucket diffs of a stroke on a transformed layer are most
+ * compact. The brush plane is perpendicular to `planeAxis` in the rendered space. In the
+ * layer's voxels, its normal is row `planeAxis` of the map: how far one voxel step along
+ * each axis moves a point across the plane.
+ */
+export function getRunAxisForTransformedBrush(
+  voxelToShapeSpace: AffineMap,
+  planeAxis: 0 | 1 | 2,
+): RunAxis {
+  const { linear } = voxelToShapeSpace;
+  return runAxisForPlaneNormal([
+    linear[planeAxis * 3],
+    linear[planeAxis * 3 + 1],
+    linear[planeAxis * 3 + 2],
+  ]);
 }
 
 export class BrushDriver {

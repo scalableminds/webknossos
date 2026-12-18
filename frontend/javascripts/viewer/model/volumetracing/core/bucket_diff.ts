@@ -7,6 +7,7 @@ import {
   type MagIndex,
   type SegmentBucketData,
   type SegmentId,
+  type Vector3,
   type VoxelIndex,
 } from "./volume_annotation_types";
 
@@ -101,6 +102,28 @@ export function runAxisForPlane(plane: OrthoView): RunAxis {
     default:
       throw new Error(`There is no run order for the viewport ${plane}.`);
   }
+}
+
+/**
+ * The run order in which a stroke in a plane with the given normal is most compact, also
+ * when the plane is oblique to the voxel grid (e.g., the brush plane of a transformed layer).
+ * Within one row, a run covers the part of the row that the plane cuts through. That part
+ * is longer the smaller the normal's component along the row, so that axis is the fastest.
+ * On a tie, the order whose second axis has the smaller component wins, as consecutive rows
+ * then merge into one run. For the normal of a viewport, this is runAxisForPlane's order.
+ */
+export function runAxisForPlaneNormal(normal: Vector3): RunAxis {
+  const componentAlong = (axis: number) => Math.abs(normal[axis % 3]);
+  let best: RunAxis = 0;
+  for (const axis of [1, 2] as const) {
+    const fastest = componentAlong(axis);
+    const bestFastest = componentAlong(best);
+    const isTie = fastest === bestFastest;
+    if (fastest < bestFastest || (isTie && componentAlong(axis + 1) < componentAlong(best + 1))) {
+      best = axis;
+    }
+  }
+  return best;
 }
 
 /**

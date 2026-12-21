@@ -108,12 +108,10 @@ export default function AddVolumeLayerModal({
   dataset,
   onCancel,
   preselectedLayerName,
-  disableLayerSelection,
 }: {
   dataset: APIDataset;
   onCancel: () => void;
   preselectedLayerName: string | undefined;
-  disableLayerSelection: boolean | undefined;
 }) {
   const [selectedSegmentationLayerName, setSelectedSegmentationLayerName] = useState<
     string | undefined
@@ -127,29 +125,16 @@ export default function AddVolumeLayerModal({
     () => getAllReadableLayerNames(dataset, annotation),
     [dataset, annotation],
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Needs investigation whether to add more dependencies.
-  const initialNewLayerName = useMemo(() => {
-    if (preselectedLayerName) {
-      return preselectedLayerName;
-    }
-    if (allReadableLayerNames.indexOf("Volume") === -1) {
-      return "Volume";
-    } else {
-      let counter = 1;
-      let name = `Volume${counter}`;
-      while (allReadableLayerNames.indexOf(name) >= 0) {
-        // Increase number at the end of name until a valid initial name is found.
-        ++counter;
-        name = `Volume${counter}`;
-      }
-      return name;
-    }
-  }, [dataset, annotation]);
+  const [newLayerName, setNewLayerName] = useState(() => {
+    if (preselectedLayerName != null) return preselectedLayerName;
+    let name = "Volume";
+    for (let i = 1; allReadableLayerNames.includes(name); i++) name = `Volume${i}`;
+    return name;
+  });
   const selectedSegmentationLayer =
     selectedSegmentationLayerName != null
       ? (getLayerByName(dataset, selectedSegmentationLayerName) as APISegmentationLayer)
       : null;
-  const [newLayerName, setNewLayerName] = useState(initialNewLayerName);
 
   const magInfo =
     selectedSegmentationLayer == null
@@ -251,7 +236,7 @@ export default function AddVolumeLayerModal({
           segmentationLayers={availableSegmentationLayers}
           selectedSegmentationLayerName={selectedSegmentationLayerName}
           setSelectedSegmentationLayerName={setSelectedSegmentationLayerName}
-          disableLayerSelection={disableLayerSelection ?? false}
+          disableLayerSelection={preselectedLayerName != null}
         />
       ) : null}
       <RestrictMagnificationSlider

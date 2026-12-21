@@ -1,5 +1,5 @@
 import { MenuOutlined } from "@ant-design/icons";
-import { useSortable } from "@dnd-kit/sortable";
+import type { useSortableColorLayer } from "components/color_layer_sorting";
 import FastTooltip from "components/fast_tooltip";
 
 function DragHandleIcon({ isDisabled = false }: { isDisabled?: boolean }) {
@@ -23,15 +23,14 @@ function DragHandleIcon({ isDisabled = false }: { isDisabled?: boolean }) {
   );
 }
 
-export function DragHandle({ id }: { id: string }) {
-  const { attributes, listeners } = useSortable({
-    id,
-  });
-
+export function DragHandle({
+  handleProps,
+}: {
+  handleProps: ReturnType<typeof useSortableColorLayer>["handleProps"];
+}) {
   return (
     <FastTooltip title="Drag to reorder layers">
-      {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: the attributes of useSortable set role="button" */}
-      <div {...attributes} {...listeners} aria-label={`Reorder layer ${id}`}>
+      <div {...handleProps}>
         <DragHandleIcon />
       </div>
     </FastTooltip>

@@ -36,15 +36,10 @@ import { isUserAdminOrManager } from "libs/utils";
 import differenceWith from "lodash-es/differenceWith";
 import isEqual from "lodash-es/isEqual";
 import minBy from "lodash-es/minBy";
-import React, { useCallback, useState } from "react";
+import React, { useState } from "react";
 import { useDispatch } from "react-redux";
 import type { Dispatch } from "redux";
-import {
-  AnnotationLayerEnum,
-  type AnnotationLayerType,
-  type APIDataLayer,
-  APIJobCommand,
-} from "types/api_types";
+import { AnnotationLayerEnum, type APIDataLayer, APIJobCommand } from "types/api_types";
 import type { Vector3 } from "viewer/constants";
 import { isEditingAnnotationLayerSetDisabled } from "viewer/model/accessors/annotation_accessor";
 import {
@@ -59,7 +54,6 @@ import {
 import { getMaxZoomValueForMag } from "viewer/model/accessors/flycam_accessor";
 import {
   getAllReadableLayerNames,
-  getReadableNameByVolumeTracingId,
   getVolumeDescriptorById,
   getVolumeTracingById,
 } from "viewer/model/accessors/volumetracing_accessor";
@@ -84,7 +78,6 @@ import {
   isLayerRegistrationLandmarkIframe,
 } from "viewer/view/layer_registration/layer_registration_protocol";
 import { validateReadableLayerName } from "../modals/add_volume_layer_modal";
-import { DragHandle, DummyDragHandle } from "./drag_handle";
 import LayerInfoIconWithTooltip from "./layer_info_icon_with_tooltip";
 import { LayerTransformSettingsPopover } from "./layer_transform_settings_popover";
 import LayerTransformationIcon from "./layer_transformation_icon";
@@ -199,10 +192,8 @@ export default function LayerSettingsHeader({
   layerName,
   layerSettings,
   isColorLayer,
-  isDisabled,
-  isInEditMode,
+  dragHandle,
   isHistogramAvailable,
-  hasLessThanTwoColorLayers = true,
   isColorDotVisible = false,
   isCollapsible,
   isCollapsed,
@@ -213,10 +204,8 @@ export default function LayerSettingsHeader({
   layerName: string;
   layerSettings: DatasetLayerConfiguration;
   isColorLayer: boolean;
-  isDisabled: boolean;
-  isInEditMode: boolean;
+  dragHandle: React.ReactNode;
   isHistogramAvailable: boolean;
-  hasLessThanTwoColorLayers?: boolean;
   isColorDotVisible?: boolean;
   isCollapsible: boolean;
   isCollapsed: boolean;
@@ -224,6 +213,7 @@ export default function LayerSettingsHeader({
   onShowAddVolumeLayerModal: (preselectedSegmentationLayerName: string) => void;
   onSetLayerToMergeWithFallback: (layer: APIDataLayer) => void;
 }) {
+  const { isDisabled, isInEditMode } = layerSettings;
   const dispatch = useDispatch();
   const { modal } = App.useApp();
   const dataset = useWkSelector((state) => state.dataset);
@@ -235,7 +225,6 @@ export default function LayerSettingsHeader({
     dataset.dataStore,
     APIJobCommand.MATERIALIZE_VOLUME_ANNOTATION,
   );
-  const annotation = useWkSelector((state) => state.annotation);
   const controlMode = useWkSelector((state) => state.temporaryConfiguration.controlMode);
   const isAdminOrManager = useWkSelector((state) =>
     state.activeUser != null ? isUserAdminOrManager(state.activeUser) : false,
@@ -244,8 +233,9 @@ export default function LayerSettingsHeader({
   const { isDisabled: mayNotEditLayerSet, explanation: reasonForCantEditLayerSet } = useWkSelector(
     (state) => isEditingAnnotationLayerSetDisabled(state),
   );
-  const histogramData = useWkSelector((state) => state.temporaryConfiguration.histogramData);
-  const datasetConfiguration = useWkSelector((state) => state.datasetConfiguration);
+  const hasHistogram = useWkSelector(
+    (state) => state.temporaryConfiguration.histogramData[layerName] != null,
+  );
   const task = useWkSelector((state) => state.task);
 
   const [isTransformPopoverOpen, setIsTransformPopoverOpen] = useState(false);
@@ -253,93 +243,51 @@ export default function LayerSettingsHeader({
   const { intensityRange } = layerSettings;
   const layer = getLayerByName(dataset, layerName);
   const isSegmentation = layer.category === "segmentation";
-  const layerType =
-    layer.category === "segmentation" ? AnnotationLayerEnum.Volume : AnnotationLayerEnum.Skeleton;
-  const canBeMadeEditable = isSegmentation && layer.tracingId == null && controlMode === "TRACE";
-  const isVolumeTracing = isSegmentation ? layer.tracingId != null : false;
-  const isAnnotationLayer = isSegmentation && layer.tracingId != null;
-  const isOnlyAnnotationLayer =
-    isAnnotationLayer && annotation && annotation.annotationLayers.length === 1;
-  const maybeTracingId = isSegmentation ? layer.tracingId : null;
+  const tracingId = isSegmentation ? layer.tracingId : null;
+  const isVolumeTracing = tracingId != null;
+  const canBeMadeEditable = isSegmentation && !isVolumeTracing && controlMode === "TRACE";
+  const annotation = useWkSelector((state) => (isVolumeTracing ? state.annotation : null));
+  const isOnlyAnnotationLayer = annotation?.annotationLayers.length === 1;
   const maybeVolumeTracing =
-    maybeTracingId != null ? getVolumeTracingById(annotation, maybeTracingId) : null;
-  const maybeFallbackLayer =
-    maybeVolumeTracing?.fallbackLayer != null ? maybeVolumeTracing.fallbackLayer : null;
-
+    annotation && tracingId != null ? getVolumeTracingById(annotation, tracingId) : null;
+  const maybeFallbackLayer = maybeVolumeTracing?.fallbackLayer;
   const volumeDescriptor =
-    "tracingId" in layer && layer.tracingId != null
-      ? getVolumeDescriptorById(annotation, layer.tracingId)
-      : null;
-  const readableName =
-    "tracingId" in layer && layer.tracingId != null
-      ? getReadableNameByVolumeTracingId(annotation, layer.tracingId)
-      : layerName;
-  const allReadableLayerNames = getAllReadableLayerNames(dataset, annotation);
-  const readableLayerNameValidationResult = validateReadableLayerName(
-    readableName,
-    allReadableLayerNames,
-    readableName,
-  );
-  const hasHistogram = histogramData[layerName] != null;
+    annotation && tracingId != null ? getVolumeDescriptorById(annotation, tracingId) : null;
+  const readableName = volumeDescriptor?.name ?? layerName;
+  const allReadableLayerNames = annotation ? getAllReadableLayerNames(dataset, annotation) : [];
+  const readableLayerNameValidationResult =
+    volumeDescriptor &&
+    validateReadableLayerName(readableName, allReadableLayerNames, readableName);
 
-  // --- Helper functions ---
+  async function reloadLayerData() {
+    await clearCache(dataset, maybeFallbackLayer ?? layerName);
+    if (isHistogramAvailable) dispatch(reloadHistogramAction(layerName));
+    await api.data.reloadBuckets(layerName);
+    Toast.success(`Successfully reloaded data of layer ${layerName}.`);
+  }
 
-  const onChangeLayer = useCallback(
-    (propertyName: keyof DatasetLayerConfiguration, value: any) => {
-      dispatch(updateLayerSettingAction(layerName, propertyName, value));
-    },
-    [dispatch, layerName],
-  );
-
-  const handleFindData = useCallback(
-    (targetLayerName: string, isDataLayer: boolean, volume: VolumeTracing | null | undefined) =>
-      findDataAndJumpToIt(dataset, dispatch, targetLayerName, isDataLayer, volume),
-    [dataset, dispatch],
-  );
-
-  const reloadLayerData = useCallback(
-    async (
-      targetLayerName: string,
-      isHistAvailable: boolean,
-      maybeFallbackLayerName: string | null,
-    ): Promise<void> => {
-      await clearCache(dataset, maybeFallbackLayerName ?? targetLayerName);
-      if (isHistAvailable) dispatch(reloadHistogramAction(targetLayerName));
-      await api.data.reloadBuckets(targetLayerName);
-      Toast.success(`Successfully reloaded data of layer ${targetLayerName}.`);
-    },
-    [dataset, dispatch],
-  );
-
-  const deleteAnnotationLayerIfConfirmed = useCallback(
-    async (
-      readableAnnotationLayerName: string,
-      type: AnnotationLayerType,
-      tracingId: string,
-      targetLayer?: APIDataLayer,
-    ) => {
-      const fallbackLayerNote =
-        targetLayer && targetLayer.category === "segmentation" && targetLayer.fallbackLayer
-          ? "Changes to the original segmentation layer will be discarded and the original state will be displayed again. "
-          : "";
-      const shouldDelete = await modal.confirm({
-        title: `Delete annotation layer "${readableAnnotationLayerName}"?`,
-        content: `Deleting an annotation layer makes its content and history inaccessible. ${fallbackLayerNote}This cannot be undone.`,
-        okText: "Delete",
-        okType: "danger",
-        cancelText: "Cancel",
-      });
-      if (!shouldDelete) return;
-      dispatch(
-        pushSaveQueueTransaction([
-          deleteAnnotationLayer(tracingId, readableAnnotationLayerName, type),
-        ]),
-      );
-      await Model.ensureSavedState();
-      location.reload();
-    },
-    [dispatch, modal],
-  );
+  async function deleteVolumeIfConfirmed() {
+    if (tracingId == null) return;
+    const fallbackLayerNote =
+      isSegmentation && layer.fallbackLayer
+        ? "Changes to the original segmentation layer will be discarded and the original state will be displayed again. "
+        : "";
+    const shouldDelete = await modal.confirm({
+      title: `Delete annotation layer "${readableName}"?`,
+      content: `Deleting an annotation layer makes its content and history inaccessible. ${fallbackLayerNote}This cannot be undone.`,
+      okText: "Delete",
+      okType: "danger",
+      cancelText: "Cancel",
+    });
+    if (!shouldDelete) return;
+    dispatch(
+      pushSaveQueueTransaction([
+        deleteAnnotationLayer(tracingId, readableName, AnnotationLayerEnum.Volume),
+      ]),
+    );
+    await Model.ensureSavedState();
+    location.reload();
+  }
 
   const getVolumeMagsToDownsample = (
     volumeTracing: VolumeTracing | null | undefined,
@@ -387,7 +335,7 @@ export default function LayerSettingsHeader({
       ? "You cannot search for data when the layer is disabled."
       : "If you are having trouble finding your data, WEBKNOSSOS can try to find a position which contains data.";
 
-    if (!isColorLayer && maybeVolumeTracing && maybeVolumeTracing.fallbackLayer) {
+    if (maybeFallbackLayer) {
       tooltipText =
         "WEBKNOSSOS will try to find data in your volume tracing first and in the fallback layer afterwards.";
     }
@@ -401,7 +349,8 @@ export default function LayerSettingsHeader({
           <span>Jump to data</span>
         </FastTooltip>
       ),
-      onClick: () => handleFindData(layerName, isColorLayer, maybeVolumeTracing),
+      onClick: () =>
+        findDataAndJumpToIt(dataset, dispatch, layerName, isColorLayer, maybeVolumeTracing),
     };
   };
 
@@ -415,7 +364,7 @@ export default function LayerSettingsHeader({
           <span>Reload data from server</span>
         </FastTooltip>
       ),
-      onClick: () => reloadLayerData(layerName, isHistogramAvailable, maybeFallbackLayer),
+      onClick: reloadLayerData,
     };
   };
 
@@ -437,7 +386,7 @@ export default function LayerSettingsHeader({
           <span>{isInEditMode ? "Stop editing" : "Edit"} histogram range</span>
         </FastTooltip>
       ),
-      onClick: () => onChangeLayer("isInEditMode", !isInEditMode),
+      onClick: () => dispatch(updateLayerSettingAction(layerName, "isInEditMode", !isInEditMode)),
     };
   };
 
@@ -457,12 +406,7 @@ export default function LayerSettingsHeader({
         <span>Delete this annotation layer</span>
       </FastTooltip>
     ),
-    onClick: () => {
-      const tracingId = "tracingId" in layer ? layer.tracingId : null;
-      if (tracingId != null) {
-        deleteAnnotationLayerIfConfirmed(readableName, layerType, tracingId, layer);
-      }
-    },
+    onClick: deleteVolumeIfConfirmed,
   });
 
   const getClipItem = (): ItemType => {
@@ -531,54 +475,31 @@ export default function LayerSettingsHeader({
   // Volume annotation layers are not part of the dataset, so they can't be registered. The views
   // of a layer registration show the layers already.
   const showRegisterLayersItem =
-    !isAnnotationLayer && canRegisterLayers(dataset) && !isLayerRegistrationLandmarkIframe();
+    !isVolumeTracing && canRegisterLayers(dataset) && !isLayerRegistrationLandmarkIframe();
 
   // --- Visibility logic ---
 
-  const setSingleLayerVisibility = useCallback(
-    (isVisible: boolean) => {
-      onChangeLayer("isDisabled", !isVisible);
-    },
-    [onChangeLayer],
-  );
-
-  const isLayerExclusivelyVisible = useCallback((): boolean => {
-    const { layers } = datasetConfiguration;
-    return Object.keys(layers).every((otherLayerName) => {
-      const { isDisabled: otherIsDisabled } = layers[otherLayerName];
-      return layerName === otherLayerName ? !otherIsDisabled : otherIsDisabled;
-    });
-  }, [datasetConfiguration, layerName]);
-
-  const setVisibilityForAllLayers = useCallback(
-    (isVisible: boolean) => {
-      const { layers } = datasetConfiguration;
-      Object.keys(layers).forEach((otherLayerName) => {
-        dispatch(updateLayerSettingAction(otherLayerName, "isDisabled", !isVisible));
-      });
-    },
-    [datasetConfiguration, dispatch],
-  );
-
-  const onChange = useCallback(
-    (
-      value: boolean,
-      event: React.MouseEvent<HTMLButtonElement> | React.KeyboardEvent<HTMLButtonElement>,
-    ) => {
-      if (!event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
-        setSingleLayerVisibility(value);
-        return;
+  const onChange: SwitchChangeEventHandler = (visible, event) => {
+    if (!event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+      dispatch(updateLayerSettingAction(layerName, "isDisabled", !visible));
+      return;
+    }
+    const { layers } = Store.getState().datasetConfiguration;
+    const names = Object.keys(layers);
+    const showAll =
+      !layers[layerName].isDisabled &&
+      names.every((name) => name === layerName || layers[name].isDisabled);
+    // Enabling a segmentation layer disables its siblings. Keep the existing
+    // layer order when restoring all layers so the same segmentation wins.
+    for (const name of names) {
+      if (showAll || (name !== layerName && !layers[name].isDisabled)) {
+        dispatch(updateLayerSettingAction(name, "isDisabled", !showAll));
       }
-
-      if (isLayerExclusivelyVisible()) {
-        setVisibilityForAllLayers(true);
-      } else {
-        setVisibilityForAllLayers(false);
-        setSingleLayerVisibility(true);
-      }
-    },
-    [setSingleLayerVisibility, isLayerExclusivelyVisible, setVisibilityForAllLayers],
-  );
+    }
+    if (!showAll && layers[layerName].isDisabled) {
+      dispatch(updateLayerSettingAction(layerName, "isDisabled", false));
+    }
+  };
 
   // --- Build menu items ---
 
@@ -592,7 +513,7 @@ export default function LayerSettingsHeader({
       : null,
     dataset.isEditable ? getReloadDataItem() : null,
     getFindDataItem(),
-    isAnnotationLayer && !isOnlyAnnotationLayer ? getDeleteAnnotationLayerItem() : null,
+    isVolumeTracing && !isOnlyAnnotationLayer ? getDeleteAnnotationLayerItem() : null,
     isHistogramAvailable && !isDisabled ? getEditMinMaxItem() : null,
     hasHistogram && !isDisabled ? getClipItem() : null,
     !isLayerWithoutTransformationConfigSupport(layer) ? getEditLayerTransformsItem() : null,
@@ -602,18 +523,6 @@ export default function LayerSettingsHeader({
       : null,
   ];
   const items = possibleItems.filter((el) => el);
-
-  // --- Drag handle ---
-
-  const dragHandle = isColorLayer ? (
-    hasLessThanTwoColorLayers ? (
-      <DummyDragHandle tooltipTitle="Order is only changeable with more than one color layer." />
-    ) : (
-      <DragHandle id={layerName} />
-    )
-  ) : (
-    <DummyDragHandle tooltipTitle="Layer not movable: Volume layers are always rendered on top." />
-  );
 
   // --- Render ---
 
@@ -630,7 +539,7 @@ export default function LayerSettingsHeader({
           wordBreak: "break-all",
         }}
       >
-        {volumeDescriptor != null ? (
+        {readableLayerNameValidationResult && volumeDescriptor ? (
           <FastTooltip
             title={
               readableLayerNameValidationResult.isValid

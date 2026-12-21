@@ -5,10 +5,10 @@ import { useDispatch } from "react-redux";
 import { getVisibleSegmentationLayer } from "viewer/model/accessors/dataset_accessor";
 import { ensureSegmentIndexIsLoadedAction } from "viewer/model/actions/dataset_actions";
 import { setSegmentStatisticsScopeAction } from "viewer/model/actions/ui_actions";
-import DomVisibilityObserver from "viewer/view/components/dom_visibility_observer";
 import { LayoutEvents, layoutEmitter } from "viewer/view/layouting/layout_persistence";
 import DeleteGroupModalView from "../delete_group_modal_view";
 import { MISSING_GROUP_ID } from "../shared/tree_hierarchy_view_helpers";
+import { useTabVisibility } from "../use_tab_visibility";
 import type { SegmentStatisticsTarget } from "./context_menus";
 import { formatMatchingSegmentCount, getHiddenSegmentCount } from "./hierarchy";
 import { useMeshFiles } from "./hooks/use_mesh_files";
@@ -139,28 +139,22 @@ function SegmentsTabContent() {
 }
 
 export default function SegmentsTabView() {
+  const { tabRef, isTabVisible } = useTabVisibility();
   const hasVisibleSegmentationLayer = useWkSelector(
     (state) => getVisibleSegmentationLayer(state) != null,
   );
 
   return (
-    <div id={segmentsTabId} className="padded-tab-content">
-      <DomVisibilityObserver targetId={segmentsTabId}>
-        {(isVisibleInDom) => {
-          if (!isVisibleInDom) {
-            return null;
-          }
-          if (!hasVisibleSegmentationLayer) {
-            return (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="No segmentation layer visible."
-              />
-            );
-          }
-          return <SegmentsTabContent />;
-        }}
-      </DomVisibilityObserver>
+    <div ref={tabRef} id={segmentsTabId} className="padded-tab-content">
+      {isTabVisible &&
+        (hasVisibleSegmentationLayer ? (
+          <SegmentsTabContent />
+        ) : (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="No segmentation layer visible."
+          />
+        ))}
     </div>
   );
 }

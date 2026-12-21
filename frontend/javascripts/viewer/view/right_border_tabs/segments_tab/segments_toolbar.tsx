@@ -2,7 +2,6 @@ import {
   FolderAddOutlined,
   LoadingOutlined,
   PlusOutlined,
-  SearchOutlined,
   SettingOutlined,
 } from "@ant-design/icons";
 import { Flex, Popover, Space } from "antd";
@@ -79,21 +78,13 @@ export function SegmentsToolbar({
           onSelect={onSearchSelect}
           data={hierarchy.flatNodes}
           getSearchText={getUiNodeName}
-          targetId={segmentsTabId}
           onSelectAllMatches={onSelectAllMatches}
           hint={
             hierarchy.isFiltered
               ? `Only the ${formatMatchingSegmentCount(hierarchy)} that match the filters are searched.`
               : undefined
           }
-        >
-          <ButtonComponent
-            title="Open search via CTRL + Shift + F"
-            icon={<SearchOutlined />}
-            variant="text"
-            color="default"
-          />
-        </AdvancedSearchPopover>
+        />
         <ButtonComponent
           onClick={() => groupOperations.createGroup(MISSING_GROUP_ID)}
           title={!allowUpdate ? "Cannot create group in read-only mode" : "Create new Group"}

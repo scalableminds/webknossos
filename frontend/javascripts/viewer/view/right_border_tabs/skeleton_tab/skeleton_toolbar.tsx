@@ -8,7 +8,6 @@ import Icon, {
   FolderAddOutlined,
   MenuOutlined,
   PlusOutlined,
-  SearchOutlined,
   SwapOutlined,
   UploadOutlined,
   WarningOutlined,
@@ -298,21 +297,13 @@ export function SkeletonToolbar({
             onSelect={onSearchSelect}
             data={hierarchy.flatNodes}
             getSearchText={getNodeName}
-            targetId={skeletonTabId}
             onSelectAllMatches={onSelectAllMatchingTrees}
             hint={
               hierarchy.isFiltered
                 ? `Only the ${formatMatchingTreeCount(hierarchy)} that match the filters are searched.`
                 : undefined
             }
-          >
-            <ButtonComponent
-              title="Open search via CTRL + Shift + F"
-              icon={<SearchOutlined />}
-              variant="text"
-              color="default"
-            />
-          </AdvancedSearchPopover>
+          />
           <ButtonComponent
             onClick={() => dispatch(createTreeAction())}
             title={isEditingDisabled ? isEditingDisabledMessage : "Create new Tree (C)"}

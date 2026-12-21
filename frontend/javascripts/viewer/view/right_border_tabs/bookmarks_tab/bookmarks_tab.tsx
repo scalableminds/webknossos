@@ -7,7 +7,6 @@ import Icon, {
   PictureOutlined,
   PlusOutlined,
   RollbackOutlined,
-  SearchOutlined,
   TagsOutlined,
 } from "@ant-design/icons";
 import MeshIcon from "@images/icons/icon-mesh-organic-boundary.svg?react";
@@ -70,6 +69,7 @@ import { InlineEditableName } from "../shared/inline_editable_name";
 import { HOVER_ONLY_CLASS, MoreActionsButton, RowActionButton } from "../shared/list_row";
 import { useTreeContextMenu } from "../shared/use_tree_context_menu";
 import { ContextMenuContainer } from "../sidebar_context_menu";
+import { useTabVisibility } from "../use_tab_visibility";
 import {
   addBookmarkForCurrentView,
   captureThumbnailsOrNotify,
@@ -432,6 +432,7 @@ function BookmarkDetails({ bookmark }: { bookmark: APIAnnotationBookmark }) {
 }
 
 export default function BookmarksTab() {
+  const { tabRef, isTabVisible } = useTabVisibility();
   const bookmarks = useWkSelector((state) => state.annotation.bookmarks);
   const dispatch = useDispatch();
   const [selectedBookmarkId, setSelectedBookmarkId] = useState<number | null>(null);
@@ -622,6 +623,7 @@ export default function BookmarksTab() {
 
   return (
     <div
+      ref={tabRef}
       id={BOOKMARKS_TAB_ID}
       className="padded-tab-content"
       style={{ height: "100%", display: "flex", flexDirection: "column" }}
@@ -631,15 +633,8 @@ export default function BookmarksTab() {
           data={bookmarks}
           onSelect={handleSelectBookmark}
           getSearchText={(bookmark) => bookmark.name ?? DEFAULT_BOOKMARK_NAME}
-          targetId={BOOKMARKS_TAB_ID}
-        >
-          <ButtonComponent
-            icon={<SearchOutlined />}
-            title="Open search via CTRL + Shift + F"
-            variant="text"
-            color="default"
-          />
-        </AdvancedSearchPopover>
+          isTabVisible={isTabVisible}
+        />
         {/* Read-only annotations only allow jumping to the bookmarks. */}
         {readOnly ? null : (
           <>

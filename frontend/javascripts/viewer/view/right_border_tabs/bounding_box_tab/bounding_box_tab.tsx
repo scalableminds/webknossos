@@ -5,7 +5,6 @@ import {
   DeleteOutlined,
   InfoCircleOutlined,
   PlusOutlined,
-  SearchOutlined,
 } from "@ant-design/icons";
 import MipIcon from "@images/icons/icon-mip.svg?react";
 import { useIsJobAvailable } from "admin/job/job_hooks";
@@ -63,6 +62,7 @@ import { getContextMenuPositionFromEvent } from "../../context_menu/generic_cont
 import AdvancedSearchPopover from "../advanced_search_popover";
 import GenerateBoundingBoxesModal from "../generate_bounding_boxes_modal";
 import { ContextMenuContainer } from "../sidebar_context_menu";
+import { useTabVisibility } from "../use_tab_visibility";
 import useBoundingBoxSelection from "./use_bounding_box_selection";
 import UserBoundingBoxInput from "./user_boundingbox_input";
 
@@ -94,6 +94,7 @@ type LayerBoundingBox = {
 };
 
 export default function BoundingBoxTab() {
+  const { tabRef, isTabVisible } = useTabVisibility();
   const bboxTableRef: Parameters<typeof Table>[0]["ref"] = useRef(null);
   const [selectedBoundingBoxForExport, setSelectedBoundingBoxForExport] =
     useState<UserBoundingBox | null>(null);
@@ -495,6 +496,7 @@ export default function BoundingBoxTab() {
 
   return (
     <div
+      ref={tabRef}
       id={BOUNDING_BOX_TAB_ID}
       onClick={(event) => {
         // Unselect when clicking the empty background of the tab. Clicks from portaled
@@ -528,15 +530,8 @@ export default function BoundingBoxTab() {
           }}
           onSelectAllMatches={handleSelectAllMatchingBoundingBoxes}
           getSearchText={(box) => box.name}
-          targetId={BOUNDING_BOX_TAB_ID}
-        >
-          <ButtonComponent
-            icon={<SearchOutlined />}
-            title="Open search via CTRL + Shift + F"
-            variant="text"
-            color="default"
-          />
-        </AdvancedSearchPopover>
+          isTabVisible={isTabVisible}
+        />
         <ButtonComponent
           disabled={!allowUpdate}
           loading={isCreatingBoundingBox}

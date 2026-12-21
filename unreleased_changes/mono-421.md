@@ -1,2 +1,2 @@
 ### Fixed
-- Disabled “Select all matches” in the comment and bookmark searches, where clicking it had no effect.
+- Removed the nonfunctional “Select all matches” button from the comment and bookmark searches.

@@ -4,8 +4,8 @@ import { useWkSelector } from "libs/react_hooks";
 import messages from "messages";
 import { useState } from "react";
 import { enforceSkeletonTracing } from "viewer/model/accessors/skeletontracing_accessor";
-import DomVisibilityObserver from "viewer/view/components/dom_visibility_observer";
 import DeleteGroupModalView from "../delete_group_modal_view";
+import { useTabVisibility } from "../use_tab_visibility";
 import { formatMatchingTreeCount, getHiddenTreeCount } from "./hierarchy";
 import { useGroupOperations } from "./hooks/use_group_operations";
 import { useSkeletonExport } from "./hooks/use_skeleton_export";
@@ -148,6 +148,7 @@ function SkeletonTabContent() {
 }
 
 export default function SkeletonTabView() {
+  const { tabRef, isTabVisible } = useTabVisibility();
   const hasSkeletonTracing = useWkSelector((state) => state.annotation.skeleton != null);
 
   if (!hasSkeletonTracing) {
@@ -162,10 +163,13 @@ export default function SkeletonTabView() {
   }
 
   return (
-    <div id={skeletonTabId} className="padded-tab-content" style={{ overflow: "hidden" }}>
-      <DomVisibilityObserver targetId={skeletonTabId}>
-        {(isVisibleInDom) => (isVisibleInDom ? <SkeletonTabContent /> : null)}
-      </DomVisibilityObserver>
+    <div
+      ref={tabRef}
+      id={skeletonTabId}
+      className="padded-tab-content"
+      style={{ overflow: "hidden" }}
+    >
+      {isTabVisible && <SkeletonTabContent />}
     </div>
   );
 }

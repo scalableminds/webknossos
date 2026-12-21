@@ -4,7 +4,7 @@ import { WkDevFlags } from "viewer/api/wk_dev";
 import { ControlModeEnum } from "viewer/constants";
 import { mayEditAnnotationProperties } from "viewer/model/accessors/annotation_accessor";
 import { getViewDatasetURL } from "viewer/model/accessors/dataset_accessor";
-import DomVisibilityObserver from "viewer/view/components/dom_visibility_observer";
+import { useTabVisibility } from "../use_tab_visibility";
 import { AnnotationStatisticsSection } from "./annotation_stats_section";
 import { DatasetAnnotationCountLink } from "./dataset_annotation_count_link";
 import { DatasetExtentRow } from "./dataset_extent_row";
@@ -25,24 +25,19 @@ import { VoxelSizeRow } from "./voxel_size_row";
 const datasetInfoTabId = "dataset-info-tab";
 
 export default function DatasetInfoTabView() {
+  const { tabRef, isTabVisible } = useTabVisibility();
   const isDatasetViewMode = useWkSelector(
     (state) => state.temporaryConfiguration.controlMode === ControlModeEnum.VIEW,
   );
 
   return (
-    <div id={datasetInfoTabId} className="flex-overflow info-tab">
-      <DomVisibilityObserver targetId={datasetInfoTabId}>
-        {(isVisibleInDom) =>
-          // Skip rendering entirely while the tab is hidden. The annotation identity block
-          // keeps its own modal mounted, so it stays rendered while that modal is open.
-          isVisibleInDom ? (
-            <>
-              {WkDevFlags.debugging.showCurrentVersionInInfoTab && <DebugInfo />}
-              {isDatasetViewMode ? <DatasetInfoPanel /> : <AnnotationInfoPanel />}
-            </>
-          ) : null
-        }
-      </DomVisibilityObserver>
+    <div ref={tabRef} id={datasetInfoTabId} className="flex-overflow info-tab">
+      {isTabVisible && (
+        <>
+          {WkDevFlags.debugging.showCurrentVersionInInfoTab && <DebugInfo />}
+          {isDatasetViewMode ? <DatasetInfoPanel /> : <AnnotationInfoPanel />}
+        </>
+      )}
     </div>
   );
 }

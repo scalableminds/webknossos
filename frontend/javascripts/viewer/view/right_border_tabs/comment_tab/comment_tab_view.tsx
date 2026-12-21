@@ -5,7 +5,7 @@ import { useDispatch } from "react-redux";
 import { getSkeletonTracing } from "viewer/model/accessors/skeletontracing_accessor";
 import { setActiveNodeAction } from "viewer/model/actions/skeletontracing_actions";
 import type { CommentType } from "viewer/model/types/tree_types";
-import DomVisibilityObserver from "viewer/view/components/dom_visibility_observer";
+import { useTabVisibility } from "../use_tab_visibility";
 import { CommentEditor } from "./comment_editor";
 import { CommentTabToolbar } from "./comment_tab_toolbar";
 import { CommentTreeView } from "./comment_tree_view";
@@ -17,6 +17,7 @@ import { useExpandedTreeKeys } from "./hooks/use_expanded_tree_keys";
 const commentTabId = "commentTabId";
 
 function CommentTab() {
+  const { tabRef, isTabVisible } = useTabVisibility();
   const dispatch = useDispatch();
 
   const { sorting, setSortMode, toggleSortDirection } = useCommentSorting();
@@ -50,48 +51,44 @@ function CommentTab() {
   );
 
   return (
-    <div id={commentTabId} className="flex-column padded-tab-content" style={{ height: "inherit" }}>
-      <DomVisibilityObserver targetId={commentTabId}>
-        {(isVisibleInDom) => {
-          // Skip rendering entirely while the tab is hidden, except when the
-          // markdown modal is open (it would disappear otherwise).
-          if (!isVisibleInDom && !isMarkdownModalOpen) {
-            return null;
-          }
-
-          return (
-            <React.Fragment>
-              <CommentTabToolbar
-                targetId={commentTabId}
-                sorting={sorting}
-                sortedComments={sortedComments}
-                editor={
-                  <CommentEditor
-                    isMarkdownModalOpen={isMarkdownModalOpen}
-                    onOpenMarkdownModal={() => setIsMarkdownModalOpen(true)}
-                    onCloseMarkdownModal={() => setIsMarkdownModalOpen(false)}
-                    onCommentCreated={expandActiveTree}
-                  />
-                }
-                onChangeSortMode={setSortMode}
-                onToggleSortDirection={toggleSortDirection}
-                onPreviousComment={previousComment}
-                onNextComment={nextComment}
-                onToggleExpandAll={toggleExpandAll}
-                onSelectComment={selectComment}
+    <div
+      ref={tabRef}
+      id={commentTabId}
+      className="flex-column padded-tab-content"
+      style={{ height: "inherit" }}
+    >
+      {/* Keep the markdown modal mounted when the tab is hidden. */}
+      {(isTabVisible || isMarkdownModalOpen) && (
+        <React.Fragment>
+          <CommentTabToolbar
+            isTabVisible={isTabVisible}
+            sorting={sorting}
+            sortedComments={sortedComments}
+            editor={
+              <CommentEditor
+                isMarkdownModalOpen={isMarkdownModalOpen}
+                onOpenMarkdownModal={() => setIsMarkdownModalOpen(true)}
+                onCloseMarkdownModal={() => setIsMarkdownModalOpen(false)}
+                onCommentCreated={expandActiveTree}
               />
-              <Divider size="small" />
-              <div style={{ flex: "1 1 auto" }}>
-                <CommentTreeView
-                  treeNodes={treeNodes}
-                  expandedKeys={expandedKeys}
-                  onExpand={setExpandedKeys}
-                />
-              </div>
-            </React.Fragment>
-          );
-        }}
-      </DomVisibilityObserver>
+            }
+            onChangeSortMode={setSortMode}
+            onToggleSortDirection={toggleSortDirection}
+            onPreviousComment={previousComment}
+            onNextComment={nextComment}
+            onToggleExpandAll={toggleExpandAll}
+            onSelectComment={selectComment}
+          />
+          <Divider size="small" />
+          <div style={{ flex: "1 1 auto" }}>
+            <CommentTreeView
+              treeNodes={treeNodes}
+              expandedKeys={expandedKeys}
+              onExpand={setExpandedKeys}
+            />
+          </div>
+        </React.Fragment>
+      )}
     </div>
   );
 }

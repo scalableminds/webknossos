@@ -2,7 +2,6 @@ import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
   InfoCircleOutlined,
-  SearchOutlined,
   ShrinkOutlined,
   SortAscendingOutlined,
   SortDescendingOutlined,
@@ -16,7 +15,7 @@ import AdvancedSearchPopover from "../advanced_search_popover";
 import { type CommentSorting, CommentSortMode } from "./comment_tab_types";
 
 type CommentTabToolbarProps = {
-  targetId: string;
+  isTabVisible: boolean;
   sorting: CommentSorting;
   sortedComments: CommentType[];
   // The comment editor (input + markdown button), rendered between the navigation buttons.
@@ -64,15 +63,8 @@ export function CommentTabToolbar(props: CommentTabToolbarProps) {
         onSelect={props.onSelectComment}
         data={props.sortedComments}
         getSearchText={(comment) => comment.content}
-        targetId={props.targetId}
-      >
-        <ButtonComponent
-          icon={<SearchOutlined />}
-          title="Open search via CTRL + Shift + F"
-          variant="text"
-          color="default"
-        />
-      </AdvancedSearchPopover>
+        isTabVisible={props.isTabVisible}
+      />
       <ButtonComponent
         title="Jump to previous comment"
         onClick={props.onPreviousComment}

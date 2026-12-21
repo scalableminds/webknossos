@@ -1,3 +1,4 @@
+import type { AffineMap } from "viewer/model/volumetracing/core/affine_map";
 import type { TransactionDiff, TransactionId } from "viewer/model/volumetracing/core/bucket_diff";
 import { resolve } from "viewer/model/volumetracing/core/flood_fill_resolver";
 import type {
@@ -7,7 +8,6 @@ import type {
   Vector3,
 } from "viewer/model/volumetracing/core/volume_annotation_types";
 import type {
-  AffineMap,
   DataDependentShape,
   MaskShape,
 } from "viewer/model/volumetracing/core/volume_edit_intents";

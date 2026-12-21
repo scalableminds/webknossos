@@ -9,6 +9,14 @@
  */
 
 export {
+  type AffineMap,
+  applyAffineMap,
+  buildAffineLinear,
+  getLinearRow,
+  invertAffineMap,
+  isAffineMapInvertible,
+} from "./affine_map";
+export {
   applyRun,
   BUCKET_DIFF_FORMAT_VERSION,
   type BucketDiff,
@@ -60,7 +68,6 @@ export {
   voxelOffsetOf,
 } from "./volume_annotation_types";
 export type {
-  AffineMap,
   AnalyticShape,
   DataDependentShape,
   EditIntent,

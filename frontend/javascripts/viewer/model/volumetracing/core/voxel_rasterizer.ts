@@ -1,3 +1,4 @@
+import { type AffineMap, applyAffineMap, getLinearRow, invertAffineMap } from "./affine_map";
 import {
   type BoundingBox,
   BUCKET_WIDTH,
@@ -8,7 +9,7 @@ import {
   type Vector3,
   voxelIndexOf,
 } from "./volume_annotation_types";
-import type { AffineMap, MaskShape, RasterizableShape } from "./volume_edit_intents";
+import type { MaskShape, RasterizableShape } from "./volume_edit_intents";
 import type { BucketWriter, VolumeTransaction } from "./volume_transaction";
 
 /**
@@ -128,9 +129,7 @@ function rasterizeTransformedCapsule(
     planeAxis == null
       ? 0
       : 0.5 *
-        (Math.abs(linear[planeAxis * 3]) +
-          Math.abs(linear[planeAxis * 3 + 1]) +
-          Math.abs(linear[planeAxis * 3 + 2]));
+        getLinearRow(voxelToShapeSpace, planeAxis).reduce((sum, entry) => sum + Math.abs(entry), 0);
 
   // Computes the bounding box in shape space and maps it to voxel space via its eight
   // corners.
@@ -221,12 +220,8 @@ function createPlaneSlab(
   planePosition: number,
   halfThickness: number,
 ) {
-  const { linear, offset } = voxelToShapeSpace;
-  const coefficients: Vector3 = [
-    linear[planeAxis * 3],
-    linear[planeAxis * 3 + 1],
-    linear[planeAxis * 3 + 2],
-  ];
+  const { offset } = voxelToShapeSpace;
+  const coefficients = getLinearRow(voxelToShapeSpace, planeAxis);
   const [cx, cy, cz] = coefficients;
   const constant = offset[planeAxis] - planePosition;
   // Widens the bounds of the per-voxel test by PLANE_EPSILON against rounding differences
@@ -269,51 +264,6 @@ function createPlaneSlab(
   };
 
   return { reachesBox, rowRange };
-}
-
-export function applyAffineMap(map: AffineMap, point: Vector3): Vector3 {
-  const { linear, offset } = map;
-  return [
-    linear[0] * point[0] + linear[1] * point[1] + linear[2] * point[2] + offset[0],
-    linear[3] * point[0] + linear[4] * point[1] + linear[5] * point[2] + offset[1],
-    linear[6] * point[0] + linear[7] * point[1] + linear[8] * point[2] + offset[2],
-  ];
-}
-
-function getDeterminant(linear: AffineMap["linear"]): number {
-  const [a, b, c, d, e, f, g, h, i] = linear;
-  return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-}
-
-/**
- * Returns whether the brush can be rasterized with this map. The rasterizer needs the
- * inverse of the map (see rasterizeBrush), which doesn't exist if the map collapses an axis
- * (e.g., a layer transform that scales an axis to 0).
- */
-export function isAffineMapInvertible(map: AffineMap): boolean {
-  return getDeterminant(map.linear) !== 0;
-}
-
-function invertAffineMap(map: AffineMap): AffineMap {
-  const [a, b, c, d, e, f, g, h, i] = map.linear;
-  const determinant = getDeterminant(map.linear);
-  if (determinant === 0) {
-    throw new Error("The brush transform is not invertible.");
-  }
-  const linear = [
-    (e * i - f * h) / determinant,
-    (c * h - b * i) / determinant,
-    (b * f - c * e) / determinant,
-    (f * g - d * i) / determinant,
-    (a * i - c * g) / determinant,
-    (c * d - a * f) / determinant,
-    (d * h - e * g) / determinant,
-    (b * g - a * h) / determinant,
-    (a * e - b * d) / determinant,
-  ] as const;
-  const inverseWithoutOffset: AffineMap = { linear, offset: [0, 0, 0] };
-  const [x, y, z] = applyAffineMap(inverseWithoutOffset, map.offset);
-  return { linear, offset: [-x, -y, -z] };
 }
 
 function rasterizeBox(min: Vector3, max: Vector3, ctx: EditContext, tx: VolumeTransaction): void {

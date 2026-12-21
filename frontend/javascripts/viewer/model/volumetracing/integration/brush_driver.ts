@@ -10,7 +10,7 @@
  * the diffs into `updateBucketPartial` update actions.
  */
 
-import { roundIfAlmostInteger, type Transform } from "viewer/model/helpers/transformation_helpers";
+import { type AffineMap, getLinearRow } from "../core/affine_map";
 import { runAxisForPlaneNormal } from "../core/bucket_diff";
 import type { RunAxis } from "../core/bucket_voxel_mask";
 import type {
@@ -19,7 +19,7 @@ import type {
   SegmentId,
   Vector3,
 } from "../core/volume_annotation_types";
-import { type AffineMap, buildAffineLinear, type MaskShape } from "../core/volume_edit_intents";
+import type { MaskShape } from "../core/volume_edit_intents";
 import { VolumeTransaction } from "../core/volume_transaction";
 import { rasterize } from "../core/voxel_rasterizer";
 import type { DriverOptions, DriverResult } from "./tool_driver_types";
@@ -45,23 +45,6 @@ export interface BrushDriverOptions extends DriverOptions {
 }
 
 /**
- * Maps voxels of `mag` of a layer to mag-1 voxels of the rendered space, for a
- * layer that is rendered with the given affine transform.
- */
-export function voxelToRenderedSpaceMap(transform: Transform, mag: Vector3): AffineMap {
-  if (transform.type !== "affine") {
-    throw new Error("The brush only supports affine transforms.");
-  }
-  // The matrix is row-major and maps mag-1 voxels of the layer to the rendered space.
-  const matrix = transform.affineMatrix;
-  const linear = buildAffineLinear((row, column) =>
-    roundIfAlmostInteger(matrix[row * 4 + column] * mag[column]),
-  );
-  const offset = [0, 1, 2].map((row) => roundIfAlmostInteger(matrix[row * 4 + 3])) as Vector3;
-  return { linear, offset };
-}
-
-/**
  * Returns the run order in which the bucket diffs of a stroke are most compact when the
  * brush is given in a shape space (see BrushDriverOptions.voxelToShapeSpace). The brush
  * plane is perpendicular to `planeAxis` in the shape space. In the layer's voxels, its
@@ -72,12 +55,7 @@ export function getRunAxisForTransformedBrush(
   voxelToShapeSpace: AffineMap,
   planeAxis: 0 | 1 | 2,
 ): RunAxis {
-  const { linear } = voxelToShapeSpace;
-  return runAxisForPlaneNormal([
-    linear[planeAxis * 3],
-    linear[planeAxis * 3 + 1],
-    linear[planeAxis * 3 + 2],
-  ]);
+  return runAxisForPlaneNormal(getLinearRow(voxelToShapeSpace, planeAxis));
 }
 
 export class BrushDriver {

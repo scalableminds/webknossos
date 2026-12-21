@@ -95,19 +95,18 @@ import listenToMinCut from "viewer/model/sagas/volume/min_cut_saga";
 import listenToQuickSelect from "viewer/model/sagas/volume/quick_select/quick_select_saga";
 import { deleteSegmentDataVolumeAction } from "viewer/model/sagas/volume/update_actions";
 import { getVoxelPerPixel } from "viewer/model/scaleinfo";
+import { type AffineMap, isAffineMapInvertible } from "viewer/model/volumetracing/core/affine_map";
 import { runAxisForPlane } from "viewer/model/volumetracing/core/bucket_diff";
 import type { RunAxis } from "viewer/model/volumetracing/core/bucket_voxel_mask";
-import type { AffineMap } from "viewer/model/volumetracing/core/volume_edit_intents";
-import { isAffineMapInvertible } from "viewer/model/volumetracing/core/voxel_rasterizer";
 import {
   BrushDriver,
   getRunAxisForTransformedBrush,
-  voxelToRenderedSpaceMap,
 } from "viewer/model/volumetracing/integration/brush_driver";
 import {
   createViewportBrushCenterFn,
   getNudgedPlanePosition,
   roundAlmostIntegerPosition,
+  voxelToRenderedSpaceMap,
   voxelToViewportSpaceMap,
 } from "viewer/model/volumetracing/integration/brush_plane";
 import { maskShapeFromVoxelBuffer2D } from "viewer/model/volumetracing/integration/fill_mask";

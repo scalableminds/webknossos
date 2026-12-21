@@ -8,10 +8,8 @@
 import { map3 } from "libs/utils";
 import { Euler, Matrix4 } from "three";
 import { roundIfAlmostInteger, type Transform } from "viewer/model/helpers/transformation_helpers";
+import { type AffineMap, applyAffineMap, buildAffineLinear } from "../core/affine_map";
 import type { Vector3 } from "../core/volume_annotation_types";
-import { type AffineMap, buildAffineLinear } from "../core/volume_edit_intents";
-import { applyAffineMap } from "../core/voxel_rasterizer";
-import { voxelToRenderedSpaceMap } from "./brush_driver";
 
 /**
  * Is the distance by which getNudgedPlanePosition shifts the brush plane off a voxel
@@ -59,6 +57,23 @@ export function getNudgedPlanePosition(
   );
   const hoveredVoxelOffset = layerToShapeSpace(hoveredVoxelCenter)[planeAxis] - planePosition;
   return planePosition + Math.sign(hoveredVoxelOffset) * PLANE_NUDGE;
+}
+
+/**
+ * Maps voxels of `mag` of a layer to mag-1 voxels of the rendered space, for a
+ * layer that is rendered with the given affine transform.
+ */
+export function voxelToRenderedSpaceMap(transform: Transform, mag: Vector3): AffineMap {
+  if (transform.type !== "affine") {
+    throw new Error("The brush only supports affine transforms.");
+  }
+  // The matrix is row-major and maps mag-1 voxels of the layer to the rendered space.
+  const matrix = transform.affineMatrix;
+  const linear = buildAffineLinear((row, column) =>
+    roundIfAlmostInteger(matrix[row * 4 + column] * mag[column]),
+  );
+  const offset = [0, 1, 2].map((row) => roundIfAlmostInteger(matrix[row * 4 + 3])) as Vector3;
+  return { linear, offset };
 }
 
 /**

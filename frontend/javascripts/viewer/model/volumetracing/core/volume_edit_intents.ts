@@ -1,3 +1,4 @@
+import type { AffineMap } from "./affine_map";
 import type { BoundingBox, Vector3 } from "./volume_annotation_types";
 
 /**
@@ -43,32 +44,6 @@ export type AnalyticShape =
       voxelToShapeSpace?: AffineMap;
     }
   | { kind: "box"; min: Vector3; max: Vector3 };
-
-/**
- * Describes the affine map `point ↦ linear · point + offset`, with `linear` as a row-major
- * 3×3 matrix.
- */
-export type AffineMap = {
-  linear: readonly [number, number, number, number, number, number, number, number, number];
-  offset: Vector3;
-};
-
-/** Builds the `linear` part of an AffineMap from a function that returns the entry at (row, column). */
-export function buildAffineLinear(
-  entryAt: (row: number, column: number) => number,
-): AffineMap["linear"] {
-  return [
-    entryAt(0, 0),
-    entryAt(0, 1),
-    entryAt(0, 2),
-    entryAt(1, 0),
-    entryAt(1, 1),
-    entryAt(1, 2),
-    entryAt(2, 0),
-    entryAt(2, 1),
-    entryAt(2, 2),
-  ];
-}
 
 /**
  * An explicit dense region over an axis-aligned box, in source-mag voxel space.

@@ -1,6 +1,5 @@
 package com.scalableminds.webknossos.datastore.explore
 
-import com.scalableminds.util.Msg
 import com.scalableminds.util.accesscontext.TokenContext
 import com.scalableminds.util.geometry.Vec3Int
 import com.scalableminds.util.tools.{Fox, JsonHelper}
@@ -15,8 +14,9 @@ import com.scalableminds.util.box.Box.tryo
 import com.scalableminds.webknossos.datastore.helpers.UPath
 import play.api.libs.json.*
 
-import java.net.{URI, URLDecoder}
+import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicBoolean
 import scala.annotation.tailrec
 import scala.concurrent.ExecutionContext
 
@@ -63,10 +63,58 @@ object NeuroglancerUriExplorer {
     case _                                  => Failure("Neuroglancer layer has no valid 'source'")
   }
 
+  // Source formats that Neuroglancer uses in layer sources, mapped to the layer types this explorer supports.
+  private val layerTypesBySourceFormat: Map[String, String] = Map(
+    "n5" -> "n5",
+    "precomputed" -> "precomputed",
+    "neuroglancer-precomputed" -> "precomputed",
+    "zarr" -> "zarr",
+    "zarr2" -> "zarr2",
+    "zarr3" -> "zarr3"
+  )
+
+  // Splits a layer source into its layer type and path. Neuroglancer has two syntaxes for sources:
+  // "<format>://<url>" (e.g. "zarr3://gs://bucket/ds") and the pipeline "<url>|<format>:<subpath>"
+  // (e.g. "gs://bucket/ds/|zarr3:"), where <url> may contain further pipeline stages such as "|zip:inner".
+  def splitLayerSource(sourceUrl: String): Box[(String, UPath)] = {
+    val legacySyntax = sourceUrl.split("://", 2) match {
+      case Array(format, url) => layerTypesBySourceFormat.get(format).map(layerType => (layerType, url, ""))
+      case _                  => None
+    }
+    lazy val pipelineSyntax = sourceUrl.lastIndexOf('|') match {
+      case -1  => None
+      case idx =>
+        sourceUrl.drop(idx + 1).split(":", 2) match {
+          case Array(format, subPath) =>
+            layerTypesBySourceFormat.get(format).map(layerType => (layerType, sourceUrl.take(idx), subPath))
+          case _ => None
+        }
+    }
+    legacySyntax.orElse(pipelineSyntax) match {
+      case Some((layerType, url, subPath)) =>
+        UPath
+          .fromString(url)
+          .map(upath => if (subPath.isEmpty) upath else upath / subPath)
+          .map((layerType, _)) ?~> s"Invalid path in Neuroglancer layer source $sourceUrl"
+      case None =>
+        Failure(
+          s"Could not determine the layer type of Neuroglancer layer source $sourceUrl. Supported are <format>://<url> and <url>|<format>: with format one of ${layerTypesBySourceFormat.keys.toList.sorted
+              .mkString(", ")}"
+        )
+    }
+  }
+
+  def extractLayerSource(layerSpec: JsObject): Box[(String, UPath)] =
+    for {
+      sourceUrl <- extractPrimarySourceUrl((layerSpec \ "source").asOpt[JsValue].getOrElse(JsNull))
+      layerTypeAndPath <- splitLayerSource(sourceUrl)
+    } yield layerTypeAndPath
+
 }
 
-class NeuroglancerUriExplorer(dataVaultService: DataVaultService)(implicit val ec: ExecutionContext)
-    extends RemoteLayerExplorer
+class NeuroglancerUriExplorer(dataVaultService: DataVaultService, readsLocalFilesystemMutable: AtomicBoolean)(implicit
+    val ec: ExecutionContext
+) extends RemoteLayerExplorer
     with ExploreLayerUtils {
   override def name: String = "Neuroglancer URI Explorer"
 
@@ -92,13 +140,10 @@ class NeuroglancerUriExplorer(dataVaultService: DataVaultService)(implicit val e
     for {
       _ <- Fox.successful(())
       obj <- JsonHelper.as[JsObject](layerSpec).toFox
-      sourceUrl <- NeuroglancerUriExplorer
-        .extractPrimarySourceUrl((obj \ "source").asOpt[JsValue].getOrElse(JsNull))
-        .toFox
-      layerType = new URI(sourceUrl).getScheme
+      (layerType, upath) <- NeuroglancerUriExplorer.extractLayerSource(obj).toFox
       name <- JsonHelper.as[JsString](obj \ "name").toFox
-      upath <- UPath.fromString(sourceUrl.substring(f"$layerType://".length)).toFox
-      remotePath <- dataVaultService.vaultPathFor(upath) ?~> Msg.DataVault.setupFailed
+      // Nested sources get the same rules as the explored URI itself. The request's credentials do not apply to them.
+      remotePath <- dataVaultService.vaultPathForExploration(upath, credential = None, readsLocalFilesystemMutable)
       viewConfiguration = getViewConfig(obj)
       layer <- exploreLayer(layerType, remotePath, name.value)
       layerWithViewConfiguration <- assignViewConfiguration(layer, viewConfiguration)

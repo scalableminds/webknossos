@@ -24,6 +24,7 @@ import com.scalableminds.webknossos.datastore.services.{DSRemoteWebknossosClient
 import play.api.libs.ws.WSClient
 
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import scala.concurrent.ExecutionContext
 
@@ -131,11 +132,25 @@ class DataVaultService @Inject() (
     } else false
 
   private def pathIsInLocalDirectoryWhitelist(path: UPath): Boolean =
-    path.isLocal &&
-      config.Datastore.localDirectoryWhitelist.exists { whitelistEntry =>
-        val whitelistPath = UPath.fromLocalPath(Path.of(whitelistEntry).toAbsolutePath.normalize)
-        path.toAbsolute.startsWith(whitelistPath)
-      }
+    DataVaultService.pathIsInLocalDirectoryWhitelist(path, config.Datastore.localDirectoryWhitelist)
+
+  // Exploration opens user-supplied paths, including sources nested in them (e.g. layers of a Neuroglancer URI).
+  // Local paths must be in the local directory whitelist. The global credentials from datastore.dataVaults.credentials
+  // are not applied, but without a credential the vaults fall back to ambient credentials of the server process
+  // (S3: AWS_ACCESS_KEY_ID from the environment, GCS: application default credentials).
+  // Opening a local path sets readsLocalFilesystemMutable, so that callers can withhold details about the local file system.
+  def vaultPathForExploration(
+      upath: UPath,
+      credential: Option[DataVaultCredential],
+      readsLocalFilesystemMutable: AtomicBoolean
+  )(implicit ec: ExecutionContext): Fox[VaultPath] =
+    for {
+      _ <- Fox.successful(if (upath.isLocal) readsLocalFilesystemMutable.set(true))
+      _ <- Fox.fromBool(
+        upath.isRemote || pathIsInLocalDirectoryWhitelist(upath)
+      ) ?~> s"Path $upath in local file system does not exist or is not in path whitelist. Consider adding it to datastore.localDirectoryWhitelist"
+      vaultPath <- vaultPathFor(CredentializedUPath(upath, credential))
+    } yield vaultPath
 
   // Zip vaults are keyed by the root zip reference (ZipEntryUPath with empty inner path) to distinguish
   // them from the underlying vault for the same outer path (e.g. the S3DataVault for the zip file itself).
@@ -185,4 +200,15 @@ class DataVaultService @Inject() (
         vaultBox.toFox
     }
 
+}
+
+object DataVaultService {
+  // Compares real paths (symlinks resolved), so that a symlink inside a whitelisted directory cannot point outside of it.
+  // Paths that do not exist cannot be resolved and are rejected.
+  def pathIsInLocalDirectoryWhitelist(path: UPath, localDirectoryWhitelist: List[String]): Boolean =
+    path.isLocal && path.toAbsolute.toReal.exists { realPath =>
+      localDirectoryWhitelist.exists { whitelistEntry =>
+        UPath.fromLocalPath(Path.of(whitelistEntry).toAbsolutePath).toReal.exists(realPath.startsWith)
+      }
+    }
 }

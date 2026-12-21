@@ -131,4 +131,45 @@ class NeuroglancerUriExplorerTestSuite extends AnyWordSpec with ExploreLayerUtil
       assert(NeuroglancerUriExplorer.extractPrimarySourceUrl(Json.obj("foo" -> "bar")).isEmpty)
   }
 
+  "NeuroglancerUriExplorer.extractLayerSource" should {
+    def layer(source: String): JsObject = Json.obj("name" -> "a", "source" -> source)
+
+    "split a source into layer type and path" in {
+      val result = NeuroglancerUriExplorer.extractLayerSource(layer("zarr3://file:///srv/binaryData/orgB/ds/color/1"))
+      assert(
+        result.map { case (layerType, upath) => (layerType, upath.toString, upath.isLocal) } ==
+          Full(("zarr3", "/srv/binaryData/orgB/ds/color/1", true))
+      )
+      assert(
+        NeuroglancerUriExplorer
+          .extractLayerSource(Json.obj("name" -> "b", "source" -> Json.obj("url" -> "precomputed://gs://bucket/seg")))
+          .map { case (layerType, upath) => (layerType, upath.toString) } == Full(("precomputed", "gs://bucket/seg"))
+      )
+    }
+
+    "accept the pipeline syntax <url>|<format>:" in {
+      def split(source: String) =
+        NeuroglancerUriExplorer.splitLayerSource(source).map { case (layerType, upath) => (layerType, upath.toString) }
+      assert(split("gs://bucket/seg/|zarr3:") == Full(("zarr3", "gs://bucket/seg/")))
+      assert(split("https://host/data/ds/color/|zarr3:") == Full(("zarr3", "https://host/data/ds/color/")))
+      assert(split("gs://bucket/seg|neuroglancer-precomputed:") == Full(("precomputed", "gs://bucket/seg")))
+      assert(split("gs://bucket/ds|zarr2:color/1") == Full(("zarr2", "gs://bucket/ds/color/1")))
+      assert(split("file:///srv/binaryData/orgB/ds/|zarr3:").map(_._2) == Full("/srv/binaryData/orgB/ds"))
+      assert(split("gs://bucket/ds.zip|zip:color/|zarr3:") == Full(("zarr3", "gs://bucket/ds.zip|zip:color/")))
+    }
+
+    "fail instead of guessing for sources without a supported layer type" in {
+      assert(NeuroglancerUriExplorer.splitLayerSource("/srv/binaryData/orgA/ds/color").isEmpty)
+      assert(NeuroglancerUriExplorer.splitLayerSource("gs://bucket/seg").isEmpty)
+      assert(NeuroglancerUriExplorer.splitLayerSource("graphene://https://host/seg").isEmpty)
+      assert(NeuroglancerUriExplorer.splitLayerSource("gs://bucket/seg|ocdbt:").isEmpty)
+    }
+
+    "fail instead of throwing for sources without a layer type" in {
+      assert(NeuroglancerUriExplorer.extractLayerSource(layer("abc")).isEmpty)
+      assert(NeuroglancerUriExplorer.extractLayerSource(layer("zarr3:x")).isEmpty)
+      assert(NeuroglancerUriExplorer.extractLayerSource(layer("")).isEmpty)
+    }
+  }
+
 }

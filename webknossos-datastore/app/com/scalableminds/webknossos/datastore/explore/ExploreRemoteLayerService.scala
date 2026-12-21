@@ -1,27 +1,20 @@
 package com.scalableminds.webknossos.datastore.explore
 
-import com.scalableminds.util.Msg
 import com.scalableminds.util.accesscontext.TokenContext
 import com.scalableminds.util.box.{Box, Empty, Failure, Full}
 import com.scalableminds.util.geometry.Vec3Int
 import com.scalableminds.util.mvc.Formatter
 import com.scalableminds.util.tools.{JsonAutoFormat, Fox}
 import com.scalableminds.util.tools.Fox.toFox
-import com.scalableminds.webknossos.datastore.DataStoreConfig
 import com.scalableminds.webknossos.datastore.datavault.{S3DataVault, VaultPath}
 import com.scalableminds.webknossos.datastore.models.VoxelSize
 import com.scalableminds.webknossos.datastore.models.datasource.{DataSourceId, StaticLayer, UsableDataSource}
 import com.scalableminds.webknossos.datastore.services.DSRemoteWebknossosClient
-import com.scalableminds.webknossos.datastore.storage.{
-  CredentializedUPath,
-  DataVaultCredential,
-  DataVaultService,
-  S3ClientPoolHolder
-}
+import com.scalableminds.webknossos.datastore.storage.{DataVaultCredential, DataVaultService, S3ClientPoolHolder}
 import com.typesafe.scalalogging.LazyLogging
 import com.scalableminds.webknossos.datastore.helpers.{S3UriUtils, UPath, ZipEntryUPath}
 
-import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.ExecutionContext
@@ -41,7 +34,6 @@ case class ExploreRemoteLayerParameters(
 class ExploreRemoteLayerService @Inject() (
     dataVaultService: DataVaultService,
     remoteWebknossosClient: DSRemoteWebknossosClient,
-    dataStoreConfig: DataStoreConfig,
     s3ClientPoolHolder: S3ClientPoolHolder
 ) extends ExploreLayerUtils
     with Formatter
@@ -49,14 +41,16 @@ class ExploreRemoteLayerService @Inject() (
 
   def exploreRemoteDatasource(
       parameters: List[ExploreRemoteLayerParameters],
-      reportMutable: ListBuffer[String]
+      reportMutable: ListBuffer[String],
+      readsLocalFilesystemMutable: AtomicBoolean
   )(implicit ec: ExecutionContext, tc: TokenContext): Fox[UsableDataSource] =
     for {
       exploredLayersNested <- Fox.serialCombined(parameters)(parameters =>
         exploreRemoteLayersForOneUri(
           parameters.remoteUri,
           parameters.credentialId,
-          reportMutable
+          reportMutable,
+          readsLocalFilesystemMutable
         )
       )
       layersWithVoxelSizes = exploredLayersNested.flatten
@@ -73,12 +67,11 @@ class ExploreRemoteLayerService @Inject() (
   private def exploreRemoteLayersForOneUri(
       layerUri: String,
       credentialId: Option[String],
-      reportMutable: ListBuffer[String]
+      reportMutable: ListBuffer[String],
+      readsLocalFilesystemMutable: AtomicBoolean
   )(implicit ec: ExecutionContext, tc: TokenContext): Fox[List[(StaticLayer, VoxelSize)]] =
     for {
-      parsedUPath <- UPath
-        .fromString(removeNeuroglancerPrefixesFromUri(removeHeaderFileNamesFromUriSuffix(layerUri)))
-        .toFox ?~> s"Received invalid URI: $layerUri"
+      parsedUPath <- parseLayerUri(layerUri).toFox ?~> s"Received invalid URI: $layerUri"
       credentialOpt: Option[DataVaultCredential] <- Fox.runOptional(credentialId)(remoteWebknossosClient.getCredential)
       upath <- insertS3EndpointIfMissing(parsedUPath, credentialOpt)
       upathForExplore = upath match {
@@ -87,10 +80,11 @@ class ExploreRemoteLayerService @Inject() (
           ZipEntryUPath(upath, "")
         case _ => upath
       }
-      _ <- assertLocalPathInWhitelist(upathForExplore)
-      remotePath <- dataVaultService.vaultPathFor(
-        CredentializedUPath(upathForExplore, credentialOpt)
-      ) ?~> Msg.DataVault.setupFailed
+      remotePath <- dataVaultService.vaultPathForExploration(
+        upathForExplore,
+        credentialOpt,
+        readsLocalFilesystemMutable
+      )
       layersWithVoxelSizes <- recursivelyExploreRemoteLayerAtPaths(
         List((remotePath, 0)),
         credentialId,
@@ -105,7 +99,7 @@ class ExploreRemoteLayerService @Inject() (
           new N5CompactMultiscalesExplorer,
           new N5ArrayExplorer,
           new PrecomputedExplorer,
-          new NeuroglancerUriExplorer(dataVaultService)
+          new NeuroglancerUriExplorer(dataVaultService, readsLocalFilesystemMutable)
         ),
         reportMutable
       )
@@ -139,11 +133,8 @@ class ExploreRemoteLayerService @Inject() (
         }
     }
 
-  private def assertLocalPathInWhitelist(upath: UPath)(implicit ec: ExecutionContext): Fox[Unit] =
-    Fox.fromBool(
-      upath.isRemote || dataStoreConfig.Datastore.localDirectoryWhitelist
-        .exists(whitelistEntry => upath.startsWith(UPath.fromLocalPath(Path.of(whitelistEntry))))
-    ) ?~> s"Absolute path $upath in local file system is not in path whitelist. Consider adding it to datastore.localDirectoryWhitelist"
+  private def parseLayerUri(layerUri: String): Box[UPath] =
+    UPath.fromString(removeNeuroglancerPrefixesFromUri(removeHeaderFileNamesFromUriSuffix(layerUri)))
 
   private val MAX_RECURSIVE_SEARCH_DEPTH = 3
 

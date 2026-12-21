@@ -4,7 +4,6 @@ import com.google.inject.Inject
 import com.scalableminds.util.Msg
 import com.scalableminds.util.accesscontext.TokenContext
 import com.scalableminds.util.box.{Box, Empty, Failure, Full}
-import com.scalableminds.util.box.Box.tryo
 import com.scalableminds.util.objectid.ObjectId
 import com.scalableminds.util.time.Instant
 import com.scalableminds.util.tools.{JsonAutoFormat, Fox}
@@ -16,7 +15,7 @@ import com.scalableminds.webknossos.datastore.explore.{
   ExploreRemoteDatasetResponse,
   ExploreRemoteLayerService
 }
-import com.scalableminds.webknossos.datastore.helpers.{LocalDatasetDeletionService, PathSchemes, UPath, UnsignedLong}
+import com.scalableminds.webknossos.datastore.helpers.{LocalDatasetDeletionService, UPath, UnsignedLong}
 import com.scalableminds.webknossos.datastore.models.datasource.{DataSource, UsableDataSource}
 import com.scalableminds.webknossos.datastore.services.*
 import com.scalableminds.webknossos.datastore.services.connectome.ConnectomeFileService
@@ -33,9 +32,9 @@ import com.scalableminds.webknossos.datastore.storage.DataVaultService
 import play.api.libs.json.{Json, Writes}
 import play.api.mvc.{Action, AnyContent, PlayBodyParsers}
 
-import java.net.URI
 import java.nio.file.Path
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.duration.*
 import scala.concurrent.ExecutionContext
@@ -435,16 +434,14 @@ class DataSourceController @Inject() (
         UserAccessRequest.administrateDatasets(request.body.organizationId)
       ) {
         val reportMutable = ListBuffer[String]()
-        val hasLocalFilesystemRequest =
-          request.body.layerParameters.exists { params =>
-            tryo(new URI(params.remoteUri.takeWhile(_ != '|')).getScheme).toOption.contains(PathSchemes.schemeFile)
-          }
+        // Set during exploration whenever a local path is opened, including sources nested in Neuroglancer URIs.
+        val readsLocalFilesystemMutable = new AtomicBoolean(false)
         for {
           dataSourceBox: Box[UsableDataSource] <- exploreRemoteLayerService
-            .exploreRemoteDatasource(request.body.layerParameters, reportMutable)
+            .exploreRemoteDatasource(request.body.layerParameters, reportMutable, readsLocalFilesystemMutable)
             .shiftBox
           // Remove report of recursive exploration in case of exploring the local file system to avoid information exposure.
-          _ <- Fox.runIf(hasLocalFilesystemRequest)(Fox.successful(reportMutable.clear()))
+          _ <- Fox.runIf(readsLocalFilesystemMutable.get)(Fox.successful(reportMutable.clear()))
           dataSourceOpt = dataSourceBox match {
             case Full(dataSource) if dataSource.dataLayers.nonEmpty =>
               reportMutable += s"Resulted in dataSource with ${dataSource.dataLayers.length} layers."

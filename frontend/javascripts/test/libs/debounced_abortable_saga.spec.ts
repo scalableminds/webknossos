@@ -2,7 +2,7 @@ import { createDebouncedAbortableCallable } from "libs/async/debounced_abortable
 import { sleep } from "libs/utils";
 import debounce from "lodash-es/debounce";
 import type { Saga } from "viewer/model/sagas/effect_generators";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const createAbortableFnWithProtocol = () => {
   const protocol: string[] = [];
@@ -16,14 +16,25 @@ const createAbortableFnWithProtocol = () => {
 };
 const DEBOUNCE_THRESHOLD = 100;
 
+// Fake timers: the debounce and the sagas' delays elapse instantly, but in the same order as real time.
+// Date stays mocked by global_mocks.ts.
+const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
 describe("DebouncedAbortableSaga", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("Test simplest case", async () => {
     const { abortableFn, protocol } = createAbortableFnWithProtocol();
     const fn = createDebouncedAbortableCallable(abortableFn, DEBOUNCE_THRESHOLD, this);
 
     fn({ id: 1 });
 
-    await sleep(2000);
+    await advance(2000);
     expect(protocol).toEqual(["await-1", "run-1"]);
   });
 
@@ -34,7 +45,7 @@ describe("DebouncedAbortableSaga", () => {
     fn({ id: 2 });
     fn({ id: 3 });
 
-    await sleep(2000);
+    await advance(2000);
     expect(protocol).toEqual(["await-3", "run-3"]);
   });
 
@@ -47,14 +58,14 @@ describe("DebouncedAbortableSaga", () => {
     fn({ id: 1 });
     fn({ id: 2 });
     fn({ id: 3 });
-    await sleep(150);
+    await advance(150);
     fn({ id: 4 });
     fn({ id: 5 });
-    await sleep(150);
+    await advance(150);
     fn({ id: 6 });
     fn({ id: 7 });
 
-    await sleep(2000);
+    await advance(2000);
     expect(protocol).toEqual(["await-3", "await-5", "await-7", "run-7"]);
   });
 

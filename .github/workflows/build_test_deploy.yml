@@ -113,8 +113,8 @@ jobs:
         uses: actions/cache@v6
         with:
           # actions/cache does not expand directories, so exclusions only apply to paths listed by the globs.
-          # Hence the children of each target dir are listed, minus staged apps, web assets, logs and the native (cargo)
-          # build, which is quick to redo.
+          # Hence the children of each target dir are listed, minus staged apps, web assets and logs. The native (cargo)
+          # build is cached too: building its dependencies takes about 18 s.
           # YAML anchor, reused by the other compile cache steps below.
           path: &zinc-cache-paths |
             target/*
@@ -123,15 +123,24 @@ jobs:
             !**/target/universal
             !**/target/web
             !**/target/global-logging
-            !**/target/native
           key: zinc-test-${{ github.ref_name }}-${{ github.sha }}
           restore-keys: |
             zinc-test-${{ github.ref_name }}-
             zinc-build-${{ github.ref_name }}-
             zinc-build-master-
 
-      - name: Start Docker Services Postgres, Redis
-        run: docker compose --file .github/docker-compose.yml up -d postgres redis
+      # cargo rebuilds a path crate whose sources are newer than its last build, and the checkout gives all
+      # files a new time. With the same sources as the restored build, they get an old time instead.
+      - name: Keep the cached native build of unchanged sources
+        run: |
+          src_hash=$(git ls-files -s webknossos-native | git hash-object --stdin)
+          if [ "$(cat webknossos-native/target/.ci-src-hash 2>/dev/null)" = "$src_hash" ]; then
+            git ls-files -z webknossos-native | xargs -0 touch -d @1
+          fi
+          mkdir -p webknossos-native/target && echo "$src_hash" > webknossos-native/target/.ci-src-hash
+
+      - name: Start Docker Services Postgres, Redis, Fossildb
+        run: docker compose --file .github/docker-compose.yml up -d postgres redis fossildb
 
       - name: Install frontend dependencies
         run: |
@@ -149,8 +158,6 @@ jobs:
       - name: Run backend unit tests
         run: sbt --client -v "testOnly backend.*"
 
-      - name: Start Fossildb for e2e tests
-        run: docker compose --file .github/docker-compose.yml up -d fossildb
       - name: Prepare binaryData folder for e2e tests
         run: mkdir -p binaryData/Organization_X && chmod 777 binaryData/Organization_X
       - name: Run end-to-end tests
@@ -170,6 +177,9 @@ jobs:
     env:
       RESTORE_CACHES: ${{ github.ref_type == 'branch' && github.ref_name != 'master' }}
       SAVE_CACHES: ${{ github.ref_type == 'branch' }}
+      # Otherwise build-push-action uploads a build record artifact per image in its post step.
+      DOCKER_BUILD_SUMMARY: "false"
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -179,6 +189,17 @@ jobs:
       - uses: docker/setup-buildx-action@v4
         with:
           driver: docker
+
+      # Pulls the service images and builds the base stage of the webknossos image (nodesource and apt-get)
+      # into the build cache while the caches restore and sbt and vite compile.
+      - name: Prefetch docker images and the webknossos image's base stage (background)
+        run: |
+          mkdir -p "$RUNNER_TEMP/bg"
+          ( docker compose --file .github/docker-compose.yml pull --quiet postgres redis fossildb \
+              > "$RUNNER_TEMP/bg/pull.log" 2>&1; echo $? > "$RUNNER_TEMP/bg/pull.status" ) &
+          # Empty context: the base stage copies nothing, and target/ is still being restored.
+          ( docker buildx build --builder default --target base --file .github/Dockerfile.webknossos "$(mktemp -d)" \
+              > "$RUNNER_TEMP/bg/base.log" 2>&1; echo $? > "$RUNNER_TEMP/bg/base.status" ) &
 
       # Restore and save are separate steps so master can save its clean build without restoring (see caching policy above).
       - name: Restore sbt dependencies cache
@@ -198,8 +219,15 @@ jobs:
             zinc-build-${{ github.ref_name }}-
             zinc-build-master-
 
-      - name: Start Docker Services Postgres, Redis
-        run: docker compose --file .github/docker-compose.yml up -d postgres redis
+      # cargo rebuilds a path crate whose sources are newer than its last build, and the checkout gives all
+      # files a new time. With the same sources as the restored build, they get an old time instead.
+      - name: Keep the cached native build of unchanged sources
+        run: |
+          src_hash=$(git ls-files -s webknossos-native | git hash-object --stdin)
+          if [ "$(cat webknossos-native/target/.ci-src-hash 2>/dev/null)" = "$src_hash" ]; then
+            git ls-files -z webknossos-native | xargs -0 touch -d @1
+          fi
+          mkdir -p webknossos-native/target && echo "$src_hash" > webknossos-native/target/.ci-src-hash
 
       - uses: actions/setup-node@v7
         with:
@@ -239,6 +267,14 @@ jobs:
         env:
           PUPPETEER_SKIP_CHROMIUM_DOWNLOAD: "true"
 
+      # Postgres is needed by compile when the slick schema must be regenerated, and by the smoke test.
+      - name: Start Docker Services Postgres, Redis
+        run: |
+          timeout 600 bash -c 'until [ -f "$RUNNER_TEMP/bg/pull.status" ]; do sleep 0.5; done' \
+            || echo "::warning::The images weren't pulled within 10 minutes, compose pulls them"
+          cat "$RUNNER_TEMP/bg/pull.log"
+          docker compose --file .github/docker-compose.yml up -d postgres redis
+
       # The frontend build is only needed by `stage`, not by `compile`, so both run concurrently to save time.
       - name: Build frontend (vite) and compile webknossos, datastore and tracingstore (sbt)
         run: |
@@ -272,6 +308,11 @@ jobs:
       - name: Checksum App Dirs
         run: find app webknossos-datastore/app webknossos-tracingstore/app -type f -exec md5sum {} \; | sort -k 2 | md5sum > app_checksum.txt
 
+      - name: Wait for the webknossos image's base stage
+        run: |
+          timeout 600 bash -c 'until [ -f "$RUNNER_TEMP/bg/base.status" ]; do sleep 0.5; done' \
+            || echo "::warning::The base stage wasn't built within 10 minutes, the image build builds it"
+          tail -n 20 "$RUNNER_TEMP/bg/base.log"
       - name: Build webknossos docker image
         uses: docker/build-push-action@v7
         with:
@@ -344,8 +385,6 @@ jobs:
             echo "::error::Certificate public key is not baked into the webknossos build (expiresAt is 0)."
             exit 1
           }
-      - name: Stop webknossos, datastore and tracingstore
-        run: docker compose --file .github/docker-compose.yml down --volumes --remove-orphans
 
       # master images are pushed by the monorepo (scalableminds/mono), tags by the spoke
       - uses: docker/login-action@v4

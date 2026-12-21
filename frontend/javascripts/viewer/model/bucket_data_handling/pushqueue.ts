@@ -13,7 +13,7 @@ import type { UpdateActionWithoutIsolationRequirement } from "../sagas/volume/up
 // downsampling) for PUSH_DEBOUNCE_TIME milliseconds.
 // PushQueue.getTransactionWaitTime is used to avoid debounce-related starvation that can happen
 // when the user constantly annotates.
-const PUSH_DEBOUNCE_TIME = 1000;
+const PUSH_DEBOUNCE_TIME = process.env.IS_TESTING ? 10 : 1000;
 
 class PushQueue {
   cube: DataCube;

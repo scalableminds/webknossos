@@ -22,18 +22,15 @@ function generateRandomEntry(): [number, Vector3] {
 }
 
 function isValueEqual(val1: Vector3, val2: Vector3 | null) {
-  // Ensure val2 is not null
-  expect(val2).not.toBeNull();
-  if (val2 === null) return;
+  // Plain checks instead of expect(), which is slow for the many entries of a full table.
+  if (val2 === null) {
+    throw new Error(`${val1} !== null`);
+  }
 
   if (!(val1[0] === val2[0] && val1[1] === val2[1] && val1[2] === val2[2])) {
     // Throw an error to avoid continuing the test if values don't match
     throw new Error(`${val1} !== ${val2}`);
   }
-
-  expect(val1[0]).toBe(val2[0]);
-  expect(val1[1]).toBe(val2[1]);
-  expect(val1[2]).toBe(val2[2]);
 }
 
 describe("CuckooTableVec3", () => {
@@ -116,14 +113,15 @@ describe("CuckooTableVec3", () => {
 
       ct = new CuckooTableVec3(textureWidth);
       entries = generateRandomCuckooEntrySet(generateRandomEntry, ct.getCriticalCapacity());
-      let count = 0;
+      const entryCounts: number[] = [];
       for (const entry of entries) {
         ct.set(entry[0], entry[1]);
         ct.unset(entry[0]);
         ct.set(entry[0], entry[1]);
-        count++;
-        expect(ct.entryCount).toBe(count);
+        entryCounts.push(ct.entryCount);
       }
+      // One assertion for all counts, expect() is slow for the many entries of a full table.
+      expect(entryCounts).toEqual(entryCounts.map((_, idx) => idx + 1));
 
       // Check that all previously set items are still intact
       for (const innerEntry of entries) {

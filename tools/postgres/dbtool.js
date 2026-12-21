@@ -151,26 +151,28 @@ function importTestCsvFiles() {
     );
   }
 
+  // All files in one psql session: the e2e tests reset the database before each test file,
+  // and starting psql once per file took most of that time.
+  const script = [];
   for (const filename of TEST_CSV_IMPORT_ORDER) {
     if (!allCsvFiles.has(filename)) continue;
     console.log(`IMPORT ${filename}`);
-    safePsqlSpawn(
-      [
-        PG_CONFIG.url,
-        "-c",
-        `COPY webknossos.${filename.slice(0, -4)} FROM STDIN WITH CSV HEADER QUOTE ''''`,
-      ],
-      {
-        input: fs.readFileSync(path.join(csvFolder, filename)),
-        env: {
-          ...process.env,
-          PGOPTIONS: process.env.PGOPTIONS
-            ? `${process.env.PGOPTIONS} -c session_replication_role=replica`
-            : "-c session_replication_role=replica",
-        },
-      },
+    const csv = fs.readFileSync(path.join(csvFolder, filename), "utf-8");
+    script.push(
+      `COPY webknossos.${filename.slice(0, -4)} FROM STDIN WITH CSV HEADER QUOTE '''';`,
+      csv.endsWith("\n") ? csv.slice(0, -1) : csv,
+      "\\.",
     );
   }
+  safePsqlSpawn([PG_CONFIG.url, "-v", "ON_ERROR_STOP=1", "-q", "-f", "-"], {
+    input: `${script.join("\n")}\n`,
+    env: {
+      ...process.env,
+      PGOPTIONS: process.env.PGOPTIONS
+        ? `${process.env.PGOPTIONS} -c session_replication_role=replica`
+        : "-c session_replication_role=replica",
+    },
+  });
 }
 
 function prepareTestDb() {

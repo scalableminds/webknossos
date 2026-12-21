@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, it } from "vitest";
 
 import "test/mocks/updatable_texture.mock";
 import { CuckooTableUint64 } from "libs/cuckoo/cuckoo_table_uint64";
@@ -17,16 +17,15 @@ function generateRandomEntry(): Entry {
 }
 
 function isValueEqual(val1: Value, val2: Value | null) {
-  // Ensure val2 is not null
-  expect(val2).not.toBeNull();
-  if (val2 === null) return;
+  // Plain checks instead of expect(), which is slow for the many entries of a full table.
+  if (val2 === null) {
+    throw new Error(`${val1} !== null`);
+  }
 
   if (!(val1[0] === val2[0] && val1[1] === val2[1])) {
     // Throw an error to avoid continuing the test if values don't match
     throw new Error(`${val1} !== ${val2}`);
   }
-
-  expect(val1).toEqual(val2);
 }
 
 describe("CuckooTableUint64", () => {

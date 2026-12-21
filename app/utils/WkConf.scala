@@ -319,6 +319,8 @@ class WkConf @Inject() (configuration: Configuration, certificateValidationServi
       val user: String = get[String]("voxelytics.loki.user")
       val password: String = get[String]("voxelytics.loki.password")
       val startupTimeout: FiniteDuration = get[FiniteDuration]("voxelytics.loki.startupTimeout")
+      val queryTimeout: FiniteDuration = get[FiniteDuration]("voxelytics.loki.queryTimeout")
+      val batchedQueryTimeout: FiniteDuration = get[FiniteDuration]("voxelytics.loki.batchedQueryTimeout")
     }
 
     val children: List[Loki.type] = List(Loki)

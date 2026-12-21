@@ -75,8 +75,10 @@ class RPCRequest(val id: Int, val url: String, wsClient: WSClient)(implicit ec: 
     this
   }
 
-  def withLongTimeout: RPCRequest = {
-    request = request.withRequestTimeout(2 hours)
+  def withLongTimeout: RPCRequest = withTimeout(2 hours)
+
+  def withTimeout(timeout: FiniteDuration): RPCRequest = {
+    request = request.withRequestTimeout(timeout)
     this
   }
 
@@ -258,7 +260,7 @@ class RPCRequest(val id: Int, val url: String, wsClient: WSClient)(implicit ec: 
         val errorMsg = s"Error sending $debugInfo: " +
           s"${e.getMessage}\n${e.getStackTrace.mkString("\n    ")}"
         if (logOnFailure) logger.error(errorMsg)
-        Failure(errorMsg)
+        Failure(errorMsg, Full(e), Empty)
       }
   }
 

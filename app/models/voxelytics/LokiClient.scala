@@ -1,5 +1,6 @@
 package models.voxelytics
 
+import com.scalableminds.util.Msg
 import com.scalableminds.util.mvc.MimeTypes
 import com.scalableminds.util.time.Instant
 import com.scalableminds.util.tools.Fox
@@ -17,7 +18,7 @@ import utils.WkConf
 
 import javax.inject.Inject
 import scala.concurrent.duration.*
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.{ExecutionContext, Future, TimeoutException}
 import scala.math.Ordering.Implicits.infixOrderingOps
 
 object LokiClient {
@@ -26,7 +27,9 @@ object LokiClient {
 
   // Pages backwards from endTime to startTime. queryFn gets the start time, end time and limit of a batch and must
   // return the latest matching entries in ascending order.
-  def queryBatched(startTime: Instant, endTime: Instant, limit: Option[Int])(
+  // Fails if there are still batches left to query at the deadline, so that incomplete logs are not mistaken for
+  // complete ones.
+  def queryBatched(startTime: Instant, endTime: Instant, limit: Option[Int], deadline: Instant)(
       queryFn: (Instant, Instant, Int) => Fox[List[JsValue]]
   )(implicit ec: ExecutionContext): Fox[List[JsValue]] = {
     val batchStartTime = startTime.max(endTime - LOG_TIME_BATCH_INTERVAL)
@@ -34,6 +37,7 @@ object LokiClient {
 
     if (batchLimit > 0) {
       for {
+        _ <- Fox.fromBool(!deadline.isPast) ?~> Msg.Voxelytics.logQueryTimedOut ~> Status.GATEWAY_TIMEOUT
         batch <- queryFn(batchStartTime, endTime, batchLimit)
         nextEndTime <- batch.headOption match {
           case Some(oldestEntry) => tryo(Instant((oldestEntry \ "timestamp").as[Long])).toFox
@@ -43,7 +47,7 @@ object LokiClient {
         // would thus return an entry that is exactly at startTime over and over again.
         olderEntries <-
           if (nextEndTime > startTime)
-            queryBatched(startTime, nextEndTime, limit.map(_ - batch.length))(queryFn)
+            queryBatched(startTime, nextEndTime, limit.map(_ - batch.length), deadline)(queryFn)
           else
             Fox.successful(List())
       } yield olderEntries ++ batch
@@ -116,7 +120,7 @@ class LokiClient @Inject() (wkConf: WkConf, rpc: RPC, val actorSystem: ActorSyst
       endTime: Instant,
       limit: Option[Int]
   ): Fox[List[JsValue]] =
-    LokiClient.queryBatched(startTime, endTime, limit)(
+    LokiClient.queryBatched(startTime, endTime, limit, deadline = Instant.in(conf.batchedQueryTimeout))(
       queryLogs(runName, organizationId, taskName, minLevel, _, _, _)
     )
 
@@ -127,6 +131,15 @@ class LokiClient @Inject() (wkConf: WkConf, rpc: RPC, val actorSystem: ActorSyst
       .replace("\n", "\\n")
       .replace("\r", "\\r")
       .replace("\t", "\\t") + "\""
+
+  // Replaces the failure instead of chaining it, because the original message contains the Loki URL and a stack trace.
+  // RPCRequest already logs it.
+  private def withQueryTimeoutMessage[T](result: Fox[T]): Fox[T] =
+    Fox.fromFutureBox(result.futureBox.map {
+      case Failure(_, Full(_: TimeoutException), _) =>
+        Failure(Msg.Voxelytics.logQueryTimedOut) ~> Status.GATEWAY_TIMEOUT
+      case other => other
+    })
 
   private def queryLogs(
       runName: String,
@@ -158,7 +171,12 @@ class LokiClient @Inject() (wkConf: WkConf, rpc: RPC, val actorSystem: ActorSyst
           .mkString("&")
       for {
         _ <- serverStartupFox
-        res <- withAuth(rpc(s"${conf.uri}/loki/api/v1/query_range?$queryString")).silent.getWithJsonResponse[JsValue]
+        res <- withQueryTimeoutMessage(
+          withAuth(rpc(s"${conf.uri}/loki/api/v1/query_range?$queryString"))
+            .withTimeout(conf.queryTimeout)
+            .silent
+            .getWithJsonResponse[JsValue]
+        )
         logEntries <- tryo(
           (res \ "data" \ "result")
             .as[List[JsValue]]

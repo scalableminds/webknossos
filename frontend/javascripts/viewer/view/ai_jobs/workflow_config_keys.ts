@@ -210,6 +210,7 @@ export const WORKFLOW_CONFIG_KEYS = [
   "tasks.train_model.config.patches_specific.default.normalization.remove_black",
   "tasks.train_model.config.patches_specific.default.normalization.type",
   "tasks.train_model.config.segmentation_evaluation",
+  "tasks.train_model.config.steps_per_epoch",
   "tasks.train_model.config.training_tasks",
   "tasks.train_model.config.training_tasks.affinity_segmentation_task",
   "tasks.train_model.config.training_tasks.affinity_segmentation_task.affinity_offsets",

@@ -51,7 +51,8 @@ export default function AdminPage({
   return (
     <div
       style={{
-        padding: token.paddingXL,
+        // On phones, every pixel of width counts (same 12px as .container).
+        padding: isCompact ? token.paddingSM : token.paddingXL,
         background: token.colorBgLayout,
         minHeight: "calc(100vh - var(--navbar-height))",
       }}

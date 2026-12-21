@@ -518,6 +518,14 @@ export function animationFrame(maxTimeout?: number): Promise<undefined> {
   return Promise.race([rafPromise, timeoutPromise]);
 }
 
+// Resolves after the browser painted the next frame, e.g., to show a loading state before
+// blocking the main thread. animationFrame alone resolves right before the paint, so a timeout
+// is awaited afterwards. maxTimeout is passed to animationFrame.
+export async function afterNextPaint(maxTimeout?: number): Promise<void> {
+  await animationFrame(maxTimeout);
+  await sleep(0);
+}
+
 // Whether any input device is a precise pointer (mouse/trackpad). Checked via "any-pointer: fine"
 // rather than touch support, since convertible devices (e.g. 2-in-1 laptops) can have both.
 export function hasFinePointer(): boolean {

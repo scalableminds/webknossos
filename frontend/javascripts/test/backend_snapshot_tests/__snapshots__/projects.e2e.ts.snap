@@ -232,8 +232,10 @@ exports[`Project API (E2E) > getProjects() 1`] = `
 exports[`Project API (E2E) > getProjectsWithStatus() 1`] = `
 [
   {
+    "activeInstances": 1,
     "created": "created",
     "expectedTime": 90,
+    "finishedInstances": 0,
     "id": "id",
     "isBlacklistedFromReport": false,
     "name": "Test_Project",
@@ -272,8 +274,10 @@ exports[`Project API (E2E) > getProjectsWithStatus() 1`] = `
     "tracingTime": "tracingTime",
   },
   {
+    "activeInstances": 0,
     "created": "created",
     "expectedTime": 90,
+    "finishedInstances": 0,
     "id": "id",
     "isBlacklistedFromReport": false,
     "name": "Test_Project2",
@@ -302,8 +306,10 @@ exports[`Project API (E2E) > getProjectsWithStatus() 1`] = `
     "tracingTime": "tracingTime",
   },
   {
+    "activeInstances": 2,
     "created": "created",
     "expectedTime": 90,
+    "finishedInstances": 0,
     "id": "id",
     "isBlacklistedFromReport": false,
     "name": "Test_Project3(for_annotation_mutations)",
@@ -332,8 +338,10 @@ exports[`Project API (E2E) > getProjectsWithStatus() 1`] = `
     "tracingTime": "tracingTime",
   },
   {
+    "activeInstances": 0,
     "created": "created",
     "expectedTime": 90,
+    "finishedInstances": 0,
     "id": "id",
     "isBlacklistedFromReport": false,
     "name": "Test_Project4",
@@ -376,8 +384,10 @@ exports[`Project API (E2E) > getProjectsWithStatus() 1`] = `
 
 exports[`Project API (E2E) > increaseProjectTaskInstances 1`] = `
 {
+  "activeInstances": 0,
   "created": "created",
   "expectedTime": 90,
+  "finishedInstances": 0,
   "id": "id",
   "isBlacklistedFromReport": false,
   "name": "Test_Project2",

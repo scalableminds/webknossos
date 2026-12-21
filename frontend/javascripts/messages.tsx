@@ -27,7 +27,7 @@ export const settings: Partial<Record<keyof RecommendedConfiguration, string>> =
   applyNodeRotationOnActivation: "Auto-rotate to Nodes",
   highlightCommentedNodes: "Highlight Commented Nodes",
   overrideNodeRadius: "Override Node Radius",
-  particleSize: "Particle Size",
+  particleSize: "Node Size",
   tdViewDisplayPlanes: "Plane Display Mode in 3D View",
   tdViewDisplayDatasetBorders: "Display Dataset Borders in 3D View",
   fourBit: "4 Bit",
@@ -50,6 +50,7 @@ export const settings: Partial<Record<keyof RecommendedConfiguration, string>> =
   renderWatermark: "Logo in Screenshots",
   antialiasRendering: "Antialiasing",
   hiDpiRendering: "HiDPI Rendering",
+  edgeWidth: "Edge Width",
   colorLayerOrder: "Color Layer Order",
 };
 export const settingsTooltips: Partial<Record<keyof RecommendedConfiguration, string>> = {
@@ -88,6 +89,8 @@ export const settingsTooltips: Partial<Record<keyof RecommendedConfiguration, st
   antialiasRendering: "Antialias rendering (can impact performance)",
   hiDpiRendering:
     "Render the viewports at the full resolution of high-density (e.g., Retina) displays. This looks sharper, but renders up to 4x as many pixels and can impact performance.",
+  edgeWidth:
+    "Set the width (in pixels) of the skeleton edges in the viewports. Edges are never thinner than one pixel of the display, so with HiDPI rendering, 0.5 gives the thinnest edges.",
   colorLayerOrder:
     "Set the order in which color layers are rendered. This setting is only relevant if one of the cover blend modes is active.",
 };

@@ -19,6 +19,7 @@ import NodeShader, {
   DIMMED_TREE_ALPHA_OFFSET,
   NodeTypes,
 } from "viewer/geometries/materials/node_shader";
+import { WideLine } from "viewer/geometries/wide_lines";
 import { getZoomValue } from "viewer/model/accessors/flycam_accessor";
 import { sum } from "viewer/model/helpers/iterator_utils";
 import { cachedDiffTrees } from "viewer/model/sagas/skeletontracing_saga";
@@ -39,6 +40,8 @@ type Buffer = {
   nextIndex: number;
   geometry: BufferGeometryWithBufferAttributes;
   mesh: Points | LineSegments;
+  // Renders the edges with a configurable width. Only exists for edge buffers.
+  wideLine: WideLine | null;
 };
 type BufferPosition = {
   buffer: Buffer;
@@ -50,6 +53,7 @@ type BufferCollection = {
   freeList: BufferPosition[];
   helper: BufferHelper;
   material: RawShaderMaterial;
+  wideLineMaterial: RawShaderMaterial | null;
 };
 
 type BufferOperation = (position: BufferPosition) => BufferAttribute[];
@@ -198,7 +202,9 @@ class Skeleton {
       }
 
       if (oldEdges != null) {
+        oldEdges.wideLineMaterial?.dispose();
         for (const edges of oldEdges.buffers) {
+          edges.wideLine?.dispose();
           edges.geometry.dispose();
         }
       }
@@ -234,7 +240,9 @@ class Skeleton {
       }
       if (oldEdges != null) {
         oldEdges.material.dispose();
+        oldEdges.wideLineMaterial?.dispose();
         for (const edges of oldEdges.buffers) {
+          edges.wideLine?.dispose();
           edges.geometry.dispose();
         }
       }
@@ -255,11 +263,13 @@ class Skeleton {
       nodeCount,
       this.nodeShader.getMaterial(),
       NodeBufferHelperType,
+      null,
     );
     this.edges = this.initializeBufferCollection(
       edgeCount,
       this.edgeShader.getMaterial(),
       EdgeBufferHelperType,
+      this.edgeShader.wideLineMaterial,
     );
 
     const flycamAdditionalCoordinateNames = new Set(
@@ -301,11 +311,13 @@ class Skeleton {
     initialCapacity: number,
     material: RawShaderMaterial,
     helper: BufferHelper,
+    wideLineMaterial: RawShaderMaterial | null,
   ): BufferCollection {
     const initialBuffer = this.initializeBuffer(
       Math.max(initialCapacity, MAX_CAPACITY),
       material,
       helper,
+      wideLineMaterial,
     );
     return {
       buffers: [initialBuffer],
@@ -313,10 +325,16 @@ class Skeleton {
       freeList: [],
       helper,
       material,
+      wideLineMaterial,
     };
   }
 
-  initializeBuffer(capacity: number, material: RawShaderMaterial, helper: BufferHelper): Buffer {
+  initializeBuffer(
+    capacity: number,
+    material: RawShaderMaterial,
+    helper: BufferHelper,
+    wideLineMaterial: RawShaderMaterial | null,
+  ): Buffer {
     const geometry = new BufferGeometry() as BufferGeometryWithBufferAttributes;
     helper.initializeAttributes(geometry, capacity);
     const mesh = helper.buildMesh(geometry, material);
@@ -334,11 +352,24 @@ class Skeleton {
       this.pickingNode.add(pickingMesh);
     }
 
+    // The wide line shares the attributes of the edge geometry (see WideLine).
+    const wideLine =
+      wideLineMaterial != null && mesh instanceof LineSegments
+        ? new WideLine(mesh, {
+            kind: "skeletonEdge",
+            material: wideLineMaterial,
+            attributeNames: Object.keys(geometry.attributes),
+            // Wide edges would cover the nodes, so render them before the nodes of the same skeleton.
+            renderOrder: mesh.renderOrder - 0.5,
+          })
+        : null;
+
     return {
       capacity,
       nextIndex: 0,
       geometry,
       mesh,
+      wideLine,
     };
   }
 
@@ -352,7 +383,12 @@ class Skeleton {
     let currentBuffer = collection.buffers[0];
 
     if (collection.freeList.length === 0 && currentBuffer.nextIndex >= currentBuffer.capacity) {
-      currentBuffer = this.initializeBuffer(MAX_CAPACITY, collection.material, collection.helper);
+      currentBuffer = this.initializeBuffer(
+        MAX_CAPACITY,
+        collection.material,
+        collection.helper,
+        collection.wideLineMaterial,
+      );
       collection.buffers.unshift(currentBuffer);
     }
 
@@ -577,7 +613,6 @@ class Skeleton {
 
     const edgeUniforms = this.edges.material.uniforms;
     edgeUniforms.activeTreeId.value = activeTreeId;
-    this.edges.material.linewidth = state.userConfiguration.particleSize / 4;
     this.updateDimmedTrees(state, skeletonTracing);
     this.prevTracing = skeletonTracing;
   }

@@ -23,6 +23,7 @@ import {
   getBoxCrossSection,
   MAX_CROSS_SECTION_CORNERS,
 } from "viewer/geometries/helpers/box_cross_section";
+import { WideLine } from "viewer/geometries/wide_lines";
 import { getGlobalVoxelSizeFromState } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import { getPosition, getRotationInRadian } from "viewer/model/accessors/flycam_accessor";
 import { listenToStoreProperty } from "viewer/model/helpers/listener_helpers";
@@ -98,6 +99,8 @@ class Cube {
   // Hidden cubes skip the cross-section updates. They are recomputed once the cube is shown.
   areCrossSectionsOutdated: boolean = false;
   cube: Line;
+  // Renders the lines above 1 CSS pixel wide with HiDPI rendering (see WideLine).
+  wideLines: WideLine[];
   min: Vector3;
   max: Vector3;
   readonly showCrossSections: boolean;
@@ -131,6 +134,7 @@ class Cube {
       PLANE_XZ: this.createCrossSectionLine(),
       PLANE_YZ: this.createCrossSectionLine(),
     };
+    this.wideLines = this.getLines().map((line) => new WideLine(line));
 
     if (this.min != null && this.max != null) {
       this.setCorners(this.min, this.max);
@@ -233,6 +237,10 @@ class Cube {
 
     this.cube.geometry.computeBoundingSphere();
     this.cube.geometry.attributes.position.needsUpdate = true;
+    // setFromPoints replaces the position attribute.
+    for (const wideLine of this.wideLines) {
+      wideLine.syncGeometry();
+    }
 
     this.initialized = true;
     this.updateCrossSections();
@@ -423,6 +431,9 @@ class Cube {
     }
     this.storePropertyUnsubscribers = [];
 
+    for (const wideLine of this.wideLines) {
+      wideLine.dispose();
+    }
     for (const mesh of this.getMeshes()) {
       mesh.geometry.dispose();
       (mesh.material as LineBasicMaterial | MeshBasicMaterial).dispose();

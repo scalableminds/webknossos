@@ -9,7 +9,7 @@ import com.scalableminds.util.tools.Fox.toFox
 import com.scalableminds.webknossos.schema.Tables.{Projects, ProjectsRow, GetResultProjectsRow}
 import com.typesafe.scalalogging.LazyLogging
 import models.annotation.{AnnotationState, AnnotationType}
-import models.task.TaskDAO
+import models.task.{ProjectTaskStatus, TaskDAO}
 import models.team.TeamDAO
 import models.user.{User, UserService}
 import play.api.http.Status.{FORBIDDEN, NOT_FOUND}
@@ -214,11 +214,14 @@ class ProjectService @Inject() (projectDAO: ProjectDAO, teamDAO: TeamDAO, userSe
       "created" -> project.created
     )
 
-  def publicWritesWithStatus(project: Project, pendingInstances: Long, tracingTime: Long)(using
-      ctx: DBAccessContext
-  ): Fox[JsObject] =
+  def publicWritesWithStatus(project: Project, status: ProjectTaskStatus)(using ctx: DBAccessContext): Fox[JsObject] =
     for {
       projectJson <- publicWrites(project)
-    } yield projectJson ++ Json.obj("pendingInstances" -> JsNumber(pendingInstances), "tracingTime" -> tracingTime)
+    } yield projectJson ++ Json.obj(
+      "pendingInstances" -> status.pendingInstances,
+      "activeInstances" -> status.activeInstances,
+      "finishedInstances" -> status.finishedInstances,
+      "tracingTime" -> status.tracingTime
+    )
 
 }

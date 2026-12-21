@@ -479,9 +479,25 @@ for (const name of ["segments_tab.jpeg", "segments_tab2.jpeg"]) {
     };
   });
 }
-// Named segments with metadata to filter and sort by. There are enough axons that the filtered
+// Opens the "Filter and sort" overlay of the segment or tree list.
+async function filterSortOverlay(ctx, list) {
+  const button = list.getByRole("button", { name: /^Filter and sort/ });
+  await button.click();
+  const overlay = await show(ctx, ".ant-popover:visible");
+  await overlay.getByText(/^\d+ of \d+ (segments|trees) match$/).waitFor();
+  await ctx.page.mouse.move(0, 0);
+  await ctx.page.locator("[role=tooltip]:visible", { hasText: "filters:" }).waitFor({
+    state: "hidden",
+  });
+  return {
+    target: overlay,
+    context: [button, list.locator(".ant-tree-node-content-wrapper").last()],
+    padding: 4,
+  };
+}
+// Named segments or trees with metadata to filter and sort by. There are enough axons that the filtered
 // list is still visible below the opened "Filter and sort" overlay.
-const ANNOTATED_SEGMENTS = [
+const ANNOTATED_ITEMS = [
   ["Axons", "Axon", "axon", 24],
   ["Dendrites", "Dendrite", "dendrite", 12],
 ].flatMap(([group, label, cellType, count]) =>
@@ -539,21 +555,67 @@ add("segments_filter_sort.jpeg", async (ctx) => {
         ],
       },
     });
-  }, ANNOTATED_SEGMENTS);
+  }, ANNOTATED_ITEMS);
   const segmentList = await tab(ctx, "Segments", "#segment-list");
-  const button = segmentList.getByRole("button", { name: /^Filter and sort/ });
-  await button.click();
-  const overlay = await show(ctx, ".ant-popover:visible");
-  await overlay.getByText(/^\d+ of \d+ segments match$/).waitFor();
-  await ctx.page.mouse.move(0, 0);
-  await ctx.page.locator("[role=tooltip]:visible", { hasText: "filters:" }).waitFor({
-    state: "hidden",
-  });
-  return {
-    target: overlay,
-    context: [button, segmentList.locator(".ant-tree-node-content-wrapper").last()],
-    padding: 4,
-  };
+  return filterSortOverlay(ctx, segmentList);
+});
+add("trees_filter_sort.jpeg", async (ctx) => {
+  await scene(ctx, "skeleton");
+  await ctx.page.evaluate(async (annotatedTrees) => {
+    const api = await window.webknossos.apiReady();
+    const { store } = window.webknossos.DEV;
+    const [x, y, z] = api.tracing.getCameraPosition().map(Math.round);
+    const groupNames = ["Axons", "Dendrites"];
+    store.dispatch({
+      type: "SET_TREE_GROUPS",
+      treeGroups: groupNames.map((name, index) => ({ name, groupId: index + 1, children: [] })),
+    });
+    for (const [index, { group, name, cellType, confidence }] of annotatedTrees.entries()) {
+      const treeId = api.tracing.createTree();
+      for (let node = 0; node < 2 + ((index * 7) % 9); node++) {
+        api.tracing.createNode([x + node * 10, y + index * 5, z], { center: false });
+      }
+      api.tracing.setTreeName(name, treeId);
+      store.dispatch({ type: "SET_TREE_GROUP", groupId: groupNames.indexOf(group) + 1, treeId });
+      store.dispatch({
+        type: "SET_TREE_METADATA",
+        metadata: [
+          { key: "cell_type", stringValue: cellType },
+          { key: "confidence", numberValue: confidence },
+        ],
+        treeId,
+      });
+    }
+    const metadataField = (key, valueType) => ({ kind: "metadata", key, valueType });
+    store.dispatch({
+      type: "UPDATE_USER_SETTING",
+      propertyName: "treeListSort",
+      value: { field: metadataField("confidence", "number"), direction: "desc" },
+    });
+    store.dispatch({
+      type: "SET_TREE_LIST_FILTERS",
+      filters: {
+        quickFilters: ["visible"],
+        filters: [
+          {
+            id: 1,
+            field: metadataField("cell_type", "text"),
+            operator: "is",
+            value: "axon",
+            valueTo: null,
+          },
+          {
+            id: 2,
+            field: metadataField("confidence", "number"),
+            operator: "gt",
+            value: "0.7",
+            valueTo: null,
+          },
+        ],
+      },
+    });
+  }, ANNOTATED_ITEMS);
+  return filterSortOverlay(ctx, await tab(ctx, "Skeleton", "#tree-list"));
 });
 add("ui_toolbar_menu.png", async (ctx) => {
   await scene(ctx);

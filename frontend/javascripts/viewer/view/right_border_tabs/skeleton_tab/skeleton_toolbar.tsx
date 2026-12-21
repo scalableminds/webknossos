@@ -9,7 +9,6 @@ import Icon, {
   MenuOutlined,
   PlusOutlined,
   SearchOutlined,
-  SortAscendingOutlined,
   SwapOutlined,
   UploadOutlined,
   WarningOutlined,
@@ -31,7 +30,6 @@ import {
   areGeometriesTransformed,
   enforceSkeletonTracing,
 } from "viewer/model/accessors/skeletontracing_accessor";
-import { updateUserSettingAction } from "viewer/model/actions/settings_actions";
 import {
   createTreeAction,
   deleteTreesAction,
@@ -54,7 +52,16 @@ import {
   MISSING_GROUP_ID,
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
 import AdvancedSearchPopover from "../advanced_search_popover";
-import { getNodeName, type SkeletonHierarchy, type SkeletonUiNode } from "./hierarchy";
+import { FilterSortButton } from "../shared/filter_sort/filter_sort_button";
+import type { FilterSortState } from "../shared/filter_sort/list_filter_sort";
+import {
+  formatMatchingTreeCount,
+  getNodeName,
+  restrictToShownGroup,
+  restrictToShownTrees,
+  type SkeletonHierarchy,
+  type SkeletonUiNode,
+} from "./hierarchy";
 import {
   checkAndConfirmDeletingInitialNode,
   type GroupOperations,
@@ -62,8 +69,11 @@ import {
 import type { SkeletonExport } from "./hooks/use_skeleton_export";
 import type { TreeSelection } from "./hooks/use_tree_selection";
 import { showAllSkeletonsLengthNotification } from "./measurements";
+import { TREE_LIST_CONFIG } from "./tree_list_filter_sort";
 
 export const skeletonTabId = "tree-list";
+
+const getSkeletonTabElement = () => document.getElementById(skeletonTabId);
 
 function showConfirmWarningModal(
   modal: ModalApi,
@@ -88,17 +98,24 @@ type Props = {
   selection: TreeSelection;
   groupOperations: GroupOperations;
   skeletonExport: SkeletonExport;
+  filterSortState: FilterSortState;
 };
 
-export function SkeletonToolbar({ hierarchy, selection, groupOperations, skeletonExport }: Props) {
+export function SkeletonToolbar({
+  hierarchy,
+  selection,
+  groupOperations,
+  skeletonExport,
+  filterSortState,
+}: Props) {
   const dispatch = useDispatch();
   const { modal } = App.useApp();
   const allowUpdate = useWkSelector(mayEditAnnotation);
   const isConcurrentCollabMode = useWkSelector(isConcurrentCollaborationMode);
   const trees = useWkSelector((state) => enforceSkeletonTracing(state.annotation).trees);
   const treeGroups = useWkSelector((state) => enforceSkeletonTracing(state.annotation).treeGroups);
+  const activeTreeId = useWkSelector((state) => state.localSkeletonState.activeTreeId);
   const activeGroupId = useWkSelector((state) => state.localSkeletonState.activeGroupId);
-  const sortTreesByName = useWkSelector((state) => state.userConfiguration.sortTreesByName);
   const isSkeletonLayerTransformed = useWkSelector(areGeometriesTransformed);
   const isAnnotationLockedByUser = useWkSelector((state) => state.annotation.isLockedByOwner);
   const isOwner = useWkSelector(isAnnotationOwner);
@@ -108,16 +125,28 @@ export function SkeletonToolbar({ hierarchy, selection, groupOperations, skeleto
     ? messages["tracing.skeleton_editing_disabled_in_live_collab"]
     : messages["tracing.read_only_mode_notification"](isAnnotationLockedByUser, isOwner);
 
+  // Without a selection, the active tree is deleted.
+  const treeIdsToDelete =
+    selection.selectedTreeIds.length === 0 && activeTreeId != null
+      ? [activeTreeId]
+      : selection.selectedTreeIds;
+  // Trees and groups that are hidden by the active filter are never deleted.
+  const shownTreeIdsToDelete = restrictToShownTrees(treeIdsToDelete, hierarchy);
+  const shownActiveGroupId = restrictToShownGroup(activeGroupId, hierarchy);
+  const isSelectionHidden =
+    (treeIdsToDelete.length > 0 || activeGroupId != null) &&
+    shownTreeIdsToDelete.length === 0 &&
+    shownActiveGroupId == null;
+
   // Used to keep the delete button enabled in concurrent collaboration
   // mode when the deletion is actually permitted (only agglomerate trees, i.e. proofreading).
   const isDeleteOnlyAffectingAgglomerateTrees = () => {
-    const treeIdsToDelete = selection.selectedTreeIds;
     return (
-      treeIdsToDelete.length > 0 &&
-      treeIdsToDelete.every((treeId) => isAgglomerateTree(trees.getNullable(treeId)))
+      shownTreeIdsToDelete.length > 0 &&
+      shownTreeIdsToDelete.every((treeId) => isAgglomerateTree(trees.getNullable(treeId)))
     );
   };
-  const isDeleteDisabled =
+  const isDeleteForbidden =
     !allowUpdate || (isConcurrentCollabMode && !isDeleteOnlyAffectingAgglomerateTrees());
 
   const expandParentGroupsOf = (node: SkeletonUiNode) => {
@@ -154,55 +183,33 @@ export function SkeletonToolbar({ hierarchy, selection, groupOperations, skeleto
   };
 
   const onDeleteSelection = () => {
-    const { selectedTreeIds } = selection;
-
-    if (selectedTreeIds.length > 1) {
+    if (shownTreeIdsToDelete.length > 1) {
       showConfirmWarningModal(
         modal,
         "Delete all selected trees?",
         messages["tracing.delete_multiple_trees"]({
-          countOfTrees: selectedTreeIds.length,
+          countOfTrees: shownTreeIdsToDelete.length,
         }),
         () => {
-          checkAndConfirmDeletingInitialNode(modal, selectedTreeIds).then((isConfirmed) => {
+          checkAndConfirmDeletingInitialNode(modal, shownTreeIdsToDelete).then((isConfirmed) => {
             if (!isConfirmed) return;
-            dispatch(deleteTreesAction(selectedTreeIds));
+            dispatch(deleteTreesAction(shownTreeIdsToDelete));
             selection.deselectAllTrees();
           });
         },
       );
-    } else {
-      // Just delete the active tree.
-      handleDeleteTreeByUser(modal);
+    } else if (shownTreeIdsToDelete.length === 1) {
+      handleDeleteTreeByUser(modal, shownTreeIdsToDelete[0]);
     }
 
     // If there is an active group, ask the user whether to delete it or not.
-    if (activeGroupId != null) {
-      groupOperations.requestGroupDeletion(activeGroupId);
+    if (shownActiveGroupId != null) {
+      groupOperations.requestGroupDeletion(shownActiveGroupId);
     }
   };
 
   const actionsMenu: MenuProps = {
-    selectedKeys: [sortTreesByName ? "sortByName" : "sortByTime"],
     items: [
-      {
-        key: "sort",
-        icon: <SortAscendingOutlined />,
-        label: "Sort",
-        children: [
-          {
-            key: "sortByName",
-            label: "by name",
-            onClick: () => dispatch(updateUserSettingAction("sortTreesByName", true)),
-          },
-          {
-            key: "sortByTime",
-            label: "by creation time",
-            onClick: () => dispatch(updateUserSettingAction("sortTreesByName", false)),
-          },
-        ],
-      },
-      { type: "divider" },
       {
         key: "shuffleAllTreeColors",
         onClick: () => dispatch(shuffleAllTreeColorsAction()),
@@ -276,8 +283,8 @@ export function SkeletonToolbar({ hierarchy, selection, groupOperations, skeleto
   const groupDivider = <Divider type="vertical" style={{ height: 20, marginInline: 2 }} />;
 
   return (
-    // The "more actions" dropdown is pinned to the end of the toolbar and stays on its
-    // first line, so it keeps its place no matter how often the groups in front of it wrap.
+    // "Filter and sort" and the "more actions" dropdown are pinned to the end of the toolbar and
+    // stay on its first line, so they keep their place no matter how often the groups in front of it wrap.
     <Flex className="skeleton-toolbar" align="flex-start" gap={4}>
       <Flex
         className="skeleton-toolbar-buttons"
@@ -293,6 +300,11 @@ export function SkeletonToolbar({ hierarchy, selection, groupOperations, skeleto
             getSearchText={getNodeName}
             targetId={skeletonTabId}
             onSelectAllMatches={onSelectAllMatchingTrees}
+            hint={
+              hierarchy.isFiltered
+                ? `Only the ${formatMatchingTreeCount(hierarchy)} that match the filters are searched.`
+                : undefined
+            }
           >
             <ButtonComponent
               title="Open search via CTRL + Shift + F"
@@ -320,8 +332,14 @@ export function SkeletonToolbar({ hierarchy, selection, groupOperations, skeleto
           <Space size={4} align="center">
             <ButtonComponent
               onClick={onDeleteSelection}
-              title={isDeleteDisabled ? isEditingDisabledMessage : "Delete Selected Trees"}
-              disabled={isDeleteDisabled}
+              title={
+                isDeleteForbidden
+                  ? isEditingDisabledMessage
+                  : isSelectionHidden
+                    ? "The selected trees or groups are hidden by the active filter."
+                    : "Delete Selected Trees"
+              }
+              disabled={isDeleteForbidden || isSelectionHidden}
               icon={<DeleteOutlined />}
               variant="text"
               color="default"
@@ -367,6 +385,14 @@ export function SkeletonToolbar({ hierarchy, selection, groupOperations, skeleto
           />
         </Space>
       </Flex>
+      <FilterSortButton
+        config={TREE_LIST_CONFIG}
+        items={trees}
+        groups={treeGroups}
+        filterSortState={filterSortState}
+        matchingCountLabel={formatMatchingTreeCount(hierarchy)}
+        getPanelElement={getSkeletonTabElement}
+      />
       <Dropdown menu={actionsMenu} trigger={["click"]}>
         <ButtonComponent
           icon={<MenuOutlined />}

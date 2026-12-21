@@ -4,7 +4,6 @@ import DiffableMap from "libs/diffable_map";
 import Toast from "libs/toast";
 import clamp from "lodash-es/clamp";
 import identity from "lodash-es/identity";
-import orderBy from "lodash-es/orderBy";
 import { userSettings } from "types/schemas/user_settings.schema";
 import { TreeTypeEnum } from "viewer/constants";
 import { createEmptyAgglomerateDiffOverlay } from "viewer/model/accessors/agglomerate_diff_accessor";
@@ -69,6 +68,10 @@ import {
   MISSING_GROUP_ID,
   mapGroups,
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
+import {
+  getShownTreesInOrder,
+  getTreeListFilterSort,
+} from "viewer/view/right_border_tabs/skeleton_tab/tree_list_filter_sort";
 import {
   getUserStateForTracing,
   isAgglomerateTree,
@@ -486,19 +489,26 @@ function SkeletonTracingReducer(
     }
 
     case "SELECT_NEXT_TREE": {
-      const { trees } = skeletonTracing;
+      const { trees, treeGroups } = skeletonTracing;
       const { activeTreeId } = state.localSkeletonState;
-      if (trees.size() === 0) return state;
       const increaseDecrease = action.forward ? 1 : -1;
-      const orderAttribute = state.userConfiguration.sortTreesByName ? "name" : "timestamp";
 
-      const treeIds = orderBy(trees.values().toArray(), [orderAttribute]).map((t) => t.treeId);
+      // Step through the trees as they are listed in the skeleton tab, i.e., in the selected order
+      // and without the trees that are hidden by a filter.
+      const treeIds = getShownTreesInOrder(trees, treeGroups, getTreeListFilterSort(state)).map(
+        (tree) => tree.treeId,
+      );
+      if (treeIds.length === 0) return state;
 
-      // default to the first tree
       const activeTreeIdIndex = activeTreeId != null ? treeIds.indexOf(activeTreeId) : 0;
-      // treeIds.length is taken into account in this calculation, because -1 % n == -1
       const newActiveTreeIdIndex =
-        (activeTreeIdIndex + increaseDecrease + treeIds.length) % treeIds.length;
+        activeTreeIdIndex === -1
+          ? // The active tree is hidden by a filter. Start at the respective end of the list.
+            action.forward
+            ? 0
+            : treeIds.length - 1
+          : // treeIds.length is taken into account in this calculation, because -1 % n == -1
+            (activeTreeIdIndex + increaseDecrease + treeIds.length) % treeIds.length;
 
       const newActiveTreeId = treeIds[newActiveTreeIdIndex];
       const newActiveNodeId = maxBy(trees.getOrThrow(newActiveTreeId).nodes.values(), "id")?.id;

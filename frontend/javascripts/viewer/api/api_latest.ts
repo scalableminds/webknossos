@@ -3142,7 +3142,7 @@ class UserApi {
     - keyboardDelay
     - particleSize
     - overrideNodeRadius
-    - sortTreesByName
+    - treeListSort
     - sortCommentsAsc
     - sphericalCapRadius
     - hideTreeRemovalWarning

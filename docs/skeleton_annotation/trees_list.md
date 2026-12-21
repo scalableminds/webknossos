@@ -2,6 +2,7 @@
 
 The Skeleton tab in the right-hand side panel lists all trees of your skeleton annotation.
 Use it to select, rename, recolor, hide, and organize trees, and to attach [metadata](#tree-metadata) to them.
+In long lists, [filter and sort](#filter-and-sort) the trees, e.g., by name, number of nodes, or metadata.
 
 ![Organize your skeleton annotation's trees to remember important structures for later reference](../images/skeleton_tree_list.png)
 /// caption
@@ -65,13 +66,14 @@ Collapsing a group also collapses all of its subgroups.
 Right-click a group (or use the `···` button that appears on hover) to open its context menu.
 The menu header shows how many trees the group contains.
 Actions that affect trees apply to all trees of the group and its subgroups. On the `Root` group, they apply to all trees.
+While the list is [filtered](#filter-and-sort), the color actions only apply to the trees that are shown.
 
 | Action | Description |
 | --- | --- |
 | `Create new group` | Creates a subgroup inside this group. |
 | `Rename group` | Turns the group name into an input field. Not available for the `Root` group. |
 | `Move active tree here` | Moves the active tree, the selected trees, or the active group into this group. The label changes to `Move active trees here` or `Move active group here` accordingly. Only shown if something is active. |
-| `Delete group` | Asks whether to `Remove group including all children` or to `Remove group and keep children`. In the latter case, the group's trees and subgroups are moved up one level. |
+| `Delete group` | Asks whether to `Remove group including all children` or to `Remove group and keep children`. In the latter case, the group's trees and subgroups are moved up one level. Deleting a group also affects trees that are hidden by an active [filter](#filter-and-sort). The dialog shows how many there are. |
 | `Collapse all subgroups` / `Expand all subgroups` | Collapses or expands the whole group hierarchy below this group. Only shown if the group has subgroups. |
 | `Hide/Show all other trees` | Makes this group active and toggles the visibility of all trees outside of it. |
 | `Shuffle Tree Group Colors` | Assigns new random colors to all trees of the group. |
@@ -89,14 +91,14 @@ The toolbar at the top of the Skeleton tab is divided into groups of buttons:
 | `Delete Selected Trees` | Deletes the selected trees after a confirmation, or the active tree if only one is selected. If a group is active, you are asked whether to delete it. |
 | `Toggle Visibility of All Trees` | Hides or shows all trees (++1++). |
 | `Toggle Visibility of Inactive Trees` | Hides or shows all trees except the active one (++2++). |
-| `Select previous tree` / `Select next tree` | Activates the previous or next tree in the current sort order, regardless of groups. |
+| `Select previous tree` / `Select next tree` | Activates the previous or next tree in the current sort order, regardless of groups. Trees that are hidden by a [filter](#filter-and-sort) are skipped. |
+| `Filter and sort` (funnel icon) | Opens the [filter and sort settings](#filter-and-sort). While any are active, the button is highlighted and shows the number of active filters. Hover over it for a summary. |
 | `More actions` (menu icon at the right end) | Opens the menu described below. |
 
 The `More actions` menu contains:
 
 | Action | Description |
 | --- | --- |
-| `Sort` | Sorts the list `by name` or `by creation time`. |
 | `Shuffle All Tree Colors` | Assigns new random colors to all trees. |
 | `Download Visible Trees NML` | Downloads all visible trees as an [NML file](./import_export.md). |
 | `Download Visible Trees CSV` | Downloads all visible trees as a ZIP archive with `trees.csv`, `nodes.csv`, and `edges.csv`. |
@@ -108,10 +110,60 @@ The `More actions` menu contains:
 
 Click the magnifier icon or press ++ctrl+shift+f++ while the Skeleton tab is open to search for trees and groups by name.
 The search is case-insensitive and matches any part of the name.
+While the list is [filtered](#filter-and-sort), only the trees that are shown are searched.
 
 - Press ++enter++ or ++shift+enter++ to jump to the next or previous match. The matching tree becomes the active tree, and its parent groups are expanded.
 - Click `Select all matches (except groups)` to select all matching trees at once, e.g., to move them into a group via drag and drop or to delete them.
 - Press ++escape++ to close the search.
+
+## Filter and Sort
+
+Use the `Filter and sort` button (funnel icon) in the [toolbar](#toolbar) to find the relevant trees in a long list.
+Together with [tree metadata](#tree-metadata), you can answer questions such as "Which axons have a confidence above 0.7?".
+
+![The tree list, showing only axons with a confidence above 0.7, sorted by confidence](../images/trees_filter_sort.jpeg)
+
+**Sort by** orders the trees within each group by creation time (the default), tree ID, name, number of nodes, or a metadata property, in ascending or descending order.
+Groups are listed before the trees. They keep their own order, unless you sort by name, which sorts the groups by name, too.
+Trees without a value, e.g., without the selected metadata property, are listed last.
+Metadata properties of the type `Multi-Item Text` cannot be used for sorting.
+
+**Show only** limits the list to matching trees. A tree has to match all active filters.
+The buttons at the top are shortcuts for common filters:
+
+| Filter | Shows trees that … |
+| --- | --- |
+| `Visible` | are shown in the viewports, i.e., whose checkbox in the list is checked. |
+| `Agglomerate skeleton` | are agglomerate skeletons, e.g., from [proofreading](../proofreading/proofreading_tool.md). |
+| `Has metadata` | have at least one [metadata](#tree-metadata) property. |
+| `Not in a group` | are not part of any group. |
+
+Click `Add filter` for more specific filters. Each one consists of a field, a condition, and, for most conditions, a value:
+
+| Field | Conditions |
+| --- | --- |
+| Tree ID, Number of nodes | `=`, `≠`, `>`, `<`, `between` |
+| Name | `contains`, `is`, `is set` |
+| Creation time | `before`, `after`, `between` |
+| Group | `is` (includes the trees of all subgroups) |
+| Metadata: `Text` | `is`, `is not`, `contains`, `is set` |
+| Metadata: `Number` | `=`, `≠`, `>`, `<`, `between`, `is set` |
+| Metadata: Yes/No (e.g., imported from NML) | `is yes`, `is no`, `is set` |
+| Metadata: `Multi-Item Text` | `contains` (matches a whole item), `is set` |
+
+Upper and lower case are not distinguished.
+Filters on a metadata property only match trees that have this property, so `is not` and `≠` do not list trees without it.
+
+While the list is filtered:
+
+- The number of matching trees is shown above the list, and groups without any matching tree are hidden. This includes newly created groups, because they are still empty. A newly created tree is only listed if it matches the filters.
+- The checkboxes of groups, as well as actions on a selection, only affect the trees that are shown.
+- Some actions still take all trees into account: `Delete group`, `Hide/Show all other trees`, the toolbar buttons and shortcuts that toggle the visibility of all or all inactive trees, and the `More actions` menu.
+
+Filters only affect the list. To hide trees in the viewports, use their [visibility](#skeleton-tree-visibility).
+
+Click `Reset all` to remove all filters and restore the default order.
+The order is remembered for all your annotations, unless you sort by a metadata property. Filters and orders by metadata properties are kept until you reload the page.
 
 ## Details Panel
 
@@ -138,6 +190,7 @@ Select a single tree to edit its metadata in the [details panel](#details-panel)
 3. Enter the value.
 
 To remove a property, click the `×` button at the end of its row.
+You can [filter and sort](#filter-and-sort) the tree list by these properties.
 Metadata cannot be edited in read-only annotations.
 
 Tree metadata is included in [NML exports](./import_export.md) and restored when you import an NML file.

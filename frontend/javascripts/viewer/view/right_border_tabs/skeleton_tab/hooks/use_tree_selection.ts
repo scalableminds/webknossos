@@ -1,7 +1,8 @@
 import { App } from "antd";
 import { useWkSelector } from "libs/react_hooks";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
+import { enforceSkeletonTracing } from "viewer/model/accessors/skeletontracing_accessor";
 import {
   deselectActiveTreeGroupAction,
   setActiveTreeAction,
@@ -27,9 +28,18 @@ export function useTreeSelection(): TreeSelection {
   const dispatch = useDispatch();
   const { modal } = App.useApp();
   const activeTreeId = useWkSelector((state) => state.localSkeletonState.activeTreeId);
-  const [selectedTreeIds, setSelectedTreeIds] = useState<number[]>(
+  const trees = useWkSelector((state) => enforceSkeletonTracing(state.annotation).trees);
+  const [storedSelectedTreeIds, setSelectedTreeIds] = useState<number[]>(
     activeTreeId != null ? [activeTreeId] : [],
   );
+  // Deleted trees drop out of the selection, no matter how they were deleted (e.g., in the
+  // toolbar, via undo or by a collaborator).
+  const selectedTreeIds = useMemo(() => {
+    const existingTreeIds = storedSelectedTreeIds.filter((treeId) => trees.has(treeId));
+    return existingTreeIds.length === storedSelectedTreeIds.length
+      ? storedSelectedTreeIds
+      : existingTreeIds;
+  }, [storedSelectedTreeIds, trees]);
   // Multi-selecting dispatches deselectActiveTreeAction (the active tree becomes part
   // of the multi selection instead). That store change must not clear the selection
   // it just created, so the next active-tree sync is suppressed.

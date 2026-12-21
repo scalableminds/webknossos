@@ -384,7 +384,8 @@
     padding-top: 4px;
   }
 
-  // The skeleton toolbar is denser than antd's default (28px buttons with a gap of 2px).
+  // The skeleton toolbar is denser than antd's default (28px buttons with a gap of 2px). The "Filter and
+  // sort" button is as wide as its content.
   .skeleton-toolbar,
   .skeleton-toolbar-buttons,
   .skeleton-toolbar .ant-space {
@@ -392,12 +393,15 @@
   }
 
   .skeleton-toolbar .ant-btn {
-    width: 28px;
-    min-width: 28px;
     height: 28px;
 
-    &:not(:disabled) {
-      color: var(--sidebar-text);
+    &:not(.filter-sort-button) {
+      width: 28px;
+      min-width: 28px;
+
+      &:not(:disabled) {
+        color: var(--sidebar-text);
+      }
     }
   }
 }

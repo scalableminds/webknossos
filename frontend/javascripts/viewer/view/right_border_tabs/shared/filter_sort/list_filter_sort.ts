@@ -11,7 +11,7 @@ import {
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
 
 /*
- * The "Filter and sort" settings of a list, e.g., the segment list: how the items are ordered
+ * The "Filter and sort" settings of the segment list and the tree list: how the items are ordered
  * within their groups and which of them are shown. This module holds the pure logic (matching,
  * comparing, describing). What differs between the lists (the offered fields, how to read them
  * from an item, ...) is described by a FilterSortConfig. The hierarchy of each list applies the
@@ -19,8 +19,8 @@ import {
  */
 
 export type MetadataValueType = MetadataEntryValueType;
-// All fields and quick filters. Which of them a list offers is up to its config.
-export type BuiltInFieldId = "id" | "name" | "creationTime" | "groupId";
+// All fields and quick filters of both lists. Which of them a list offers is up to its config.
+export type BuiltInFieldId = "id" | "name" | "creationTime" | "nodeCount" | "groupId";
 
 export type ListField =
   | { readonly kind: "builtin"; readonly field: BuiltInFieldId }
@@ -60,7 +60,13 @@ export type ListFilterRow = {
   readonly valueTo: string | null;
 };
 
-export type QuickFilterId = "visible" | "meshLoaded" | "named" | "hasMetadata" | "notInGroup";
+export type QuickFilterId =
+  | "visible"
+  | "meshLoaded"
+  | "named"
+  | "agglomerate"
+  | "hasMetadata"
+  | "notInGroup";
 
 export type ListFilterSort = {
   readonly sort: ListSort;
@@ -123,6 +129,7 @@ const BUILT_IN_FIELD_INFOS: Record<BuiltInFieldId, { label: string; type: BuiltI
   id: { label: "ID", type: "integer" },
   name: { label: "Name", type: "text" },
   creationTime: { label: "Creation time", type: "time" },
+  nodeCount: { label: "Number of nodes", type: "integer" },
   groupId: { label: "Group", type: "group" },
 };
 
@@ -388,7 +395,7 @@ function compileBuiltInCondition(
   switch (type) {
     case "integer": {
       const isMatch = compileNumericComparison(operator, parseBigInt(value), parseBigInt(valueTo));
-      // Segment ids are bigints, but other integer fields may be numbers.
+      // Segment ids are bigints, but, e.g., tree ids are numbers.
       return isMatch == null ? null : (fieldValue) => isMatch(BigInt(fieldValue));
     }
     case "text": {

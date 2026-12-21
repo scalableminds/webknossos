@@ -13,6 +13,7 @@ import { type Saga, select, take } from "viewer/model/sagas/effect_generators";
 import { callWithAbortSignal } from "viewer/model/sagas/saga_helpers";
 import { SETTINGS_RETRY_OPTIONS } from "viewer/model/sagas/saving/save_saga_constants";
 import type { DatasetConfiguration, DatasetLayerConfiguration } from "viewer/store";
+import { getUserConfigurationToSave } from "viewer/view/right_border_tabs/skeleton_tab/tree_list_filter_sort";
 import { getViewerCapabilities } from "viewer/viewer_capabilities";
 import { mayEditAnnotation } from "../accessors/annotation_accessor";
 import { getMappingFromLayerNameToBaseDatasetLayerName } from "../accessors/dataset_accessor";
@@ -23,7 +24,9 @@ function* pushUserSettingsAsync(): Saga<void> {
   const activeUser = yield* select((state) => state.activeUser);
   if (activeUser == null) return;
   if (!getViewerCapabilities().shouldPersistSettings) return;
-  const userConfiguration = yield* select((state) => state.userConfiguration);
+  const userConfiguration = yield* select((state) =>
+    getUserConfigurationToSave(state.userConfiguration),
+  );
   const result = yield* call(
     updateUserConfiguration,
     userConfiguration,

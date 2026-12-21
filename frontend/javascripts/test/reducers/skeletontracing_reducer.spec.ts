@@ -48,7 +48,9 @@ import {
   TreeMap,
 } from "viewer/model/types/tree_types";
 import type { WebknossosState } from "viewer/store";
+import type { ListFilterSort } from "viewer/view/right_border_tabs/shared/filter_sort/list_filter_sort";
 import { MISSING_GROUP_ID } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
+import { DEFAULT_TREE_LIST_FILTER_SORT } from "viewer/view/right_border_tabs/skeleton_tab/tree_list_filter_sort";
 import { describe, expect, it } from "vitest";
 
 const initialState: WebknossosState = update(defaultState, {
@@ -1333,6 +1335,60 @@ describe("SkeletonTracing", () => {
     expect(newState).not.toBe(initialState);
 
     expect(newState.localSkeletonState.activeTreeId).toBe(4);
+  });
+
+  describe("selecting the next tree with the settings of the tree list", () => {
+    const withTreeList = ({ sort, ...filters }: Partial<ListFilterSort>) => {
+      // Sorted by creation time: 1, 2, 3. Sorted by name: 2, 1, 3.
+      const trees = new TreeMap(
+        ["b", "a", "c"].map((name, index) => {
+          const treeId = index + 1;
+          return [treeId, { ...initialTreeOne, treeId, name, timestamp: treeId * 100 }];
+        }),
+      );
+      return update(initialState, {
+        annotation: { skeleton: { trees: { $set: trees } } },
+        localSkeletonState: { activeTreeId: { $set: 1 } },
+        uiInformation: { treeListFilters: { $merge: filters } },
+        userConfiguration: { treeListSort: { $set: sort ?? DEFAULT_TREE_LIST_FILTER_SORT.sort } },
+      });
+    };
+    const getNextTreeId = (state: WebknossosState, forward: boolean = true) =>
+      SkeletonTracingReducer(state, selectNextTreeAction(forward)).localSkeletonState.activeTreeId;
+    const nameField = { kind: "builtin", field: "name" } as const;
+
+    it("follows the selected order", () => {
+      expect(getNextTreeId(withTreeList({}))).toBe(2);
+      expect(getNextTreeId(withTreeList({ sort: { field: nameField, direction: "asc" } }))).toBe(3);
+      const byNameDescending = withTreeList({ sort: { field: nameField, direction: "desc" } });
+      expect(getNextTreeId(byNameDescending)).toBe(2);
+      expect(getNextTreeId(byNameDescending, false)).toBe(3);
+    });
+
+    it("skips trees that are hidden by a filter", () => {
+      const makeFilter = (operator: "is" | "contains", value: string) =>
+        withTreeList({ filters: [{ id: 1, field: nameField, operator, value, valueTo: null }] });
+      // Only the active tree 1 is shown.
+      expect(getNextTreeId(makeFilter("is", "b"))).toBe(1);
+
+      // The active tree 1 is hidden, so the selection starts at the respective end of the list.
+      const withoutActiveTree = withTreeList({
+        filters: [
+          {
+            id: 1,
+            field: { kind: "builtin", field: "id" },
+            operator: "gt",
+            value: "1",
+            valueTo: null,
+          },
+        ],
+      });
+      expect(getNextTreeId(withoutActiveTree)).toBe(2);
+      expect(getNextTreeId(withoutActiveTree, false)).toBe(3);
+
+      const withoutMatches = makeFilter("contains", "does not exist");
+      expect(SkeletonTracingReducer(withoutMatches, selectNextTreeAction())).toBe(withoutMatches);
+    });
   });
 
   it("should shuffle the color of a specified tree", () => {

@@ -41,6 +41,8 @@ export const SEGMENT_LIST_CONFIG: FilterSortConfig<Segment> = {
         return segment.creationTime ?? null;
       case "groupId":
         return getSegmentGroupId(segment);
+      case "nodeCount":
+        return null;
     }
   },
   getMetadata: (segment) => segment.metadata,
@@ -58,6 +60,8 @@ export const SEGMENT_LIST_CONFIG: FilterSortConfig<Segment> = {
         return segment.metadata.length > 0;
       case "notInGroup":
         return getSegmentGroupId(segment) === MISSING_GROUP_ID;
+      case "agglomerate":
+        return false;
     }
   },
 };

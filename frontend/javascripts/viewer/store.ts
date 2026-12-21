@@ -69,7 +69,11 @@ import type { TreeGroup, TreeMap } from "./model/types/tree_types";
 import type { StartAiJobDrawerState } from "./view/ai_jobs/constants";
 import type { LandmarkPairInfo } from "./view/layer_registration/helpers/layer_registration_helpers";
 import type { LayerRegistrationViewState } from "./view/layer_registration/layer_registration_protocol";
-import type { ListFilterSort } from "./view/right_border_tabs/shared/filter_sort/list_filter_sort";
+import type {
+  ListFilterSort,
+  ListSort,
+} from "./view/right_border_tabs/shared/filter_sort/list_filter_sort";
+import type { TreeListFilters } from "./view/right_border_tabs/skeleton_tab/tree_list_filter_sort";
 
 export type UserBoundingBoxForServer = {
   boundingBox: BoundingBoxObject;
@@ -427,7 +431,8 @@ export type UserConfiguration = {
   readonly presetBrushSizes: BrushPresets | null;
   readonly rotateValue: number;
   readonly sortCommentsAsc: boolean;
-  readonly sortTreesByName: boolean;
+  // The order of the tree list. Only an order by a built-in field is saved on the server.
+  readonly treeListSort: ListSort;
   readonly sphericalCapRadius: number;
   readonly tdViewDisplayPlanes: TDViewDisplayMode;
   readonly tdViewDisplayDatasetBorders: boolean;
@@ -685,6 +690,9 @@ type UiInformation = {
   // The "Filter and sort" settings of the segment list, per segmentation layer. A layer
   // without an entry uses DEFAULT_SEGMENT_LIST_FILTER_SORT. Not persisted with the annotation.
   readonly segmentListFilterSortByLayer: Record<LayerNameAsKey, ListFilterSort>;
+  // The filters of the tree list. Its order is the user setting treeListSort. Read both with
+  // getTreeListFilterSort.
+  readonly treeListFilters: TreeListFilters;
   // The OS color scheme. Use getActiveTheme() for the theme that is actually in effect.
   readonly systemTheme: Theme;
   readonly isWkInitialized: boolean;

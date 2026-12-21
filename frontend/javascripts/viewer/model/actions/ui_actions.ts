@@ -8,6 +8,7 @@ import type {
 } from "viewer/store";
 import type { StartAiJobDrawerState } from "viewer/view/ai_jobs/constants";
 import type { ListFilterSort } from "viewer/view/right_border_tabs/shared/filter_sort/list_filter_sort";
+import type { TreeListFilters } from "viewer/view/right_border_tabs/skeleton_tab/tree_list_filter_sort";
 
 type SetDropzoneModalVisibilityAction = ReturnType<typeof setDropzoneModalVisibilityAction>;
 type SetVersionRestoreVisibilityAction = ReturnType<typeof setVersionRestoreVisibilityAction>;
@@ -16,6 +17,7 @@ type SetStoredLayoutsAction = ReturnType<typeof setStoredLayoutsAction>;
 type SetBorderOpenStatusAction = ReturnType<typeof setBorderOpenStatusAction>;
 type SetSegmentStatisticsScopeAction = ReturnType<typeof setSegmentStatisticsScopeAction>;
 type SetSegmentListFilterSortAction = ReturnType<typeof setSegmentListFilterSortAction>;
+type SetTreeListFiltersAction = ReturnType<typeof setTreeListFiltersAction>;
 type SetImportingMeshStateAction = ReturnType<typeof setImportingMeshStateAction>;
 type SetIsInAnnotationViewAction = ReturnType<typeof setIsInAnnotationViewAction>;
 type SetHasOrganizationsAction = ReturnType<typeof setHasOrganizationsAction>;
@@ -65,6 +67,7 @@ export type UiAction =
   | SetBorderOpenStatusAction
   | SetSegmentStatisticsScopeAction
   | SetSegmentListFilterSortAction
+  | SetTreeListFiltersAction
   | SetStoredLayoutsAction
   | SetIsInAnnotationViewAction
   | SetHasOrganizationsAction
@@ -132,6 +135,11 @@ export const setSegmentListFilterSortAction = (layerName: string, filterSort: Li
     type: "SET_SEGMENT_LIST_FILTER_SORT",
     layerName,
     filterSort,
+  }) as const;
+export const setTreeListFiltersAction = (filters: TreeListFilters) =>
+  ({
+    type: "SET_TREE_LIST_FILTERS",
+    filters,
   }) as const;
 const setImportingMeshStateAction = (isImporting: boolean) =>
   ({

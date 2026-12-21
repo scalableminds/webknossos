@@ -94,8 +94,23 @@ export const userSettings = {
   sortCommentsAsc: {
     type: "boolean",
   },
-  sortTreesByName: {
-    type: "boolean",
+  // The order of the tree list. Only an order by a built-in field is saved.
+  treeListSort: {
+    type: "object",
+    properties: {
+      field: {
+        type: "object",
+        properties: {
+          kind: { enum: ["builtin"] },
+          field: { enum: ["id", "name", "creationTime", "nodeCount"] },
+        },
+        required: ["kind", "field"],
+        additionalProperties: false,
+      },
+      direction: { enum: ["asc", "desc"] },
+    },
+    required: ["field", "direction"],
+    additionalProperties: false,
   },
   sphericalCapRadius: {
     type: "number",

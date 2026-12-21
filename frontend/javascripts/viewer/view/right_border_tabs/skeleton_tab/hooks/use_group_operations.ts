@@ -1,6 +1,7 @@
 import { ExclamationCircleOutlined } from "@ant-design/icons";
 import { App } from "antd";
 import { useWkSelector } from "libs/react_hooks";
+import Toast from "libs/toast";
 import type { ModalApi } from "libs/with_modal_hoc";
 import cloneDeep from "lodash-es/cloneDeep";
 import messages from "messages";
@@ -64,7 +65,16 @@ export type GroupOperations = {
   moveGroupToGroup: (groupId: number, targetGroupId: number) => void;
 };
 
-export function useGroupOperations(deselectAllTrees: () => void): GroupOperations {
+/*
+ * isFiltered: whether a filter of the tree list is active (see SkeletonHierarchy.isFiltered).
+ */
+export function useGroupOperations({
+  deselectAllTrees,
+  isFiltered,
+}: {
+  deselectAllTrees: () => void;
+  isFiltered: boolean;
+}): GroupOperations {
   const dispatch = useDispatch();
   const { modal } = App.useApp();
   const trees = useWkSelector((state) => enforceSkeletonTracing(state.annotation).trees);
@@ -84,8 +94,14 @@ export function useGroupOperations(deselectAllTrees: () => void): GroupOperation
       dispatch(setTreeGroupsAction(newTreeGroups));
       deselectAllTrees();
       dispatch(setActiveTreeGroupAction(newGroupId));
+      if (isFiltered) {
+        // A new group is empty, and the filter hides groups without matching trees.
+        Toast.info(
+          "The new group was created, but it isn't shown while the tree list is filtered.",
+        );
+      }
     },
-    [dispatch, treeGroups, deselectAllTrees],
+    [dispatch, treeGroups, deselectAllTrees, isFiltered],
   );
 
   const deleteGroup = useCallback(

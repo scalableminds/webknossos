@@ -1,12 +1,17 @@
 import type { BasicDataNode } from "antd/es/tree";
-import orderBy from "lodash-es/orderBy";
 import type { Tree, TreeGroup, TreeMap } from "viewer/model/types/tree_types";
 import {
   createGroupToTreesMap,
+  getGroupByIdWithSubgroups,
   MISSING_GROUP_ID,
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
-
-export type TreeSortBy = "name" | "timestamp";
+import {
+  compareSortValues,
+  compileFilter,
+  compileSorter,
+  type ListFilterSort,
+} from "../shared/filter_sort/list_filter_sort";
+import { DEFAULT_TREE_LIST_FILTER_SORT, TREE_LIST_CONFIG } from "./tree_list_filter_sort";
 
 /*
  * The skeleton hierarchy is modeled as a discriminated union that antd's <Tree />
@@ -33,7 +38,8 @@ export type GroupUiNode = BasicDataNode & {
   children: SkeletonUiNode[];
   // Whether any tree exists in this group or one of its descendants.
   containsTrees: boolean;
-  // How many trees this group contains, including those of its subgroups.
+  // How many trees this group contains, including those of its subgroups. While a filter is
+  // active, only the matching trees are counted.
   treeCount: number;
   // See the comment on TreeUiNode.title.
   title: string;
@@ -71,23 +77,84 @@ export type SkeletonHierarchy = {
   expandedKeys: string[];
   groupNodesById: Map<number, GroupUiNode>;
   nodesByKey: Map<string, SkeletonUiNode>;
+  // Whether a filter of the "Filter and sort" settings is active.
+  isFiltered: boolean;
+  // The number of trees that match the active filter (all trees without a filter) and the
+  // number of all trees.
+  matchingTreeCount: number;
+  totalTreeCount: number;
 };
 
-// Groups are sorted by name (or kept before trees when sorting by timestamp),
-// trees are sorted by the user-selected sort property.
-function getSortValue(node: SkeletonUiNode, sortBy: TreeSortBy): string | number {
-  if (node.type === "tree") {
-    return node.tree[sortBy];
-  }
-  return sortBy === "name" ? node.group.name : 0;
+// E.g., "12 of 340 trees".
+export function formatMatchingTreeCount(hierarchy: SkeletonHierarchy): string {
+  return `${hierarchy.matchingTreeCount} of ${hierarchy.totalTreeCount} trees`;
 }
 
+// All trees of the given group and its subgroups, as built (i.e., only the trees that match
+// the active filter).
+export function getShownTreesInGroup(groupNode: GroupUiNode): Tree[] {
+  return groupNode.children.flatMap((child) =>
+    child.type === "tree" ? [child.tree] : getShownTreesInGroup(child),
+  );
+}
+
+// The number of trees in the group and its subgroups that the active filter hides.
+export function getHiddenTreeCount(
+  hierarchy: SkeletonHierarchy,
+  trees: TreeMap,
+  treeGroups: TreeGroup[],
+  groupId: number,
+): number {
+  if (!hierarchy.isFiltered) return 0;
+  const groupToTreesMap = createGroupToTreesMap(trees);
+  const totalTreeCount = getGroupByIdWithSubgroups(treeGroups, groupId).reduce(
+    (sum, id) => sum + (groupToTreesMap[id]?.length ?? 0),
+    0,
+  );
+  return totalTreeCount - (hierarchy.groupNodesById.get(groupId)?.treeCount ?? 0);
+}
+
+/*
+ * Restricts the selected trees to the ones that the active filter shows, so that actions on the
+ * selection (deleting, moving) never affect trees that the user can't see. Returns the given
+ * array itself if nothing is hidden.
+ */
+export function restrictToShownTrees(treeIds: number[], hierarchy: SkeletonHierarchy): number[] {
+  if (!hierarchy.isFiltered) return treeIds;
+  const shownTreeIds = treeIds.filter((id) => hierarchy.nodesByKey.has(getTreeUiNodeKey(id)));
+  return shownTreeIds.length === treeIds.length ? treeIds : shownTreeIds;
+}
+
+// Like restrictToShownTrees, but for the active group. Returns null if the filter hides the group.
+export function restrictToShownGroup(
+  groupId: number | null | undefined,
+  hierarchy: SkeletonHierarchy,
+): number | null {
+  if (groupId == null) return null;
+  if (!hierarchy.isFiltered) return groupId;
+  return hierarchy.groupNodesById.has(groupId) ? groupId : null;
+}
+
+// Groups are kept in their own order, unless the trees are sorted by name.
+function sortGroups(groups: readonly TreeGroup[], { sort }: ListFilterSort): readonly TreeGroup[] {
+  if (sort.field.kind !== "builtin" || sort.field.field !== "name") return groups;
+  const sign = sort.direction === "asc" ? 1 : -1;
+  return groups.toSorted((a, b) => sign * compareSortValues(a.name ?? "", b.name ?? ""));
+}
+
+/*
+ * Builds the hierarchy for the tree list. The given "Filter and sort" settings decide the order of
+ * the trees within each group and which trees are shown. While a filter is active, groups without
+ * any matching tree are left out. Subgroups always appear before the trees of a group.
+ */
 export function buildSkeletonHierarchy(
   trees: TreeMap,
   treeGroups: TreeGroup[],
-  sortBy: TreeSortBy,
+  filterSort: ListFilterSort = DEFAULT_TREE_LIST_FILTER_SORT,
 ): SkeletonHierarchy {
   const groupToTreesMap = createGroupToTreesMap(trees);
+  const matchesFilter = compileFilter(filterSort, TREE_LIST_CONFIG, { groups: treeGroups });
+  const sortTrees = compileSorter(filterSort.sort, TREE_LIST_CONFIG);
   const groupNodesById = new Map<number, GroupUiNode>();
   const nodesByKey = new Map<string, SkeletonUiNode>();
   const checkedKeySet = new Set<string>();
@@ -108,14 +175,19 @@ export function buildSkeletonHierarchy(
     return node;
   };
 
-  const buildGroupNode = (group: TreeGroup): GroupUiNode => {
-    const childGroupNodes = group.children.map(buildGroupNode);
-    const treeNodes = (groupToTreesMap[group.groupId] ?? []).map(buildTreeNode);
-    const children = orderBy(
-      [...childGroupNodes, ...treeNodes],
-      [(node) => getSortValue(node, sortBy)],
-      ["asc"],
+  // Returns null for a group that is hidden by the active filter.
+  const buildGroupNode = (group: TreeGroup): GroupUiNode | null => {
+    const childGroupNodes = sortGroups(group.children, filterSort).flatMap(
+      (childGroup) => buildGroupNode(childGroup) ?? [],
     );
+    const groupTrees = groupToTreesMap[group.groupId] ?? [];
+    const treeNodes = sortTrees(
+      matchesFilter != null ? groupTrees.filter(matchesFilter) : groupTrees,
+    ).map(buildTreeNode);
+    const children = [...childGroupNodes, ...treeNodes];
+    if (matchesFilter != null && children.length === 0 && group.groupId !== MISSING_GROUP_ID) {
+      return null;
+    }
 
     const node: GroupUiNode = {
       type: "group",
@@ -157,7 +229,8 @@ export function buildSkeletonHierarchy(
     children: treeGroups,
     isExpanded: true,
   };
-  const rootNode = buildGroupNode(rootGroup);
+  // The root group is never hidden.
+  const rootNode = buildGroupNode(rootGroup) as GroupUiNode;
 
   const flatNodes: SkeletonUiNode[] = [];
   const collectDepthFirst = (node: SkeletonUiNode) => {
@@ -175,5 +248,8 @@ export function buildSkeletonHierarchy(
     expandedKeys,
     groupNodesById,
     nodesByKey,
+    isFiltered: matchesFilter != null,
+    matchingTreeCount: rootNode.treeCount,
+    totalTreeCount: trees.size(),
   };
 }

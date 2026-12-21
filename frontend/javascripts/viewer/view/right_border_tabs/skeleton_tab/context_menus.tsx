@@ -20,7 +20,7 @@ import cloneDeep from "lodash-es/cloneDeep";
 import { useCallback } from "react";
 import { useDispatch } from "react-redux";
 import { batchActions } from "redux-batched-actions";
-import { TreeTypeEnum, type Vector3 } from "viewer/constants";
+import { TreeTypeEnum } from "viewer/constants";
 import {
   isConcurrentCollaborationMode,
   mayEditAnnotation,
@@ -42,7 +42,6 @@ import {
 } from "viewer/model/actions/skeletontracing_actions";
 import { TreeMap } from "viewer/model/types/tree_types";
 import {
-  createGroupToTreesMap,
   getExpandedGroups,
   getGroupByIdWithSubgroups,
   MISSING_GROUP_ID,
@@ -50,7 +49,11 @@ import {
 import {
   type GroupUiNode,
   getGroupUiNodeKey,
+  getShownTreesInGroup,
   getTreeUiNodeKey,
+  restrictToShownGroup,
+  restrictToShownTrees,
+  type SkeletonHierarchy,
   type TreeUiNode,
 } from "./hierarchy";
 import type { GroupOperations } from "./hooks/use_group_operations";
@@ -62,7 +65,7 @@ export type GroupContextMenuBuilder = (node: GroupUiNode) => MenuProps;
 
 // Wraps multiple actions into a single dispatchable batch so that they end up as one
 // undo step. `batchName` groups the batch for the undo history.
-function batchTreeActions(actions: Action[], batchName: string): Action {
+export function batchTreeActions(actions: Action[], batchName: string): Action {
   return batchActions(actions, batchName) as unknown as Action;
 }
 
@@ -210,6 +213,7 @@ export function useTreeContextMenuBuilder(
 }
 
 export function useGroupContextMenuBuilder(
+  hierarchy: SkeletonHierarchy,
   selection: TreeSelection,
   groupOperations: GroupOperations,
   hideContextMenu: () => void,
@@ -218,33 +222,27 @@ export function useGroupContextMenuBuilder(
   const dispatch = useDispatch();
   const allowUpdate = useWkSelector(mayEditAnnotation);
   const isConcurrentCollabMode = useWkSelector(isConcurrentCollaborationMode);
-  const trees = useWkSelector((state) => enforceSkeletonTracing(state.annotation).trees);
   const treeGroups = useWkSelector((state) => enforceSkeletonTracing(state.annotation).treeGroups);
-  const activeTreeId = useWkSelector((state) => state.localSkeletonState.activeTreeId);
-  const activeGroupId = useWkSelector((state) => state.localSkeletonState.activeGroupId);
-
-  const setColorOfAllTrees = useCallback(
-    (color: Vector3) => {
-      const setColorActions = trees
-        .values()
-        .map((tree) => setTreeColorAction(tree.treeId, color))
-        .toArray();
-      dispatch(batchTreeActions(setColorActions, "SET_TREE_COLOR"));
-    },
-    [dispatch, trees],
+  const unrestrictedActiveTreeId = useWkSelector((state) => state.localSkeletonState.activeTreeId);
+  // Like the selection, the active tree or group must not be moved while the filter hides it.
+  const activeTreeId =
+    unrestrictedActiveTreeId != null
+      ? (restrictToShownTrees([unrestrictedActiveTreeId], hierarchy)[0] ?? null)
+      : null;
+  const activeGroupId = restrictToShownGroup(
+    useWkSelector((state) => state.localSkeletonState.activeGroupId),
+    hierarchy,
   );
 
-  // Dispatches one action per tree in the group and all its subgroups, batched into a
-  // single undo step.
+  // Dispatches one action per tree in the group and all its subgroups, batched into a single undo
+  // step. While a filter is active, only the shown trees are affected, like the group's checkbox
+  // and count.
   const dispatchForGroupTrees = useCallback(
-    (groupId: number, makeAction: (treeId: number) => Action, batchName: string) => {
-      const groupToTreesMap = createGroupToTreesMap(trees);
-      const actions = getGroupByIdWithSubgroups(treeGroups, groupId).flatMap((subGroupId) =>
-        (groupToTreesMap[subGroupId] ?? []).map((tree) => makeAction(tree.treeId)),
-      );
+    (groupNode: GroupUiNode, makeAction: (treeId: number) => Action, batchName: string) => {
+      const actions = getShownTreesInGroup(groupNode).map((tree) => makeAction(tree.treeId));
       dispatch(batchTreeActions(actions, batchName));
     },
-    [dispatch, trees, treeGroups],
+    [dispatch],
   );
 
   const setExpansionOfSubgroups = useCallback(
@@ -387,10 +385,10 @@ export function useGroupContextMenuBuilder(
           {
             key: "shuffleTreeGroupColors",
             onClick: () => {
-              if (groupId === MISSING_GROUP_ID) {
+              if (groupId === MISSING_GROUP_ID && !hierarchy.isFiltered) {
                 dispatch(shuffleAllTreeColorsAction());
               } else {
-                dispatchForGroupTrees(groupId, shuffleTreeColorAction, "SHUFFLE_TREE_COLOR");
+                dispatchForGroupTrees(node, shuffleTreeColorAction, "SHUFFLE_TREE_COLOR");
               }
             },
             icon: <Icon component={InvertIcon} />,
@@ -405,17 +403,13 @@ export function useGroupContextMenuBuilder(
                 key={`changeTreeGroupColor-${groupId}`}
                 title="Change Tree Group Color"
                 isDisabled={isEditingDisabled}
-                onSetColor={(color) => {
-                  if (groupId === MISSING_GROUP_ID) {
-                    setColorOfAllTrees(color);
-                  } else {
-                    dispatchForGroupTrees(
-                      groupId,
-                      (treeId) => setTreeColorAction(treeId, color),
-                      "SET_TREE_COLOR",
-                    );
-                  }
-                }}
+                onSetColor={(color) =>
+                  dispatchForGroupTrees(
+                    node,
+                    (treeId) => setTreeColorAction(treeId, color),
+                    "SET_TREE_COLOR",
+                  )
+                }
                 rgb={[0.5, 0.5, 0.5]}
               />
             ),
@@ -432,8 +426,8 @@ export function useGroupContextMenuBuilder(
       activeGroupId,
       groupOperations,
       hideContextMenu,
-      setColorOfAllTrees,
       dispatchForGroupTrees,
+      hierarchy.isFiltered,
       setExpansionOfSubgroups,
       startRenaming,
     ],

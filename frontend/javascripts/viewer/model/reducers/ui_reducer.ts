@@ -84,6 +84,12 @@ function UiReducer(state: WebknossosState, action: Action): WebknossosState {
       });
     }
 
+    case "SET_TREE_LIST_FILTERS": {
+      return updateKey(state, "uiInformation", {
+        treeListFilters: action.filters,
+      });
+    }
+
     case "SET_SYSTEM_THEME": {
       return updateKey(state, "uiInformation", {
         systemTheme: action.systemTheme,

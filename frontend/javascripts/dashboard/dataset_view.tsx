@@ -29,12 +29,13 @@ import FastTooltip from "components/fast_tooltip";
 import FormattedDate from "components/formatted_date";
 import { PricingEnforcedButton } from "components/pricing_enforcers";
 import DatasetTable from "dashboard/advanced_dataset/dataset_table";
+import { DashboardToolbar } from "dashboard/dashboard_tabs";
 import dayjs from "dayjs";
 import features from "features";
 import { useWkSelector } from "libs/react_hooks";
 import { isPrimaryPointerFine, isUserAdminOrDatasetManager, isUserTeamManager } from "libs/utils";
 import type React from "react";
-import { Fragment, useContext, useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
   type APIDatasetCompact,
@@ -45,9 +46,7 @@ import {
 } from "types/api_types";
 import { Unicode } from "viewer/constants";
 import { CategorizationSearch } from "viewer/view/components/categorization_label";
-import { RenderToPortal } from "viewer/view/layouting/portal_utils";
 import { FolderBreadcrumb } from "./advanced_dataset/folder_breadcrumb";
-import { ActiveTabContext, RenderingTabContext } from "./dashboard_contexts";
 import {
   type DatasetCollectionContextValue,
   LOCAL_STORAGE_FILTER_TAGS_KEY,
@@ -111,9 +110,6 @@ function DatasetView({
   });
   const { data: folder } = useFolderQuery(context.activeFolderId);
 
-  const activeTab = useContext(ActiveTabContext);
-  const renderingTab = useContext(RenderingTabContext);
-
   function addTagToSearch(tag: string) {
     if (!searchTags.includes(tag)) {
       setSearchTags([...searchTags, tag]);
@@ -124,12 +120,6 @@ function DatasetView({
     setSearchQuery(null);
     setSearchTags([]);
     setDatasetFilteringMode("onlyShowReported");
-  }
-
-  function handleSearch(event: React.SyntheticEvent<HTMLInputElement>) {
-    // @ts-expect-error ts-migrate(2339) FIXME: Property 'value' does not exist on type 'EventTarg... Remove this comment to see the full error message
-    const value = event.target.value;
-    setSearchQuery(value);
   }
 
   function renderTable(
@@ -166,8 +156,7 @@ function DatasetView({
       style={{
         width: 200,
       }}
-      onPressEnter={handleSearch}
-      onChange={handleSearch}
+      onChange={(event) => setSearchQuery(event.target.value)}
       value={searchQuery || ""}
     />
   );
@@ -218,9 +207,7 @@ function DatasetView({
 
   return (
     <div>
-      <RenderToPortal portalId="dashboard-TabBarExtraContent">
-        {activeTab === renderingTab ? adminHeader : null}
-      </RenderToPortal>
+      <DashboardToolbar>{adminHeader}</DashboardToolbar>
       {searchQuery && (
         <GlobalSearchHeader searchQuery={searchQuery} isEmpty={isEmpty} context={context} />
       )}

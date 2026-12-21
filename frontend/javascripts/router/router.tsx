@@ -61,7 +61,6 @@ import {
   AnnotationsRouteWrapper,
   CreateAnnotationRouteWrapper,
   DashboardRouteRootWrapper,
-  DashboardRouteWrapper,
   DatasetSettingsRouteWrapper,
   OnboardingRouteWrapper,
   RootRouteWrapper,
@@ -71,7 +70,6 @@ import {
   TracingViewModeLegacyWrapper,
   TracingViewModeRouteWrapper,
   TracingViewRouteWrapper,
-  UserDetailsRouteWrapper,
 } from "./route_wrappers";
 
 // Both layer registration pages come from the same chunk (see layer_registration_entry.ts).
@@ -113,15 +111,19 @@ const routes: RouteObject[] = [
         path: "/dashboard/:tab",
         element: (
           <SecuredRoute>
-            <DashboardRouteWrapper />
+            <DashboardView />
           </SecuredRoute>
         ),
       },
       {
         path: "/dashboard/datasets/:folderIdWithName",
+        // The key remounts the dashboard when entering or leaving a folder URL. The dataset state
+        // reads the folder from the URL only once, so Back to a folder URL would otherwise keep
+        // showing the previous folder, and a still-mounted datasets tab could rewrite the URL of
+        // another tab once its folder loads.
         element: (
-          <SecuredRoute>
-            <DashboardView userId={null} isAdminView={false} initialTabKey={"datasets"} />
+          <SecuredRoute key="dashboard-folder">
+            <DashboardView />
           </SecuredRoute>
         ),
       },
@@ -130,7 +132,7 @@ const routes: RouteObject[] = [
         path: "/users/:userId/details",
         element: (
           <SecuredRoute requiresAdminOrManagerRole>
-            <UserDetailsRouteWrapper />
+            <DashboardView />
           </SecuredRoute>
         ),
       },

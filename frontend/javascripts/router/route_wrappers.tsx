@@ -7,7 +7,7 @@ import { createExplorational, getShortLink } from "admin/rest_api";
 import { Typography } from "antd";
 import BrainSpinner from "components/brain_spinner";
 import AsyncRedirect from "components/redirect";
-import DashboardView, { urlTokenToTabKeyMap } from "dashboard/dashboard_view";
+import DashboardView from "dashboard/dashboard_view";
 import { DatasetSettingsProvider } from "dashboard/dataset/dataset_settings_provider";
 import DatasetSettingsView from "dashboard/dataset/dataset_settings_view";
 import features from "features";
@@ -46,7 +46,7 @@ export function RootRouteWrapper() {
   }
 
   if (isAuthenticated) {
-    return <DashboardView userId={null} isAdminView={false} initialTabKey={null} />;
+    return <DashboardView />;
   }
 
   return <Navigate to="/auth/login" />;
@@ -66,22 +66,9 @@ export function DashboardRouteRootWrapper() {
   }, [activeUser]);
 
   if (activeUser) {
-    return <DashboardView userId={null} isAdminView={false} initialTabKey={null} />;
+    return <DashboardView />;
   }
   return null;
-}
-
-export function DashboardRouteWrapper() {
-  const { tab } = useParams();
-  const initialTabKey =
-    // @ts-expect-error If tab does not exist in urlTokenToTabKeyMap, initialTabKey is still valid (i.e., undefined)
-    tab ? urlTokenToTabKeyMap[tab] : null;
-  return <DashboardView userId={null} isAdminView={false} initialTabKey={initialTabKey} />;
-}
-
-export function UserDetailsRouteWrapper() {
-  const { userId } = useParams();
-  return <DashboardView userId={userId} isAdminView={userId !== null} initialTabKey={null} />;
 }
 
 export function AnnotationsRouteWrapper() {

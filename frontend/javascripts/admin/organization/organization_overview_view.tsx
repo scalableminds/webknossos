@@ -21,7 +21,8 @@ export function OrganizationOverviewView() {
   // Cached data is shown right away, so only spin while there is none yet.
   const { data: users = [], isLoading: isLoadingUsers } = useOrganizationUsers();
   const { data: pricingPlanStatus, isLoading: isLoadingPlanStatus } = useQueryWithErrorHandling(
-    { queryKey: ["pricingPlanStatus"], queryFn: getPricingPlanStatus },
+    // Not persisted, like on the dashboard, which shares this query.
+    { queryKey: ["pricingPlanStatus"], queryFn: getPricingPlanStatus, meta: { persist: false } },
     "Could not load pricing plan status.",
   );
 

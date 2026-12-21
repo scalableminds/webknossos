@@ -139,7 +139,6 @@ function DashboardTaskListView({ userId, isAdminView }: Props) {
       <TaskListTopBar
         confirmGetNewTask={confirmGetNewTask}
         isAdminView={isAdminView}
-        userId={userId}
         toggleShowFinished={toggleShowFinished}
         showFinishedTasks={showFinishedTasks}
       />

@@ -1,12 +1,10 @@
 import { UploadOutlined } from "@ant-design/icons";
 import { Button, Input, Space } from "antd";
 import type { SearchProps } from "antd/es/input";
+import { DashboardToolbar } from "dashboard/dashboard_tabs";
 import { isPrimaryPointerFine } from "libs/utils";
-import { useContext } from "react";
 import { useDispatch } from "react-redux";
 import { setDropzoneModalVisibilityAction } from "viewer/model/actions/ui_actions";
-import { RenderToPortal } from "viewer/view/layouting/portal_utils";
-import { ActiveTabContext, RenderingTabContext } from "./dashboard_contexts";
 
 const { Search } = Input;
 
@@ -26,8 +24,6 @@ export function DashboardTopBar({
   archiveAll: () => void;
 }) {
   const dispatch = useDispatch();
-  const activeTab = useContext(ActiveTabContext);
-  const renderingTab = useContext(RenderingTabContext);
 
   const search = (
     <Search
@@ -57,9 +53,5 @@ export function DashboardTopBar({
     </Space>
   );
 
-  return (
-    <RenderToPortal portalId="dashboard-TabBarExtraContent">
-      {activeTab === renderingTab ? content : null}
-    </RenderToPortal>
-  );
+  return <DashboardToolbar>{content}</DashboardToolbar>;
 }

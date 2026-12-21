@@ -1,7 +1,6 @@
 import type { PricingPlanEnum } from "admin/organization/pricing_plan_utils";
 import Request from "libs/request";
 import { location } from "libs/window";
-import memoize from "lodash-es/memoize";
 import type {
   APICreditTransaction,
   APIOrganization,
@@ -227,8 +226,6 @@ export async function sendUpgradeRequestEmail(upgradeRequest: UpgradeRequest): P
 export async function getPricingPlanStatus(): Promise<APIPricingPlanStatus> {
   return Request.receiveJSON("/api/pricing/status");
 }
-
-export const cachedGetPricingPlanStatus = memoize(getPricingPlanStatus);
 
 export async function getPricingPlanUpdates(): Promise<APIOrganizationPricingPlanUpdate[]> {
   return Request.receiveJSON("/api/pricing/planUpdates");

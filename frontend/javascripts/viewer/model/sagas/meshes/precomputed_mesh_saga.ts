@@ -38,6 +38,7 @@ import {
   getEditableMappingForVolumeTracingId,
   getTracingForSegmentationLayer,
   hasEditableMapping,
+  isMeshFileOfCaveMapping,
   isTracingLayerWithoutFallback,
 } from "viewer/model/accessors/volumetracing_accessor";
 import type { Action } from "viewer/model/actions/actions";
@@ -57,6 +58,8 @@ import { select } from "viewer/model/sagas/effect_generators";
 import Store from "viewer/store";
 import { getBaseSegmentationName } from "viewer/view/right_border_tabs/segments_tab/segments_view_helper";
 import { ensureSceneControllerInitialized, ensureWkInitialized } from "../ready_sagas";
+import { rememberChunksOfShownCaveMesh } from "../volume/proofreading/cave_mesh_reload_saga";
+import { isRetiredCaveAgglomerate } from "../volume/proofreading/cave_retired_agglomerates";
 import { getMeshExtraInfo } from "./ad_hoc_mesh_saga";
 import { acquireMeshWorker, releaseMeshWorker } from "./common_mesh_saga";
 import { GlobalMeshChunkProvider } from "./mesh_chunk_provider";
@@ -221,6 +224,9 @@ function* loadPrecomputedMeshForSegmentId(
   isVisible: boolean | undefined,
 ): Saga<void> {
   const layerName = segmentationLayer.name;
+  if (isRetiredCaveAgglomerate(layerName, segmentId)) {
+    return;
+  }
   const annotationVersion = yield* select((state) => state.annotation.version);
   const mappingName = yield* call(getMappingName, segmentationLayer);
   yield* put(
@@ -260,9 +266,13 @@ function* loadPrecomputedMeshForSegmentId(
 
   // Only proofreading changes agglomerates and thus requires reloading their meshes. Other meshes
   // are rarely reloaded, so caching their chunks would only cost memory. Meshes loaded before the
-  // first proofreading action, which creates the editable mapping, are not cached either.
+  // first proofreading action, which creates the editable mapping, are not cached either. A CAVE
+  // graph is proofread without an editable mapping, and its meshes are reloaded after every edit
+  // (by anyone), while CAVE builds the meshes of the new pieces.
   const shouldUseMeshChunkCache = yield* select(
-    (state) => getEditableMappingForVolumeTracingId(state, segmentationLayer.tracingId) != null,
+    (state) =>
+      getEditableMappingForVolumeTracingId(state, segmentationLayer.tracingId) != null ||
+      isMeshFileOfCaveMapping(state, layerName, meshFile),
   );
 
   // Limit the number of segments that are meshed at the same time. This way,
@@ -373,6 +383,9 @@ function* _getChunkLoadingDescriptors(
   }
 
   const tracingStoreUrl = yield* select((state) => state.annotation.tracingStore.url);
+  const isCaveMeshFile = yield* select((state) =>
+    isMeshFileOfCaveMapping(state, segmentationLayer.name, meshFile),
+  );
   const segmentInfo = yield* call(
     listMeshChunks,
     {
@@ -394,6 +407,10 @@ function* _getChunkLoadingDescriptors(
     },
     shouldUseMeshChunkCache,
   );
+  if (isCaveMeshFile) {
+    // CAVE may still be building this mesh, see reloadMeshWhileCaveBuildsIt.
+    rememberChunksOfShownCaveMesh(segmentationLayer.name, segmentId, segmentInfo);
+  }
   segmentInfo.lods.forEach((meshLodInfo, lodIndex) => {
     availableChunksMap[lodIndex] = meshLodInfo?.chunks;
     loadingOrder.push(lodIndex);

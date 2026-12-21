@@ -10,6 +10,8 @@ export type Preparation = {
   activeMapping: ActiveMappingInfo;
   volumeTracing: VolumeTracing & { mappingName: string };
   annotationVersion: number;
+  // The mapping is a CAVE graph: merges and splits are sent to the graph instead of the save queue.
+  isCaveMapping: boolean;
 };
 
 export type IdInfo = { agglomerateId: bigint; unmappedId: bigint; position: Vector3 };

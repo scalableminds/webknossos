@@ -52,6 +52,7 @@ import { Model } from "viewer/singletons";
 import Store, { type StoreDataset, type VolumeTracing } from "viewer/store";
 import { getAdditionalCoordinatesAsString } from "../../accessors/flycam_accessor";
 import { ensureSceneControllerInitialized, ensureWkInitialized } from "../ready_sagas";
+import { isRetiredCaveAgglomerate } from "../volume/proofreading/cave_retired_agglomerates";
 import { acquireMeshWorker, releaseMeshWorker } from "./common_mesh_saga";
 
 // A failed mesh chunk request is attempted five times in total. The waiting time before
@@ -263,6 +264,10 @@ function* loadAdHocMesh(
   }
 
   yield* call([Model, Model.ensureSavedState]);
+  // An edit of a CAVE graph may have retired the agglomerate while the load waited.
+  if (isRetiredCaveAgglomerate(layer.name, segmentId)) {
+    return;
+  }
 
   const meshExtraInfo = yield* call(getMeshExtraInfo, layer.name, maybeExtraInfo);
 

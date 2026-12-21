@@ -28,6 +28,7 @@ import {
   getCreationTimestamp,
   isConcurrentCollaborationMode,
 } from "viewer/model/accessors/annotation_accessor";
+import { isCaveMappingOfVolumeTracing } from "viewer/model/accessors/volumetracing_accessor";
 import { setIsUpdatingAnnotationCurrentlyAllowedAction } from "viewer/model/actions/annotation_actions";
 import {
   pushSaveQueueTransactionIsolated,
@@ -111,6 +112,14 @@ async function handleRestoreVersion(
   version: number,
 ) {
   if (props.initialAllowUpdate) {
+    const state = Store.getState();
+    if (state.annotation.volumes.some((volume) => isCaveMappingOfVolumeTracing(state, volume))) {
+      // Edits of a CAVE graph go to CAVE directly and are not part of the annotation's history.
+      Toast.warning(
+        "Older versions can't be restored, because a volume layer uses a CAVE graph. Its edits are stored in CAVE, not in the annotation, so restoring could not take them back.",
+      );
+      return;
+    }
     const newestVersion = max(versions.map((batch) => batch.version)) || 0;
     Store.dispatch(setVersionNumberAction(newestVersion));
     Store.dispatch(pushSaveQueueTransactionIsolated(revertToVersion(version)));

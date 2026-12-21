@@ -9,6 +9,7 @@ import com.scalableminds.webknossos.tracingstore.tracings.volume.{
   InvalidationRefoldService,
   LazyBucketMutatingVolumeUpdateAction,
   UpdateActionsValidityVolumeAction,
+  UpdateMappingNameVolumeAction,
   VolumeTracingService
 }
 import com.scalableminds.webknossos.tracingstore.tracings.{KeyValueStoreConversions, TracingDataStore, TracingId}
@@ -296,6 +297,10 @@ class AnnotationTransactionService @Inject() (
       eagerUpdateBucketActions = findEagerUpdateBucketActions(updateActionGroup)
       _ = stats.count("eagerUpdateBucketActions", eagerUpdateBucketActions.length)
       _ <- assertNoInvalidUpdateGroupCombinations(updateActionGroup, eagerUpdateBucketActions)
+      _ <- assertNoChunkedGraphMappingIsMadeEditable(annotationId, updateActionGroup)
+      _ <- Fox.runIf(updateActionGroup.actions.exists(_.isInstanceOf[RevertToVersionAnnotationAction]))(
+        annotationService.assertNoChunkedGraphMappingIsUsed(annotationId)
+      )
       bookmarkThumbnailActions = updateActionGroup.actions.collect { case a: BookmarkThumbnailUpdateAction => a }
       _ <- assertValidBookmarkThumbnailSavedAtVersions(
         annotationId,
@@ -395,6 +400,33 @@ class AnnotationTransactionService @Inject() (
         )
       ) ?~> "Cannot mix eager bucket mutating actions with lazily applied bucket mutating actions in the same update group"
     } yield ()
+
+  /* A chunkedgraph (PCG) mapping is proofread without an editable mapping (edits go to CAVE directly), so making one
+     editable is refused here, before the group is stored. Refusing it when the action is applied would come too late: the stored action would then fail on
+     every later load of the annotation.
+     The base mapping is the one the volume tracing has right before the action, as in TSAnnotationService.addEditableMapping,
+     so earlier mapping name changes of the same group are taken into account. */
+  private def assertNoChunkedGraphMappingIsMadeEditable(annotationId: ObjectId, updateGroup: UpdateActionGroup)(using
+      ec: ExecutionContext,
+      tc: TokenContext
+  ): Fox[Unit] = {
+    val mappingNameActions = updateGroup.actions.collect { case a: UpdateMappingNameVolumeAction => a }
+    val tracingIdsMadeEditable = mappingNameActions.filter(_.isEditable.contains(true)).map(_.actionTracingId).distinct
+    Fox
+      .serialCombined(tracingIdsMadeEditable) { tracingId =>
+        for {
+          storedTracing <- annotationService.findVolume(annotationId, tracingId)
+          tracingBeforeAction = mappingNameActions
+            .filter(_.actionTracingId == tracingId)
+            .takeWhile(!_.isEditable.contains(true))
+            .foldLeft(storedTracing)((tracing, action) => action.applyOn(tracing))
+          _ <- Fox.runOptional(tracingBeforeAction.mappingName)(
+            annotationService.assertMappingIsNotChunkedGraph(annotationId, tracingBeforeAction, _)
+          )
+        } yield ()
+      }
+      .map(_ => ())
+  }
 
   private def applyEagerUpdateBucketActions(
       actions: Seq[EagerUpdateBucketVolumeAction],

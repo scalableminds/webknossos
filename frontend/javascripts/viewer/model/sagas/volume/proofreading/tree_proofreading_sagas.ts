@@ -1,10 +1,12 @@
 import Toast from "libs/toast";
 import { all, call, put } from "typed-redux-saga";
+import type { Vector3 } from "viewer/constants";
 import {
   isAgglomerateTree,
   isConcurrentCollaborationMode,
   mayEditAnnotation,
 } from "viewer/model/accessors/annotation_accessor";
+import { getMappingInfo } from "viewer/model/accessors/dataset_accessor";
 import {
   areGeometriesTransformed,
   enforceSkeletonTracing,
@@ -41,9 +43,16 @@ import {
   syncAndUpdatePostProcessingInfo,
   syncWithBackend,
 } from "./backend_sync_helper_sagas";
+import { performCaveEdit } from "./cave_edit_sagas";
 import { performMinCut } from "./cut_operation_helper_sagas";
 import { splitAgglomerateInMapping, updateMappingWithMerge } from "./local_mapping_update_sagas";
-import { getAgglomerateInfos, lookupAgglomerateId, prepareSplitOrMerge } from "./preparation_sagas";
+import {
+  getAgglomerateInfos,
+  getMappedIdAsBigInt,
+  lookupAgglomerateId,
+  prepareSplitOrMerge,
+} from "./preparation_sagas";
+import type { IdInfoWithoutPosition, Preparation } from "./proofreading_types";
 import { refreshProofreadingSegmentsAndMeshes } from "./segment_and_mesh_refresh_sagas";
 
 // Shared setup for tree-based proofreading handlers. Returns null if the action should not proceed.
@@ -122,7 +131,7 @@ function* setupTreeProofreadingAction(
       return null;
     }
 
-    const preparation = yield* call(prepareSplitOrMerge, true, ctx);
+    const preparation = yield* call(prepareSplitOrMerge, true, ctx, true);
     if (!preparation) {
       return null;
     }
@@ -165,6 +174,69 @@ function* setupTreeProofreadingAction(
   }
 }
 
+/*
+ * Proofreading a CAVE graph via agglomerate trees. The edit goes to CAVE (see performCaveEdit) for the
+ * supervoxels at the two nodes' positions. A CAVE agglomerate tree has one node per level-2 node of the
+ * graph (see the datastore's PcgAgglomerateService.generateTree), so deleting an edge splits with
+ * CAVE's min-cut instead of removing one supervoxel edge. Afterwards, the trees, which the action
+ * already changed, are named after the new agglomerates.
+ */
+function* editCaveViaTree(
+  operation: "merge" | "split",
+  setup: {
+    preparation: Preparation;
+    idInfos: IdInfoWithoutPosition[];
+    sourceNodePosition: Vector3;
+    targetNodePosition: Vector3;
+    sourceNodeId: number;
+    targetNodeId: number;
+  },
+  ctx: OperationContext,
+): Saga<void> {
+  const { preparation, idInfos, sourceNodePosition, targetNodePosition } = setup;
+  const [sourceInfo, targetInfo] = idInfos;
+  const isEdited = yield* call(
+    performCaveEdit,
+    operation,
+    preparation,
+    { ...sourceInfo, position: sourceNodePosition },
+    { ...targetInfo, position: targetNodePosition },
+    ctx,
+  );
+  if (!isEdited) {
+    Toast.warning(
+      "The agglomerate tree was changed, but the CAVE graph was not. Load the agglomerate skeleton again to see the graph's state.",
+    );
+    return;
+  }
+  const { tracingId, mappingName } = preparation.volumeTracing;
+  const mapping = yield* select(
+    (state) => getMappingInfo(state.temporaryConfiguration.activeMappingByLayer, tracingId).mapping,
+  );
+  const trees = yield* select((state) => state.annotation.skeleton?.trees);
+  if (mapping == null || trees == null) {
+    return;
+  }
+  const renamedTreeIds = new Set<number>();
+  for (const [nodeId, info] of [
+    [setup.sourceNodeId, sourceInfo],
+    [setup.targetNodeId, targetInfo],
+  ] as const) {
+    const newAgglomerateId = getMappedIdAsBigInt(mapping, info.unmappedId);
+    const tree = findTreeByNodeId(trees, nodeId);
+    if (newAgglomerateId != null && tree != null && !renamedTreeIds.has(tree.treeId)) {
+      renamedTreeIds.add(tree.treeId);
+      yield* put(
+        setTreeNameAction(
+          getTreeNameForAgglomerateTree(newAgglomerateId, mappingName),
+          tree.treeId,
+        ),
+      );
+      yield* put(setTreeAgglomerateInfoIdAction(newAgglomerateId, tree.treeId));
+    }
+  }
+}
+
 export function* handleMergeViaTree(action: MergeTreesAction, ctx: OperationContext): Saga<void> {
   // Ignore MergeTrees actions that were dispatched by the proofreading saga itself.
   if (action.initiator === "PROOFREADING") return;
@@ -192,6 +264,10 @@ export function* handleMergeViaTree(action: MergeTreesAction, ctx: OperationCont
 
     if (sourceAgglomerateId === targetAgglomerateId) {
       Toast.error("Segments that should be merged need to be in different agglomerates.");
+      return;
+    }
+    if (preparation.isCaveMapping) {
+      yield* call(editCaveViaTree, "merge", setup, ctx);
       return;
     }
 
@@ -331,6 +407,15 @@ export function* handleSplitViaTree(
     let [sourceInfo, targetInfo] = idInfos;
     let sourceAgglomerateId = sourceInfo.agglomerateId;
     let targetAgglomerateId = targetInfo.agglomerateId;
+
+    if (preparation.isCaveMapping) {
+      if (sourceAgglomerateId !== targetAgglomerateId) {
+        Toast.error("Segments that should be split need to be in the same agglomerate.");
+        return;
+      }
+      yield* call(editCaveViaTree, "split", setup, ctx);
+      return;
+    }
 
     /* Send the split update action to the backend */
     const items: UpdateActionWithoutIsolationRequirement[] = [];

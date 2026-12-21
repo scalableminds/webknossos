@@ -97,6 +97,7 @@ import {
   labelWithVoxelBuffer2D,
   pushPartialBucketUpdates,
 } from "./volume/helpers";
+import { isRetiredCaveAgglomerate } from "./volume/proofreading/cave_retired_agglomerates";
 import maybeInterpolateSegmentationLayer from "./volume/volume_interpolation_saga";
 
 const NO_VOXELS_CHANGED_WARNING_KEY = "NO-VOXELS-CHANGED-WARNING";
@@ -517,7 +518,7 @@ function* ensureSegmentExists(
   const layerName = layer.name;
   const segmentId = action.segmentId;
 
-  if (segmentId === 0n || segmentId == null) {
+  if (segmentId === 0n || segmentId == null || isRetiredCaveAgglomerate(layerName, segmentId)) {
     return;
   }
 

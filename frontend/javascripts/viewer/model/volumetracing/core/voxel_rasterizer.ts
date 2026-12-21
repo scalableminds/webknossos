@@ -274,9 +274,23 @@ function applyAffineMap(map: AffineMap, point: Vector3): Vector3 {
   ];
 }
 
+function getDeterminant(linear: AffineMap["linear"]): number {
+  const [a, b, c, d, e, f, g, h, i] = linear;
+  return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+}
+
+/**
+ * Whether the brush can be rasterized with this map. The rasterizer needs its inverse
+ * (see rasterizeBrush), which doesn't exist if the map collapses an axis (e.g., a layer
+ * transform that scales an axis to 0).
+ */
+export function isAffineMapInvertible(map: AffineMap): boolean {
+  return getDeterminant(map.linear) !== 0;
+}
+
 function invertAffineMap(map: AffineMap): AffineMap {
   const [a, b, c, d, e, f, g, h, i] = map.linear;
-  const determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+  const determinant = getDeterminant(map.linear);
   if (determinant === 0) {
     throw new Error("The brush transform is not invertible.");
   }

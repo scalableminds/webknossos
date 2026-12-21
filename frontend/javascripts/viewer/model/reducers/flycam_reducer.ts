@@ -21,7 +21,6 @@ import {
   getGlobalVoxelSize,
   getGlobalVoxelSizeFromState,
   getTransformedDatasetBoundingBox,
-  isValidNativelyRenderedLayerName,
 } from "../accessors/dataset_layer_transformation_accessor";
 import type { MoveFlycamOrthoAction, MovePlaneFlycamOrthoAction } from "../actions/flycam_actions";
 
@@ -283,22 +282,17 @@ function handleMoveFlycamOrtho(
 function FlycamReducer(state: WebknossosState, action: Action): WebknossosState {
   switch (action.type) {
     case "SET_DATASET": {
-      // On a reload, the natively rendered layer is still the one of the previous
-      // dataset or annotation. It's only validated once the settings are initialized,
-      // so a layer that doesn't exist in the new dataset must not be resolved here.
-      const { nativelyRenderedLayerName } = state.datasetConfiguration;
-      const validNativelyRenderedLayerName = isValidNativelyRenderedLayerName(
-        action.dataset,
-        nativelyRenderedLayerName,
-      )
-        ? nativelyRenderedLayerName
-        : null;
+      // The DatasetReducer already reset a natively rendered layer that doesn't exist in
+      // the new dataset.
       return update(state, {
         flycam: {
           currentMatrix: {
             $set: resetMatrix(
               state.flycam.currentMatrix,
-              getGlobalVoxelSize(action.dataset, validNativelyRenderedLayerName),
+              getGlobalVoxelSize(
+                action.dataset,
+                state.datasetConfiguration.nativelyRenderedLayerName,
+              ),
             ),
           },
           rotation: {

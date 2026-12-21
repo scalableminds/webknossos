@@ -1,13 +1,14 @@
 import DATASET from "test/fixtures/dataset_server_object";
 import { almostEqual } from "test/libs/transform_spec_helpers";
 import type { APIDataset } from "types/api_types";
-import type { Vector3 } from "viewer/constants";
+import { IdentityTransform, type Vector3, type Vector4 } from "viewer/constants";
 import {
   buildLiveTransforms,
   combineCoordinateTransformations,
   EXPECTED_LIVE_TRANSFORMATION_LENGTH,
   extractPivotFromTransforms,
   extractSRTFromTransforms,
+  getTransformsForLayer,
   hasValidLiveTransformationPattern,
   isValidNativelyRenderedLayerName,
   makeTranslationMatrix,
@@ -288,5 +289,37 @@ describe("isValidNativelyRenderedLayerName", () => {
       false,
     );
     expect(isValidNativelyRenderedLayerName(DATASET, layerName)).toBe(false);
+  });
+});
+
+describe("getTransformsForLayer", () => {
+  it("returns the identity for layers that share a transform, despite rounding errors", () => {
+    // A rotation by 1 rad with a scale and a translation, so that the inverse isn't exact.
+    const [cos, sin] = [Math.cos(1), Math.sin(1)];
+    const rotation = {
+      type: "affine" as const,
+      matrix: [
+        [1.7 * cos, -1.7 * sin, 0, 123.4],
+        [1.7 * sin, 1.7 * cos, 0, -56.7],
+        [0, 0, 0.3, 8.9],
+        [0, 0, 0, 1],
+      ] as [Vector4, Vector4, Vector4, Vector4],
+    };
+    const colorLayer = DATASET.dataSource.dataLayers.find((layer) => layer.category === "color");
+    if (colorLayer == null) throw new Error("The fixture has no color layer.");
+    const dataset: APIDataset = {
+      ...DATASET,
+      dataSource: {
+        ...DATASET.dataSource,
+        dataLayers: ["color", "otherColor"].map((name) => ({
+          ...colorLayer,
+          name,
+          coordinateTransformations: [rotation],
+        })),
+      },
+    };
+    const [nativeLayer, otherLayer] = dataset.dataSource.dataLayers;
+
+    expect(getTransformsForLayer(dataset, otherLayer, nativeLayer.name)).toBe(IdentityTransform);
   });
 });

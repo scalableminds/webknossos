@@ -19,7 +19,7 @@ import type {
   SegmentId,
   Vector3,
 } from "../core/volume_annotation_types";
-import type { AffineMap, MaskShape } from "../core/volume_edit_intents";
+import { type AffineMap, buildAffineLinear, type MaskShape } from "../core/volume_edit_intents";
 import { VolumeTransaction } from "../core/volume_transaction";
 import { rasterize } from "../core/voxel_rasterizer";
 import type { DriverOptions, DriverResult } from "./tool_driver_types";
@@ -53,9 +53,9 @@ export function voxelToRenderedSpaceMap(transform: Transform, mag: Vector3): Aff
   }
   // The matrix is row-major and maps mag-1 voxels of the layer to the rendered space.
   const matrix = transform.affineMatrix;
-  const linear = [0, 1, 2].flatMap((row) =>
-    [0, 1, 2].map((column) => roundIfAlmostInteger(matrix[row * 4 + column] * mag[column])),
-  ) as unknown as AffineMap["linear"];
+  const linear = buildAffineLinear((row, column) =>
+    roundIfAlmostInteger(matrix[row * 4 + column] * mag[column]),
+  );
   const offset = [0, 1, 2].map((row) => roundIfAlmostInteger(matrix[row * 4 + 3])) as Vector3;
   return { linear, offset };
 }

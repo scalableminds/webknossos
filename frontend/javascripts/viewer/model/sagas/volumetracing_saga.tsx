@@ -94,6 +94,7 @@ import { deleteSegmentDataVolumeAction } from "viewer/model/sagas/volume/update_
 import { getVoxelPerPixel } from "viewer/model/scaleinfo";
 import { runAxisForPlane } from "viewer/model/volumetracing/core/bucket_diff";
 import type { RunAxis } from "viewer/model/volumetracing/core/bucket_voxel_mask";
+import { isAffineMapInvertible } from "viewer/model/volumetracing/core/voxel_rasterizer";
 import {
   BrushDriver,
   getRunAxisForTransformedBrush,
@@ -119,6 +120,10 @@ import maybeInterpolateSegmentationLayer from "./volume/volume_interpolation_sag
 const NO_VOXELS_CHANGED_WARNING_KEY = "NO-VOXELS-CHANGED-WARNING";
 // Shifts the brush plane of a transformed layer off a voxel boundary, in mag-1 voxels of
 // the rendered space. Must be larger than the tolerance of the rasterizer's plane test.
+// Warning: the value is fixed and doesn't depend on the voxel size. If a layer voxel is
+// thinner than about 2 * PLANE_NUDGE along the plane normal in the rendered space (e.g., for
+// a layer scaled down by a factor of 1000), the nudge moves the brush into the next voxel
+// slice, so the brush paints a different slice than the one shown in the viewport.
 const PLANE_NUDGE = 1e-3;
 
 // Brushing runs through viewer/model/volumetracing, not the VoxelBuffer2D
@@ -402,6 +407,14 @@ export function* editVolumeLayerAsync(): Saga<never> {
       } else {
         getBrushCenter = (position) =>
           getBrushCenterInMag(position, labeledMag, diameterInMag, planeAxis);
+      }
+      if (voxelToShapeSpace != null && !isAffineMapInvertible(voxelToShapeSpace)) {
+        // Checked before the stroke starts, so that nothing was written when it's skipped.
+        yield* call(
+          [Toast, Toast.error],
+          "Brushing is not possible because the transform of the segmentation layer can't be inverted (e.g., because it scales an axis to 0).",
+        );
+        continue;
       }
       lastBrushCenter = getBrushCenter(startEditingAction.floatingPositionInLayerSpace);
       const saveMode = yield* call(getVolumeSaveMode);

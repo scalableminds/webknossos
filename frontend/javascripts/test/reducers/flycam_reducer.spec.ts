@@ -26,6 +26,7 @@ import {
   setRotationAction,
   yawFlycamAction,
 } from "viewer/model/actions/flycam_actions";
+import DatasetReducer from "viewer/model/reducers/dataset_reducer";
 import FlycamReducer from "viewer/model/reducers/flycam_reducer";
 import { describe, expect, it } from "vitest";
 
@@ -182,7 +183,7 @@ describe("Flycam", () => {
     equalWithEpsilon(getPosition(newState.flycam), getPosition(rotatedState.flycam));
   });
 
-  it("should ignore a natively rendered layer that doesn't exist in a newly set dataset", () => {
+  it("should reset a natively rendered layer that doesn't exist in a newly set dataset", () => {
     // The layers don't share one rotation, so resolving the natively rendered layer
     // would look it up by name, which throws for a missing layer.
     const rotationAroundZ = {
@@ -212,7 +213,10 @@ describe("Flycam", () => {
     const stateWithStaleName = update(initialState, {
       datasetConfiguration: { nativelyRenderedLayerName: { $set: "previousLayer" } },
     });
-    const newState = FlycamReducer(stateWithStaleName, setDatasetAction(dataset));
+    // As in the store, the DatasetReducer runs before the FlycamReducer.
+    const action = setDatasetAction(dataset);
+    const newState = FlycamReducer(DatasetReducer(stateWithStaleName, action), action);
+    expect(newState.datasetConfiguration.nativelyRenderedLayerName).toBeNull();
     equalWithEpsilon(getPosition(newState.flycam), getPosition(initialState.flycam));
   });
 

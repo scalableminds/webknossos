@@ -1,6 +1,5 @@
 import { M4x4, type Matrix4x4 } from "libs/mjs";
 import MultiKeyMap from "libs/multi_key_map";
-import isEqual from "lodash-es/isEqual";
 import memoize from "lodash-es/memoize";
 import memoizeOne from "memoize-one";
 import { Matrix4, Quaternion, Vector3 as ThreeVector3 } from "three";
@@ -31,6 +30,7 @@ import {
   getTransformPointUnscaledFn,
   invertTransform,
   nestedToFlatMatrix,
+  roundIfAlmostInteger,
   type Transform,
 } from "../helpers/transformation_helpers";
 import { reuseInstanceOnEquality } from "./accessor_helpers";
@@ -162,8 +162,17 @@ export function getTransformsForLayer(
   );
 }
 
+/**
+ * Whether the transform is the identity, up to rounding errors: chaining a transform with
+ * its inverse (e.g., for layers that share a rotation) leaves entries such as 1e-16.
+ */
 function equalsIdentityTransform(transform: Transform) {
-  return transform.type === "affine" && isEqual(transform.affineMatrix, Identity4x4);
+  return (
+    transform.type === "affine" &&
+    transform.affineMatrix.every(
+      (value, index) => roundIfAlmostInteger(value) === Identity4x4[index],
+    )
+  );
 }
 
 function _getTransformsForLayerThatDoesNotSupportTransformationConfigOrNull(
@@ -305,9 +314,11 @@ export const hasDatasetTransforms = memoizeOne((dataset: APIDataset) => {
   return layers.some((layer) => getOriginalTransformsForLayerOrNull(dataset, layer) != null);
 });
 
-// Whether the given layer can be rendered natively. Without any transforms in the dataset, there
-// is nothing to render natively, and the toggle for it isn't shown either. A leftover setting
-// (e.g., after the transforms were removed) would still block editing the layer's transforms.
+/**
+ * Whether the given layer can be rendered natively. Without any transforms in the dataset, there
+ * is nothing to render natively, and the toggle for it isn't shown either. A leftover setting
+ * (e.g., after the transforms were removed) would still block editing the layer's transforms.
+ */
 export const isValidNativelyRenderedLayerName = (
   dataset: APIDataset | null | undefined,
   nativelyRenderedLayerName: string | null | undefined,

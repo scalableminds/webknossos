@@ -6,6 +6,7 @@ import { pluralize } from "libs/utils";
 import ndarray, { type NdArray } from "ndarray";
 import { call, put } from "typed-redux-saga";
 import {
+  IdentityTransform,
   OrthoViews,
   OverwriteModeEnum,
   type TypedArrayWithoutBigInt,
@@ -17,6 +18,7 @@ import { getMagInfo } from "viewer/model/accessors/dataset_accessor";
 import {
   getActiveMagIndexForLayer,
   getFlooredPosition,
+  isRotated,
 } from "viewer/model/accessors/flycam_accessor";
 import {
   enforceActiveVolumeTracing,
@@ -24,6 +26,7 @@ import {
   getActiveSegmentationTracingLayer,
   getLabelActionFromPreviousSlice,
   getLastLabelAction,
+  getTransformForSegmentationTracing,
   isVolumeAnnotationDisallowedForZoom,
 } from "viewer/model/accessors/volumetracing_accessor";
 import {
@@ -82,7 +85,16 @@ function _getInterpolationInfo(state: WebknossosState, explanationPrefix: string
   let disabledExplanation = null;
   let tooltipAddendum = "";
 
-  if (previousCentroid != null) {
+  // Interpolation works in axis-aligned slices of the layer and compares label positions
+  // in layer space with the flycam position in the rendered space. Both only match if the
+  // layer is rendered without a transform and the viewport isn't rotated.
+  const isTransformedOrRotated =
+    getTransformForSegmentationTracing(state, volumeTracing) !== IdentityTransform ||
+    isRotated(state.flycam);
+
+  if (isTransformedOrRotated) {
+    disabledExplanation = `${explanationPrefix} the segmentation layer is transformed or the viewport is rotated, which volume interpolation doesn't support yet. Render the segmentation layer without transformations via the left sidebar and reset the rotation.`;
+  } else if (previousCentroid != null) {
     const position = getFlooredPosition(state.flycam);
     // Note that in coarser mags (e.g., 8-8-2), the comparison of the coordinates
     // is done while respecting how the coordinates are clipped due to that magnification.

@@ -4,9 +4,7 @@ import FastTooltip from "components/fast_tooltip";
 import { useDevicePixelRatio, useWkSelector } from "libs/react_hooks";
 import { location } from "libs/window";
 import { settings, settingsTooltips } from "messages";
-import React, { useCallback } from "react";
 import { useDispatch } from "react-redux";
-import type { AnnotationLayerType } from "types/api_types";
 import { AnnotationLayerEnum } from "types/api_types";
 import { userSettings } from "types/schemas/user_settings.schema";
 import Constants, { ControlModeEnum, LongUnitToShortUnitMap } from "viewer/constants";
@@ -17,7 +15,6 @@ import { isEditingAnnotationLayerSetDisabled } from "viewer/model/accessors/anno
 import { isRotated } from "viewer/model/accessors/flycam_accessor";
 import {
   areGeometriesTransformed,
-  enforceSkeletonTracing,
   getActiveNode,
 } from "viewer/model/accessors/skeletontracing_accessor";
 import { pushSaveQueueTransaction } from "viewer/model/actions/save_actions";
@@ -32,25 +29,33 @@ import ButtonComponent from "viewer/view/components/button_component";
 import { DummyDragHandle } from "./drag_handle";
 import LayerTransformationIcon from "./layer_transformation_icon";
 import { LogSliderSetting } from "./log_slider_setting";
-import NumberSliderSetting from "./number_slider_setting";
 import { PERFORMANCE_WARNING_ICON } from "./setting_input_helper";
-import SwitchSetting from "./switch_setting";
+import { UserNumberSetting, UserSwitch } from "./user_setting";
 
 export default function SkeletonLayerSettings() {
   const dispatch = useDispatch();
   const { modal } = App.useApp();
-  const annotation = useWkSelector((state) => state.annotation);
+  const tracingId = useWkSelector((state) => state.annotation.skeleton?.tracingId);
+  const isOnlyAnnotationLayer = useWkSelector(
+    (state) => state.annotation.annotationLayers.length === 1,
+  );
   const showSkeletons = useWkSelector((state) => state.localSkeletonState.showSkeletons);
   const activeNodeRadius = useWkSelector(
     (state) =>
       getActiveNode(state.annotation.skeleton, state.localSkeletonState.activeTreeId)?.radius ?? 0,
   );
-  const userConfiguration = useWkSelector((state) => state.userConfiguration);
-  const viewportPixelRatio = computeViewportPixelRatio(
-    userConfiguration.hiDpiRendering,
-    useDevicePixelRatio(),
+  const hiDpiRendering = useWkSelector((state) => state.userConfiguration.hiDpiRendering);
+  const overrideNodeRadius = useWkSelector((state) => state.userConfiguration.overrideNodeRadius);
+  const edgeWidth = useWkSelector((state) => state.userConfiguration.edgeWidth);
+  const clipSkeletonToCurrentSection = useWkSelector(
+    (state) => state.userConfiguration.clipSkeletonToCurrentSection,
   );
-  const dataset = useWkSelector((state) => state.dataset);
+  const clippingDistance = useWkSelector((state) => state.userConfiguration.clippingDistance);
+
+  const viewportPixelRatio = computeViewportPixelRatio(hiDpiRendering, useDevicePixelRatio());
+  const unit = useWkSelector(
+    (state) => LongUnitToShortUnitMap[state.dataset.dataSource.scale.unit],
+  );
   const controlMode = useWkSelector((state) => state.temporaryConfiguration.controlMode);
   const isFlightMode = useWkSelector(
     (state) => state.temporaryConfiguration.viewMode === Constants.MODE_FLIGHT,
@@ -65,112 +70,35 @@ export default function SkeletonLayerSettings() {
 
   const isPublicViewMode = controlMode === ControlModeEnum.VIEW;
 
-  const onChangeShowSkeletons = useCallback(
-    (value: boolean) => {
-      dispatch(setShowSkeletonsAction(value));
-    },
-    [dispatch],
-  );
-
-  const onChangeRadius = useCallback(
-    (radius: number) => {
-      dispatch(setNodeRadiusAction(radius));
-    },
-    [dispatch],
-  );
-
-  const onChangeUser = useCallback(
-    (propertyName: string, value: any) => {
-      dispatch(updateUserSettingAction(propertyName as any, value));
-    },
-    [dispatch],
-  );
-
-  const deleteAnnotationLayerIfConfirmed = useCallback(
-    async (
-      readableAnnotationLayerName: string,
-      type: AnnotationLayerType,
-      layerTracingId: string,
-    ) => {
-      const shouldDelete = await modal.confirm({
-        title: `Delete annotation layer "${readableAnnotationLayerName}"?`,
-        content:
-          "Deleting an annotation layer makes its content and history inaccessible. This cannot be undone.",
-        okText: "Delete",
-        okType: "danger",
-        cancelText: "Cancel",
-      });
-      if (!shouldDelete) return;
-      dispatch(
-        pushSaveQueueTransaction([
-          deleteAnnotationLayer(layerTracingId, readableAnnotationLayerName, type),
-        ]),
-      );
-      await Model.ensureSavedState();
-      location.reload();
-    },
-    [dispatch, modal],
-  );
-
-  const onChangeParticleSize = useCallback(
-    (value: number) => onChangeUser("particleSize", value),
-    [onChangeUser],
-  );
-
-  const onChangeEdgeWidth = useCallback(
-    (value: number) => onChangeUser("edgeWidth", value),
-    [onChangeUser],
-  );
-
-  const onChangeClippingDistanceFlight = useCallback(
-    (value: number) => onChangeUser("clippingDistanceFlight", value),
-    [onChangeUser],
-  );
-
-  const onChangeClippingDistance = useCallback(
-    (value: number) => onChangeUser("clippingDistance", value),
-    [onChangeUser],
-  );
-
-  const onChangeOverrideNodeRadius = useCallback(
-    (value: boolean) => onChangeUser("overrideNodeRadius", value),
-    [onChangeUser],
-  );
-
-  const onChangeCenterNewNode = useCallback(
-    (value: boolean) => onChangeUser("centerNewNode", value),
-    [onChangeUser],
-  );
-
-  const onChangeApplyNodeRotation = useCallback(
-    (value: boolean) => onChangeUser("applyNodeRotationOnActivation", value),
-    [onChangeUser],
-  );
-
-  const onChangeHighlightCommentedNodes = useCallback(
-    (value: boolean) => onChangeUser("highlightCommentedNodes", value),
-    [onChangeUser],
-  );
-
-  const onChangeClipSkeletonToCurrentSection = useCallback(
-    (value: boolean) => onChangeUser("clipSkeletonToCurrentSection", value),
-    [onChangeUser],
-  );
-
-  if (isPublicViewMode || annotation.skeleton == null) {
+  if (isPublicViewMode || tracingId == null) {
     return null;
   }
 
   const readableName = "Skeleton";
-  const skeletonTracing = enforceSkeletonTracing(annotation);
-  const isOnlyAnnotationLayer = annotation.annotationLayers.length === 1;
-  const { tracingId } = skeletonTracing;
-  const unit = LongUnitToShortUnitMap[dataset.dataSource.scale.unit];
-  const isClippingDistanceDisabled =
-    userConfiguration.clipSkeletonToCurrentSection && isSectionClippingAvailable;
+
+  const deleteSkeletonIfConfirmed = async () => {
+    const shouldDelete = await modal.confirm({
+      title: `Delete annotation layer "${readableName}"?`,
+      content:
+        "Deleting an annotation layer makes its content and history inaccessible. This cannot be undone.",
+      okText: "Delete",
+      okType: "danger",
+      cancelText: "Cancel",
+    });
+    if (!shouldDelete) return;
+    dispatch(
+      pushSaveQueueTransaction([
+        deleteAnnotationLayer(tracingId, readableName, AnnotationLayerEnum.Skeleton),
+      ]),
+    );
+    await Model.ensureSavedState();
+    location.reload();
+  };
+
+  const isClippingDistanceDisabled = clipSkeletonToCurrentSection && isSectionClippingAvailable;
 
   return (
-    <React.Fragment>
+    <>
       <Flex
         style={{
           paddingRight: 1,
@@ -199,7 +127,7 @@ export default function SkeletonLayerSettings() {
             >
               <Switch
                 size="small"
-                onChange={() => onChangeShowSkeletons(!showSkeletons)}
+                onChange={(checked) => dispatch(setShowSkeletonsAction(checked))}
                 checked={showSkeletons}
               />
             </div>
@@ -226,13 +154,7 @@ export default function SkeletonLayerSettings() {
               color="default"
               size="small"
               disabled={mayNotEditLayerSet}
-              onClick={() =>
-                deleteAnnotationLayerIfConfirmed(
-                  readableName,
-                  AnnotationLayerEnum.Skeleton,
-                  annotation.skeleton!.tracingId,
-                )
-              }
+              onClick={deleteSkeletonIfConfirmed}
               icon={<DeleteOutlined />}
               title={
                 mayNotEditLayerSet ? reasonForCantEditLayerSet : "Delete this annotation layer."
@@ -253,31 +175,27 @@ export default function SkeletonLayerSettings() {
             max={userSettings.nodeRadius.maximum}
             roundToDigit={0}
             value={activeNodeRadius}
-            onChange={onChangeRadius}
-            disabled={userConfiguration.overrideNodeRadius || activeNodeRadius === 0}
+            onChange={(radius) => dispatch(setNodeRadiusAction(radius))}
+            disabled={overrideNodeRadius || activeNodeRadius === 0}
             defaultValue={Constants.DEFAULT_NODE_RADIUS}
           />
-          <NumberSliderSetting
+          <UserNumberSetting
+            name="particleSize"
             label={
-              (userConfiguration.overrideNodeRadius
-                ? settings.particleSize
-                : `Min. ${settings.particleSize}`) + ` (${unit})`
+              (overrideNodeRadius ? settings.particleSize : `Min. ${settings.particleSize}`) +
+              ` (${unit})`
             }
-            min={userSettings.particleSize.minimum}
-            max={userSettings.particleSize.maximum}
             step={0.1}
-            value={userConfiguration.particleSize}
-            onChange={onChangeParticleSize}
-            defaultValue={defaultState.userConfiguration.particleSize}
           />
-          <NumberSliderSetting
+          <UserNumberSetting
+            name="edgeWidth"
             label={
               <>
                 <FastTooltip title={settingsTooltips.edgeWidth}>{settings.edgeWidth}</FastTooltip>
                 {
                   // Only warn while the edges are rendered as wide lines (not for the native lines).
                   // The icon is part of the label, so that the slider stays aligned with the others.
-                  shouldRenderWideLines(userConfiguration.edgeWidth, viewportPixelRatio) ? (
+                  shouldRenderWideLines(edgeWidth, viewportPixelRatio) ? (
                     <FastTooltip title="Consider setting the edge width to 0 if you notice degraded rendering performance.">
                       {PERFORMANCE_WARNING_ICON}
                     </FastTooltip>
@@ -285,21 +203,12 @@ export default function SkeletonLayerSettings() {
                 }
               </>
             }
-            min={userSettings.edgeWidth.minimum}
-            max={userSettings.edgeWidth.maximum}
             step={0.5}
-            value={userConfiguration.edgeWidth}
-            onChange={onChangeEdgeWidth}
-            defaultValue={defaultState.userConfiguration.edgeWidth}
           />
           {isFlightMode ? (
-            <NumberSliderSetting
+            <UserNumberSetting
+              name="clippingDistanceFlight"
               label={settings.clippingDistanceFlight}
-              min={userSettings.clippingDistanceFlight.minimum}
-              max={userSettings.clippingDistanceFlight.maximum}
-              value={userConfiguration.clippingDistanceFlight}
-              onChange={onChangeClippingDistanceFlight}
-              defaultValue={defaultState.userConfiguration.clippingDistanceFlight}
             />
           ) : (
             <FastTooltip
@@ -315,8 +224,8 @@ export default function SkeletonLayerSettings() {
                   roundToDigit={3}
                   min={userSettings.clippingDistance.minimum}
                   max={userSettings.clippingDistance.maximum}
-                  value={userConfiguration.clippingDistance}
-                  onChange={onChangeClippingDistance}
+                  value={clippingDistance}
+                  onChange={(value) => dispatch(updateUserSettingAction("clippingDistance", value))}
                   defaultValue={defaultState.userConfiguration.clippingDistance}
                   disabled={isClippingDistanceDisabled}
                 />
@@ -324,10 +233,9 @@ export default function SkeletonLayerSettings() {
             </FastTooltip>
           )}
           {!isFlightMode ? (
-            <SwitchSetting
+            <UserSwitch
+              name="clipSkeletonToCurrentSection"
               label={settings.clipSkeletonToCurrentSection}
-              value={userConfiguration.clipSkeletonToCurrentSection}
-              onChange={onChangeClipSkeletonToCurrentSection}
               disabled={!isSectionClippingAvailable}
               tooltipText={settingsTooltips.clipSkeletonToCurrentSection}
               disabledReason={
@@ -337,30 +245,20 @@ export default function SkeletonLayerSettings() {
               }
             />
           ) : null}
-          <SwitchSetting
-            label={settings.overrideNodeRadius}
-            value={userConfiguration.overrideNodeRadius}
-            onChange={onChangeOverrideNodeRadius}
-          />
-          <SwitchSetting
+          <UserSwitch name="overrideNodeRadius" label={settings.overrideNodeRadius} />
+          <UserSwitch
+            name="centerNewNode"
             label={settings.centerNewNode}
-            value={userConfiguration.centerNewNode}
-            onChange={onChangeCenterNewNode}
             tooltipText="When disabled, the active node will not be centered after node creation/deletion."
           />
-          <SwitchSetting
+          <UserSwitch
+            name="applyNodeRotationOnActivation"
             label={settings.applyNodeRotationOnActivation}
-            value={userConfiguration.applyNodeRotationOnActivation}
-            onChange={onChangeApplyNodeRotation}
             tooltipText="If enabled, the rotation that was active when a node was created will be set when activating the node."
           />
-          <SwitchSetting
-            label={settings.highlightCommentedNodes}
-            value={userConfiguration.highlightCommentedNodes}
-            onChange={onChangeHighlightCommentedNodes}
-          />
+          <UserSwitch name="highlightCommentedNodes" label={settings.highlightCommentedNodes} />
         </div>
       ) : null}
-    </React.Fragment>
+    </>
   );
 }

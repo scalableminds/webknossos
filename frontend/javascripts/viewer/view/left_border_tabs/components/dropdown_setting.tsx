@@ -6,16 +6,16 @@ import {
   SETTING_RIGHT_SPAN,
 } from "viewer/view/left_border_tabs/components/setting_input_helper";
 
-type DropdownSettingProps = {
-  onChange: (value: number) => void;
-  label: React.ReactNode | string;
-  value: number | string;
-  options: Array<Record<string, any>>;
+type DropdownSettingProps<T extends number | string> = {
+  onChange: (value: T) => void;
+  label: React.ReactNode;
+  value: T;
+  options: ReadonlyArray<{ value: T; label: string }>;
   disabled?: boolean;
   disabledReason?: string | null;
 };
 
-export function DropdownSetting(props: DropdownSettingProps) {
+export function DropdownSetting<T extends number | string>(props: DropdownSettingProps<T>) {
   const { onChange, label, value, options, disabled, disabledReason } = props;
   return (
     <Row align="top" gutter={ROW_GUTTER} style={{ marginBottom: "var(--ant-margin-sm)" }}>
@@ -24,15 +24,13 @@ export function DropdownSetting(props: DropdownSettingProps) {
       </Col>
       <Col span={SETTING_RIGHT_SPAN}>
         <FastTooltip title={disabledReason}>
-          <Select
+          <Select<T>
             onChange={onChange}
-            // @ts-expect-error ts-migrate(2322) FIXME: Type 'string' is not assignable to type 'number | ... Remove this comment to see the full error message
-            value={value.toString()}
-            // @ts-expect-error ts-migrate(2322) FIXME: Type 'string' is not assignable to type 'number | ... Remove this comment to see the full error message
-            defaultValue={value.toString()}
+            value={value}
             size="small"
             popupMatchSelectWidth={false}
-            options={options}
+            // antd expects a mutable array.
+            options={[...options]}
             disabled={disabled}
           />
         </FastTooltip>

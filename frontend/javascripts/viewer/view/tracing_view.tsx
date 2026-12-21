@@ -12,7 +12,7 @@ import {
   updateDatasetSettingAction,
   updateUserSettingAction,
 } from "viewer/model/actions/settings_actions";
-import { getGpuFactorsWithLabels } from "viewer/model/bucket_data_handling/data_rendering_logic";
+import { GPU_MEMORY_OPTIONS } from "viewer/model/bucket_data_handling/data_rendering_logic";
 import { api } from "viewer/singletons";
 import Store from "viewer/store";
 
@@ -47,17 +47,14 @@ const registerWebGlCrashHandler = (canvas) => {
       const state = Store.getState();
       const currentGpuFactor =
         state.userConfiguration.gpuMemoryFactor || Constants.DEFAULT_GPU_MEMORY_FACTOR;
-      // getGpuFactorsWithLabels returns factors in descending order, so the first entry
-      // strictly lower than the current factor is the next step down.
-      const lowerUtilizationEntry = getGpuFactorsWithLabels().find(
-        ([factorStr]) => Number(factorStr) < currentGpuFactor,
+      const lowerUtilizationEntry = GPU_MEMORY_OPTIONS.find(
+        ({ value }) => value < currentGpuFactor,
       );
 
       const handleReduceAndReload = async () => {
         Toast.close(WEBGL_CONTEXT_LOST_KEY);
         if (lowerUtilizationEntry) {
-          const lowerGpuFactor = Number(lowerUtilizationEntry[0]);
-          Store.dispatch(updateUserSettingAction("gpuMemoryFactor", lowerGpuFactor));
+          Store.dispatch(updateUserSettingAction("gpuMemoryFactor", lowerUtilizationEntry.value));
         }
         await sleep(2 * Constants.SETTING_SAVE_DEBOUNCE_MS);
         location.reload();
@@ -66,7 +63,7 @@ const registerWebGlCrashHandler = (canvas) => {
       const recoveryButton = (
         <Button size="small" onClick={handleReduceAndReload}>
           {lowerUtilizationEntry != null
-            ? `Reduce Hardware Utilization to "${lowerUtilizationEntry[1]}" & Reload`
+            ? `Reduce Hardware Utilization to "${lowerUtilizationEntry.label}" & Reload`
             : "Reload Page"}
         </Button>
       );

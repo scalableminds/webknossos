@@ -335,16 +335,17 @@ export function computeLayerPoolPlan<Layer extends LayerLike & { name: string }>
   return { bucketCapacity, ...plan };
 }
 
-export function getGpuFactorsWithLabels() {
-  return [
-    ["16", "Ultra"],
-    ["12", "Very High"],
-    ["6", "High"],
-    ["4", "Medium"],
-    ["2", "Low"],
-    ["1", "Very Low"],
-  ];
-}
+type GpuMemoryOption = { readonly value: number; readonly label: string };
+
+// Descending order lets WebGL recovery select the next lower tier.
+export const GPU_MEMORY_OPTIONS: ReadonlyArray<GpuMemoryOption> = [
+  { value: 16, label: "Ultra" },
+  { value: 12, label: "Very High" },
+  { value: 6, label: "High" },
+  { value: 4, label: "Medium" },
+  { value: 2, label: "Low" },
+  { value: 1, label: "Very Low" },
+];
 
 export function getDtypeConfigForElementClass(elementClass: ElementClass): {
   textureType: TextureDataType;

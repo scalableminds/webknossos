@@ -51,13 +51,7 @@ export default function SwitchSetting(props: SwitchSettingProps) {
             }}
           >
             <FastTooltip title={disabledReason}>
-              <Switch
-                onChange={onChange}
-                checked={value}
-                defaultChecked={value}
-                disabled={disabled}
-                loading={loading}
-              />
+              <Switch onChange={onChange} checked={value} disabled={disabled} loading={loading} />
             </FastTooltip>
             {postSwitchIcon}
           </div>

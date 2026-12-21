@@ -100,6 +100,7 @@ import {
   getRunAxisForTransformedBrush,
   voxelToRenderedSpaceMap,
 } from "viewer/model/volumetracing/integration/brush_driver";
+import { getNudgedPlanePosition } from "viewer/model/volumetracing/integration/brush_plane";
 import { maskShapeFromVoxelBuffer2D } from "viewer/model/volumetracing/integration/fill_mask";
 import type { SaveMode } from "viewer/model/volumetracing/integration/tool_driver_types";
 import type SectionLabeler from "viewer/model/volumetracing/legacy/section_labeling";
@@ -118,13 +119,6 @@ import {
 import maybeInterpolateSegmentationLayer from "./volume/volume_interpolation_saga";
 
 const NO_VOXELS_CHANGED_WARNING_KEY = "NO-VOXELS-CHANGED-WARNING";
-// Shifts the brush plane of a transformed layer off a voxel boundary, in mag-1 voxels of
-// the rendered space. Must be larger than the tolerance of the rasterizer's plane test.
-// Warning: the value is fixed and doesn't depend on the voxel size. If a layer voxel is
-// thinner than about 2 * PLANE_NUDGE along the plane normal in the rendered space (e.g., for
-// a layer scaled down by a factor of 1000), the nudge moves the brush into the next voxel
-// slice, so the brush paints a different slice than the one shown in the viewport.
-const PLANE_NUDGE = 1e-3;
 
 // Brushing runs through viewer/model/volumetracing, not the VoxelBuffer2D
 // path. Buckets are mutated in place; nothing reaches the save queue or the
@@ -387,21 +381,13 @@ export function* editVolumeLayerAsync(): Saga<never> {
             diameterInMag,
             planeAxis,
           );
-          // The viewport shows every layer voxel that its plane cuts through. The
-          // rasterizer paints exactly these if the brush lies in that plane. Any offset
-          // along the plane axis leaves holes when the transform is oblique.
-          // If the plane lies on a voxel boundary (e.g., for a rotation by 90°), it only
-          // touches the voxels on both sides of it with a face. The viewport shows the
-          // voxel that contains the position. If the transform mirrors the plane axis,
-          // that voxel lies below the plane in the rendered space, not above it. So, the
-          // brush is nudged towards the center of that voxel to paint it.
-          const hoveredVoxelCenter = positionInLayer.map(
-            (value, axis) => (Math.floor(value / labeledMag[axis]) + 0.5) * labeledMag[axis],
-          ) as Vector3;
-          const planePosition = positionInRenderedSpace[planeAxis];
-          const hoveredVoxelOffset =
-            layerToRenderedSpace(hoveredVoxelCenter)[planeAxis] - planePosition;
-          center[planeAxis] = planePosition + Math.sign(hoveredVoxelOffset) * PLANE_NUDGE;
+          center[planeAxis] = getNudgedPlanePosition(
+            positionInRenderedSpace[planeAxis],
+            planeAxis,
+            positionInLayer,
+            labeledMag,
+            layerToRenderedSpace,
+          );
           return center;
         };
       } else {

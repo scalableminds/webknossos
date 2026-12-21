@@ -41,6 +41,7 @@ import {
   getActiveMagIndexForLayer,
   getAdditionalCoordinatesAsString,
   getFlooredPosition,
+  isRotated,
 } from "viewer/model/accessors/flycam_accessor";
 import { AnnotationTool, type AnnotationToolId } from "viewer/model/accessors/tool_accessor";
 import { getGlobalMousePositionFloating } from "viewer/model/accessors/view_mode_accessor";
@@ -860,6 +861,11 @@ function _getBrushCenterPosition(
   const grid = getBrushGridInRenderedSpace(state);
   if (mousePosition == null || grid == null) {
     return null;
+  }
+  if (isRotated(state.flycam)) {
+    // In a rotated viewport, the brush doesn't snap to a voxel grid (see
+    // createViewportBrushCenterFn).
+    return mousePosition;
   }
   const diameterInMag = getEffectiveBrushDiameterInMag(state, grid.mag, isEraseShortcutPressed);
   const planeAxis = Dimensions.getIndices(state.viewModeData.plane.activeViewport)[2];

@@ -294,7 +294,8 @@ describe("isValidNativelyRenderedLayerName", () => {
 
 describe("getTransformsForLayer", () => {
   it("returns the identity for layers that share a transform, despite rounding errors", () => {
-    // A rotation by 1 rad with a scale and a translation, so that the inverse isn't exact.
+    // Combines a rotation by 1 rad with a scale and a translation, so that the inverse
+    // isn't exact.
     const [cos, sin] = [Math.cos(1), Math.sin(1)];
     const rotation = {
       type: "affine" as const,

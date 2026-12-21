@@ -84,8 +84,9 @@ describe("volume annotation core — transformed brush", () => {
   });
 
   it("paints the permuted voxels for a rotation by 90°", async () => {
-    // Rendered (x, y, z) = (x, 30 - z, y) for layer (x, y, z): the rendered XY plane
-    // is a layer XZ plane, and the rendered y axis runs along the layer z axis.
+    // Maps the layer position (x, y, z) to the rendered position (x, 30 - z, y). So, the
+    // rendered XY plane is a layer XZ plane, and the rendered y axis runs along the layer
+    // z axis.
     const voxelToShapeSpace: AffineMap = {
       linear: [1, 0, 0, 0, 0, -1, 0, 1, 0],
       offset: [0, 30, 0],
@@ -123,12 +124,13 @@ describe("volume annotation core — transformed brush", () => {
       voxelToShapeSpace,
     });
 
-    // Sample the disk in the plane and check that the voxel under each sample is
-    // painted, which is what the user sees on the rendered plane.
+    // Samples the disk in the plane and checks that the voxel under each sample is
+    // painted. This voxel is what the user sees on the rendered plane.
     let sampleCount = 0;
     for (let u = -radius; u <= radius; u += 0.25) {
       for (let v = -radius; v <= radius; v += 0.25) {
-        // Stay clear of the border, where the voxel centers decide.
+        // Skips samples near the border of the disk. There, the voxel's center decides
+        // whether the voxel is painted, not the sample.
         if (u * u + v * v > (radius - 1) ** 2) continue;
         const pointInShapeSpace: Vector3 = [center[0] + u, center[1] + v, center[2]];
         const withoutOffset = V3sub(pointInShapeSpace, voxelToShapeSpace.offset);

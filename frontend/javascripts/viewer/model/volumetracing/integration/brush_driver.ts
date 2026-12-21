@@ -37,8 +37,9 @@ export interface BrushDriverOptions extends DriverOptions {
   /** Viewport normal: 0 = YZ, 1 = XZ, 2 = XY. */
   planeAxis: 0 | 1 | 2;
   /**
-   * Set when the layer is rendered with a transform. Then, positions, radius and
-   * planeAxis are given in the rendered space instead (see voxelToRenderedSpaceMap).
+   * Is set when the layer is rendered with a transform or the viewport is rotated. Then,
+   * positions, radius and planeAxis are given in the rendered space (see
+   * voxelToRenderedSpaceMap) or in the viewport space (see voxelToViewportSpaceMap).
    */
   voxelToShapeSpace?: AffineMap;
 }
@@ -61,10 +62,11 @@ export function voxelToRenderedSpaceMap(transform: Transform, mag: Vector3): Aff
 }
 
 /**
- * The run order in which the bucket diffs of a stroke on a transformed layer are most
- * compact. The brush plane is perpendicular to `planeAxis` in the rendered space. In the
- * layer's voxels, its normal is row `planeAxis` of the map: how far one voxel step along
- * each axis moves a point across the plane.
+ * Returns the run order in which the bucket diffs of a stroke are most compact when the
+ * brush is given in a shape space (see BrushDriverOptions.voxelToShapeSpace). The brush
+ * plane is perpendicular to `planeAxis` in the shape space. In the layer's voxels, its
+ * normal is row `planeAxis` of the map, i.e., how far one voxel step along each axis moves
+ * a point across the plane.
  */
 export function getRunAxisForTransformedBrush(
   voxelToShapeSpace: AffineMap,

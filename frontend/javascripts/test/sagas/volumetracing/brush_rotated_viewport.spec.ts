@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const SEGMENT_ID = 2;
 const BRUSH_SIZE = 10;
-// The flycam position, through which the viewport plane passes.
+// Is the flycam position. The viewport plane passes through it.
 const center: Vector3 = [16, 16, 16];
 
 function brushAtCenter() {
@@ -33,8 +33,10 @@ function brushAtCenter() {
   Store.dispatch(finishEditingAction());
 }
 
-// The voxel that the XY viewport shows at the given distance and angle from its center,
-// with the distance in the unit of the voxel size.
+/**
+ * Returns the voxel that the XY viewport shows at the given distance and angle from its
+ * center. The distance is given in the unit of the voxel size.
+ */
 function getShownVoxel(distanceInUnit: number, angle: number): Vector3 {
   const state = Store.getState();
   const { width, height } = getInputCatcherRect(state, OrthoViews.PLANE_XY);

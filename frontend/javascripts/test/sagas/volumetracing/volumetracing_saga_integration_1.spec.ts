@@ -206,10 +206,11 @@ describe("Volume Tracing", () => {
     expect(hasRootSagaCrashed()).toBe(false);
     const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
     expect(await valueAt([16, 16, 16])).toBe(Number(newCellId));
-    // Within the layer's XZ plane through the center,
+    // Expects the voxels within the layer's XZ plane through the center to be painted.
     expect(await valueAt([19, 16, 16])).toBe(Number(newCellId));
     expect(await valueAt([16, 16, 19])).toBe(Number(newCellId));
-    // but not along the layer's y axis, which is the rendered z axis.
+    // Expects the voxels along the layer's y axis, which is the rendered z axis, to stay
+    // unpainted.
     expect(await valueAt([16, 17, 16])).toBe(0);
     expect(await valueAt([16, 15, 16])).toBe(0);
     expect(await valueAt([16, 19, 16])).toBe(0);
@@ -303,10 +304,12 @@ describe("Volume Tracing", () => {
 
     expect(hasRootSagaCrashed()).toBe(false);
     const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
-    // The end point and the middle of the path, far outside of the initial dab.
+    // Expects the end point and the middle of the path to be painted. Both lie far outside
+    // of the initial dab.
     expect(await valueAt([26, 16, 26])).toBe(Number(newCellId));
     expect(await valueAt([21, 16, 21])).toBe(Number(newCellId));
-    // Off the path within the layer's XZ plane, and off that plane.
+    // Expects a voxel off the path within the layer's XZ plane and a voxel off that plane
+    // to stay unpainted.
     expect(await valueAt([26, 16, 16])).toBe(0);
     expect(await valueAt([21, 17, 21])).toBe(0);
   });
@@ -345,9 +348,10 @@ describe("Volume Tracing", () => {
     Store.dispatch(setActiveCellAction(newCellId));
     Store.dispatch(startEditingAction(center, OrthoViews.PLANE_XY));
     Store.dispatch(addToContourListAction(center));
-    // E.g., the segmentation layer is switched to native rendering during the stroke.
-    // The next position is computed without the transform, so mapping it with the
-    // transform from pointer-down would paint somewhere else.
+    // Removes the transform during the stroke, which happens, e.g., when the user switches
+    // the segmentation layer to native rendering. The next position is computed without
+    // the transform, so mapping it with the transform from pointer-down would paint
+    // somewhere else.
     Store.dispatch(setLayerTransformsAction(layerName, null));
     Store.dispatch(addToContourListAction([16, 16, 26]));
     Store.dispatch(finishEditingAction());
@@ -434,8 +438,8 @@ describe("Volume Tracing", () => {
 
     expect(hasRootSagaCrashed()).toBe(false);
     const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
-    // Sample the rendered plane z = 16 within the brush and map each sample back into
-    // the layer. The voxel that contains it is what the viewport shows there.
+    // Samples the rendered plane z = 16 within the brush and maps each sample back into
+    // the layer. The voxel that contains the sample is what the viewport shows there.
     const shownVoxels = new Map<string, Vector3>();
     for (let u = -2.5; u <= 2.5; u += 0.25) {
       for (let v = -2.5; v <= 2.5; v += 0.25) {

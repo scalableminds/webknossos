@@ -689,8 +689,10 @@ function isErasingWithBrush(state: WebknossosState, isEraseShortcutPressed: bool
 }
 
 /**
- * The transform from the voxels of the given segmentation tracing layer into the rendered
- * space. IdentityTransform if the layer is rendered without a transform.
+ * Returns the transform from the voxels of the given segmentation tracing layer into the
+ * rendered space, or IdentityTransform if the layer is rendered without a transform.
+ * The rendered space is the coordinate space that the viewports show. The flycam and
+ * mouse positions are given in it.
  */
 export function getTransformForSegmentationTracing(
   state: WebknossosState,
@@ -704,9 +706,11 @@ export function getTransformForSegmentationTracing(
 }
 
 /**
- * Per-axis extent of a voxel of `mag` in the rendered space, in mag-1 voxels of that space.
- * This is the mag itself without a transform and the permuted mag for 90° rotations.
- * For other rotations, it is the extent of the voxel's bounding box.
+ * Returns the size of one voxel of `mag` in the rendered space, per axis, in mag-1 voxels
+ * of that space. Without a transform, this is the mag itself. A rotation by 90° swaps two
+ * axes, so it also swaps two entries of the mag, e.g., [2, 2, 1] becomes [2, 1, 2] for a
+ * rotation around x. For other rotations, the voxel is a tilted box in the rendered space,
+ * and this is the size of the axis-aligned box around it.
  */
 export function getMagInRenderedSpace(mag: Vector3, transform: Transform): Vector3 {
   if (transform === IdentityTransform) {
@@ -722,10 +726,13 @@ export function getMagInRenderedSpace(mag: Vector3, transform: Transform): Vecto
 }
 
 /**
- * A corner of the voxels of `magInRenderedSpace` in the rendered space, reduced to
- * [0, mag) per axis. For an axis-aligned transform, the voxel boundaries lie at
- * origin + k * mag. A translation by half a voxel (e.g., for a rotation around the
- * center of a dataset with an odd extent) shifts this grid off the integers.
+ * Returns the origin of the voxel grid (see BrushGrid) of a transformed layer. It is the
+ * transform's translation, which is where the layer's position 0 (a voxel corner) ends up,
+ * modulo `magInRenderedSpace`. The modulo is allowed because each voxel boundary describes
+ * the same grid. The grid matches the voxels exactly only if the transform keeps them
+ * axis-aligned, i.e., rotates only by multiples of 90°. The origin may not be an integer:
+ * e.g., a rotation around the center of a dataset with an odd extent contains a
+ * translation by half a voxel.
  */
 export function getGridOriginInRenderedSpace(
   magInRenderedSpace: Vector3,
@@ -740,6 +747,12 @@ export function getGridOriginInRenderedSpace(
   ) as Vector3;
 }
 
+/**
+ * Describes where the voxels of a layer lie in the rendered space, in mag-1 voxels of that
+ * space. On each axis, a voxel is `mag` wide, and the voxel boundaries lie at
+ * origin + k * mag for every integer k (..., -1, 0, 1, ...). Without a transform, the
+ * origin is 0, so the boundaries lie at the multiples of the mag.
+ */
 export type BrushGrid = { mag: Vector3; origin: Vector3 };
 
 function _getBrushGridInRenderedSpace(state: WebknossosState): BrushGrid | null {
@@ -754,9 +767,10 @@ function _getBrushGridInRenderedSpace(state: WebknossosState): BrushGrid | null 
 }
 
 /**
- * The voxel grid in which the brush paints, in the rendered space (see
- * getMagInRenderedSpace and getGridOriginInRenderedSpace). The brush and its
- * preview snap to this grid.
+ * Returns the voxel grid of the active volume layer at its rendered mag (see BrushGrid).
+ * The brush paints whole voxels of this mag, so the brush and its preview snap to this
+ * grid. Otherwise, the preview could show a circle that is shifted against the painted
+ * voxels.
  */
 export const getBrushGridInRenderedSpace = reuseInstanceOnEquality(_getBrushGridInRenderedSpace);
 
@@ -821,8 +835,8 @@ export function getBrushCenterInMag(
 }
 
 /**
- * Like getBrushCenterInMag, but in mag-1 coordinates and for a grid whose voxels
- * start at `grid.origin` instead of at 0.
+ * Works like getBrushCenterInMag, but takes and returns mag-1 coordinates, and the voxels
+ * of the grid start at `grid.origin` instead of at 0.
  */
 export function getBrushCenterOnGrid(
   position: Vector3,
@@ -843,20 +857,20 @@ function _getBrushPreviewDiameterInMag(
   state: WebknossosState,
   isEraseShortcutPressed: boolean = false,
 ): Vector3 {
-  // Per-axis brush diameter in voxels of the brush grid (see getBrushGridInRenderedSpace),
-  // as used by the brush preview.
   const mag = getBrushGridInRenderedSpace(state)?.mag ?? [1, 1, 1];
   return getEffectiveBrushDiameterInMag(state, mag, isEraseShortcutPressed);
 }
 
+/**
+ * Returns the per-axis brush diameter in voxels of the brush grid (see
+ * getBrushGridInRenderedSpace), as the brush preview uses it.
+ */
 export const getBrushPreviewDiameterInMag = reuseInstanceOnEquality(_getBrushPreviewDiameterInMag);
 
 function _getBrushCenterPosition(
   state: WebknossosState,
   isEraseShortcutPressed: boolean = false,
 ): Vector3 | null {
-  // Global (mag-1) position of the brush center under the mouse, as used by the
-  // brush preview.
   const mousePosition = getGlobalMousePositionFloating(state);
   const grid = getBrushGridInRenderedSpace(state);
   if (mousePosition == null || grid == null) {
@@ -872,6 +886,10 @@ function _getBrushCenterPosition(
   return getBrushCenterOnGrid(mousePosition, grid, diameterInMag, planeAxis);
 }
 
+/**
+ * Returns the global (mag-1) position of the brush center under the mouse, as the brush
+ * preview uses it.
+ */
 export const getBrushCenterPosition = reuseInstanceOnEquality(_getBrushCenterPosition);
 
 export function getMappingInfoForVolumeTracing(

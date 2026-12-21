@@ -65,9 +65,9 @@ export class VolumeTransaction {
   }
 
   /**
-   * Open a write cursor for one bucket. Does not require the bucket to be
+   * Opens a write cursor for one bucket. Does not require the bucket to be
    * loaded. The bucket joins the write set with its first write, so a cursor
-   * that writes nothing leaves no trace. flushToCube and commit would otherwise
+   * that writes nothing leaves no trace. Otherwise, flushToCube and commit would
    * apply an empty write, which journals the unchanged bucket or saves it whole.
    */
   writerFor(address: BucketAddress, value: SegmentId): BucketWriter {

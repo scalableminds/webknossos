@@ -32,18 +32,22 @@ export type AnalyticShape =
       planeAxis: 0 | 1 | 2 | null;
       /**
        * Maps source-mag voxel coordinates into the space in which `path`,
-       * `radius` and `planeAxis` are given. Omitted when the two coincide.
+       * `radius` and `planeAxis` are given. Is omitted when the two coincide.
        *
-       * Used when the layer is rendered with a transform: the brush is a
-       * shape in the rendered space, while the voxels belong to the layer.
-       * A voxel is painted if its center lies within the shape and the voxel
-       * intersects the painted slice (see rasterizeTransformedCapsule).
+       * Is used when the layer is rendered with a transform or the viewport is
+       * rotated: the brush is a shape in the rendered space or in the viewport
+       * space, while the voxels belong to the layer. A voxel is painted if its
+       * center lies within the shape and the voxel intersects the painted slice
+       * (see rasterizeTransformedCapsule).
        */
       voxelToShapeSpace?: AffineMap;
     }
   | { kind: "box"; min: Vector3; max: Vector3 };
 
-/** `point ↦ linear · point + offset`, with `linear` as a row-major 3×3 matrix. */
+/**
+ * Describes the affine map `point ↦ linear · point + offset`, with `linear` as a row-major
+ * 3×3 matrix.
+ */
 export type AffineMap = {
   linear: readonly [number, number, number, number, number, number, number, number, number];
   offset: Vector3;

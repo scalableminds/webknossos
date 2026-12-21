@@ -1,9 +1,11 @@
 /**
- * Where the brush lies when its shape space differs from the layer's voxels: for a
- * transformed layer (the rendered space) and for a rotated viewport (the viewport space,
- * see voxelToViewportSpaceMap). See the brush shape in core/volume_edit_intents.ts.
+ * Contains helpers that place the brush when its shape space differs from the layer's
+ * voxels. This is the case for a transformed layer, where the shape space is the rendered
+ * space, and for a rotated viewport, where it is the viewport space (see
+ * voxelToViewportSpaceMap). See the brush shape in core/volume_edit_intents.ts.
  */
 
+import { map3 } from "libs/utils";
 import { Euler, Matrix4 } from "three";
 import { roundIfAlmostInteger, type Transform } from "viewer/model/helpers/transformation_helpers";
 import type { Vector3 } from "../core/volume_annotation_types";
@@ -11,17 +13,30 @@ import { type AffineMap, buildAffineLinear } from "../core/volume_edit_intents";
 import { applyAffineMap } from "../core/voxel_rasterizer";
 import { voxelToRenderedSpaceMap } from "./brush_driver";
 
-// Shifts the brush plane off a voxel boundary, in units of the shape space. Must be larger
-// than the tolerance of the rasterizer's plane test.
-// Warning: the value is fixed and doesn't depend on the voxel size. If a layer voxel is
-// thinner than about 2 * PLANE_NUDGE along the plane normal in the shape space (e.g., for a
-// layer scaled down by a factor of 1000), the nudge moves the brush into the next voxel
-// slice, so the brush paints a different slice than the one shown in the viewport.
+/**
+ * Is the distance by which getNudgedPlanePosition shifts the brush plane off a voxel
+ * boundary, in units of the shape space. It must be larger than the tolerance of the
+ * rasterizer's plane test.
+ *
+ * Warning: the value is fixed and doesn't depend on the voxel size. If a layer voxel is
+ * thinner than about 2 * PLANE_NUDGE along the plane normal in the shape space (e.g., for a
+ * layer scaled down by a factor of 1000), the nudge moves the brush into the next voxel
+ * slice, so the brush paints a different slice than the one shown in the viewport.
+ */
 const PLANE_NUDGE = 1e-3;
 
 /**
- * The position of the brush plane along `planeAxis` of the shape space, moved slightly
- * towards the center of the layer voxel under the mouse.
+ * Rounds the coordinates of a floating mag-1 position of the layer that are almost
+ * integers. With a transformed layer, the position was mapped from the rendered space to
+ * the layer before, which can turn 192 into 191.99999999 and select the wrong voxel.
+ */
+export function roundAlmostIntegerPosition(position: Vector3): Vector3 {
+  return map3(roundIfAlmostInteger, position);
+}
+
+/**
+ * Returns the position of the brush plane along `planeAxis` of the shape space, moved
+ * slightly towards the center of the layer voxel under the mouse.
  *
  * The viewport shows every layer voxel that its plane cuts through. The rasterizer paints
  * exactly these if the brush lies in that plane. Any offset along the plane axis leaves
@@ -38,9 +53,10 @@ export function getNudgedPlanePosition(
   labeledMag: Vector3,
   layerToShapeSpace: (position: Vector3) => Vector3,
 ): number {
-  const hoveredVoxelCenter = positionInLayer.map(
+  const hoveredVoxelCenter = map3(
     (value, axis) => (Math.floor(value / labeledMag[axis]) + 0.5) * labeledMag[axis],
-  ) as Vector3;
+    positionInLayer,
+  );
   const hoveredVoxelOffset = layerToShapeSpace(hoveredVoxelCenter)[planeAxis] - planePosition;
   return planePosition + Math.sign(hoveredVoxelOffset) * PLANE_NUDGE;
 }
@@ -59,7 +75,7 @@ export function voxelToViewportSpaceMap(
   voxelSize: Vector3,
   rotationInRadian: Vector3,
 ): AffineMap {
-  // As in calculateGlobalPos.
+  // Builds the rotation as calculateGlobalPos does.
   const rotation = new Matrix4().makeRotationFromEuler(new Euler(...rotationInRadian, "ZYX"));
   // The elements are column-major, so row r of the inverse rotation is elements[4r..4r+2].
   const elements = rotation.elements;
@@ -91,9 +107,7 @@ export function createViewportBrushCenterFn(
 ): (position: Vector3) => Vector3 {
   const toViewportSpace = (position: Vector3) => applyAffineMap(layerToViewportSpace, position);
   return (position) => {
-    // With a transformed layer, the position was mapped from the rendered space to the
-    // layer before, which can turn 192 into 191.99999999 and select the wrong voxel.
-    const positionInLayer = position.map(roundIfAlmostInteger) as Vector3;
+    const positionInLayer = roundAlmostIntegerPosition(position);
     const center = toViewportSpace(positionInLayer);
     center[planeAxis] = getNudgedPlanePosition(
       center[planeAxis],

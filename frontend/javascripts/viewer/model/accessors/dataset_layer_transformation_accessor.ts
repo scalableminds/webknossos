@@ -163,8 +163,8 @@ export function getTransformsForLayer(
 }
 
 /**
- * Whether the transform is the identity, up to rounding errors: chaining a transform with
- * its inverse (e.g., for layers that share a rotation) leaves entries such as 1e-16.
+ * Returns whether the transform is the identity, up to rounding errors. Chaining a transform
+ * with its inverse (e.g., for layers that share a rotation) leaves entries such as 1e-16.
  */
 function equalsIdentityTransform(transform: Transform) {
   return (
@@ -315,9 +315,10 @@ export const hasDatasetTransforms = memoizeOne((dataset: APIDataset) => {
 });
 
 /**
- * Whether the given layer can be rendered natively. Without any transforms in the dataset, there
- * is nothing to render natively, and the toggle for it isn't shown either. A leftover setting
- * (e.g., after the transforms were removed) would still block editing the layer's transforms.
+ * Returns whether the given layer can be rendered natively. If the dataset has no transforms,
+ * no layer can: there is nothing to render natively, and the toggle for it isn't shown either.
+ * A leftover setting (e.g., from before the transforms were removed) would still block editing
+ * the layer's transforms.
  */
 export const isValidNativelyRenderedLayerName = (
   dataset: APIDataset | null | undefined,

@@ -105,12 +105,14 @@ export function runAxisForPlane(plane: OrthoView): RunAxis {
 }
 
 /**
- * The run order in which a stroke in a plane with the given normal is most compact, also
- * when the plane is oblique to the voxel grid (e.g., the brush plane of a transformed layer).
+ * Returns the run order in which a stroke in a plane with the given normal is most compact,
+ * also when the plane is oblique to the voxel grid (e.g., the brush plane of a transformed
+ * layer).
  * Within one row, a run covers the part of the row that the plane cuts through. That part
  * is longer the smaller the normal's component along the row, so that axis is the fastest.
  * On a tie, the order whose second axis has the smaller component wins, as consecutive rows
- * then merge into one run. For the normal of a viewport, this is runAxisForPlane's order.
+ * then merge into one run. For the normal of an axis-aligned viewport, this function returns
+ * the same order as runAxisForPlane.
  */
 export function runAxisForPlaneNormal(normal: Vector3): RunAxis {
   const componentAlong = (axis: number) => Math.abs(normal[axis % 3]);

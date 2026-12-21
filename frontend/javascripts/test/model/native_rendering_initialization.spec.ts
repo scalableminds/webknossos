@@ -4,8 +4,11 @@ import { hasRootSagaCrashed } from "viewer/model/sagas/root_saga";
 import Store from "viewer/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-// The view configuration that the user stored for the dataset, e.g., before the transforms
-// of the dataset were removed.
+/**
+ * Makes the server return a stored view configuration of the dataset with the given
+ * natively rendered layer, as if the user had stored it, e.g., before the transforms of the
+ * dataset were removed.
+ */
 function mockStoredNativelyRenderedLayerName(context: WebknossosTestContext, layerName: string) {
   vi.mocked(context.mocks.Request.sendJSONReceiveJSON).mockImplementation(async (url: string) =>
     url.startsWith("/api/datasetConfigurations/") ? { nativelyRenderedLayerName: layerName } : {},

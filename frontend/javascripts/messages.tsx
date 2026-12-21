@@ -205,6 +205,8 @@ instead. Only enable this option if you understand its effect. All layers will n
     validRange: readonly [bigint, bigint],
   ) =>
     `Cannot create a segment with id=${requestedId} because it is not between ${validRange[0]} and ${validRange[1]}.`,
+  "tracing.brush_transform_not_invertible":
+    "Brushing is not possible because the transform of the segmentation layer can't be inverted (e.g., because it scales an axis to 0).",
 
   "tracing.copy_maybe_mapped_cell_id":
     "Hit CTRL + I to copy the currently hovered segment id. Press CTRL + ALT + I if you want to copy the mapped id.",

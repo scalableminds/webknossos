@@ -160,8 +160,10 @@ function sentVoxelsInBucketOf(
   return { voxels, values };
 }
 
-// The voxels of the loaded mag-1 bucket that contains `voxel` which hold `value`, in the
-// format of sentVoxelsInBucketOf.
+/**
+ * Returns the voxels of the loaded mag-1 bucket that contains `voxel` which hold `value`,
+ * in the format of sentVoxelsInBucketOf.
+ */
 function localVoxelsWithValueInBucketOf(voxel: Vector3, value: number): Set<string> {
   const { cube } = Model.getSegmentationTracingLayer(VOLUME_TRACING_ID);
   const [x, y, z] = voxel.map((coordinate) => Math.floor(coordinate / 32));
@@ -294,7 +296,8 @@ describe("Volume save mode", () => {
         },
       ]),
     );
-    // Brushes at mag 1. A coarser mag's voxels are more than one mag-1 voxel thick along x.
+    // Sets a zoom step at which the brush paints at mag 1. The voxels of a coarser mag are
+    // more than one mag-1 voxel thick along x.
     Store.dispatch(setZoomStepAction(1));
     brushAt(position);
     await context.api.tracing.save();
@@ -302,7 +305,7 @@ describe("Volume save mode", () => {
     const sent = sentPartialBucketUpdates(context);
     expect(sent.length).toBeGreaterThan(0);
     for (const { voxelRunsBase64 } of sent) {
-      // The run order y, z, x, whose two fastest axes span the layer's YZ plane.
+      // Expects the run order y, z, x, whose two fastest axes span the layer's YZ plane.
       expect(atob(voxelRunsBase64).charCodeAt(1)).toBe(1);
     }
     // The other users receive exactly what the stroke painted: a slice of the layer at x = 40.

@@ -45,8 +45,11 @@ function diskIndices(plane: OrthoView): number[] {
   return indices;
 }
 
-// A ball of radius 12 around the bucket center, cut down to the voxels that a plane with
-// the given normal cuts through, as a brush dab in an obliquely transformed layer.
+/**
+ * Returns the indices of the voxels within a ball of radius 12 around the bucket center
+ * that the plane through that center with the given normal cuts through. A brush dab in an
+ * obliquely transformed layer paints such a disk.
+ */
 function obliqueDiskIndices(normal: Vector3): number[] {
   const halfThickness = 0.5 * normal.reduce((sum, component) => sum + Math.abs(component), 0);
   const indices: number[] = [];
@@ -82,7 +85,7 @@ describe("volume annotation core — bucket diff encoding", () => {
   });
 
   it("picks the most compact run order for an oblique plane", () => {
-    // A rotation by 30° around x and then by 40° around y.
+    // Is the normal of a plane that is rotated by 30° around x and then by 40° around y.
     const normal: Vector3 = [-0.643, 0.383, 0.663];
     const diff = diffOf(obliqueDiskIndices(normal));
     const sizes = ([0, 1, 2] as RunAxis[]).map((runAxis) => encodeBucketDiff(diff, runAxis).length);

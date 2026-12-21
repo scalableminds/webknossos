@@ -4,10 +4,12 @@ import TPS3D from "libs/thin_plate_spline";
 import type { Matrix4x4 } from "mjs";
 import type { NestedMatrix4, Vector3, Vector4 } from "viewer/constants";
 
-// Values closer than this to an integer are rounded to it. Chained
-// transforms (e.g., a rotation around a center) leave rounding errors such as
-// cos(90°) = 6e-17 that would otherwise make voxels that touch the plane flicker
-// in and out of the painted slice of the brush.
+/**
+ * Is the distance to the nearest integer below which roundIfAlmostInteger rounds a value.
+ * Chained transforms (e.g., a rotation around a center) leave rounding errors such as
+ * cos(90°) = 6e-17. Without rounding them away, voxels that touch the brush plane would
+ * flicker in and out of the painted slice of the brush.
+ */
 const MATRIX_ROUNDING_TOLERANCE = 1e-9;
 
 export function roundIfAlmostInteger(value: number): number {

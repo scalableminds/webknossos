@@ -76,7 +76,7 @@ import Dimensions from "viewer/model/dimensions";
 import { getSegmentIdRangeForElementClass } from "viewer/model/helpers/element_class_ranges";
 import {
   getTransformPointUnscaledFn,
-  roundIfAlmostInteger,
+  type Transform,
 } from "viewer/model/helpers/transformation_helpers";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select, take } from "viewer/model/sagas/effect_generators";
@@ -95,6 +95,7 @@ import { deleteSegmentDataVolumeAction } from "viewer/model/sagas/volume/update_
 import { getVoxelPerPixel } from "viewer/model/scaleinfo";
 import { runAxisForPlane } from "viewer/model/volumetracing/core/bucket_diff";
 import type { RunAxis } from "viewer/model/volumetracing/core/bucket_voxel_mask";
+import type { AffineMap } from "viewer/model/volumetracing/core/volume_edit_intents";
 import { isAffineMapInvertible } from "viewer/model/volumetracing/core/voxel_rasterizer";
 import {
   BrushDriver,
@@ -104,6 +105,7 @@ import {
 import {
   createViewportBrushCenterFn,
   getNudgedPlanePosition,
+  roundAlmostIntegerPosition,
   voxelToViewportSpaceMap,
 } from "viewer/model/volumetracing/integration/brush_plane";
 import { maskShapeFromVoxelBuffer2D } from "viewer/model/volumetracing/integration/fill_mask";
@@ -203,10 +205,106 @@ function* warnAboutInvalidSegmentId(): Saga<void> {
 type BrushStroke = {
   driver: BrushDriver;
   cube: DataCube;
-  // Run order of the wire encoding in which the stroke is most compact.
+  /** Is the run order of the wire encoding in which the stroke is most compact. */
   runAxis: RunAxis;
   saveMode: SaveMode;
 };
+
+type BrushShape = {
+  /** Contains the per-axis brush radius in units of the shape space. */
+  radius: Vector3;
+  /**
+   * Maps source-mag voxels of the layer into the space of the brush shape. Is undefined if
+   * the brush is given in source-mag voxels of the layer.
+   */
+  voxelToShapeSpace: AffineMap | undefined;
+  /** Maps a floating mag-1 position of the layer to the brush center in the shape space. */
+  getBrushCenter: (position: Vector3) => Vector3;
+};
+
+/**
+ * Returns the shape of a brush stroke. In a rotated viewport, the brush is a round disk in the
+ * viewport space (see voxelToViewportSpaceMap). For a transformed layer, it is given in
+ * mag-1 voxels of the rendered space and snaps to the layer's mag in that space, just as
+ * the brush preview does. Otherwise, it is given in source-mag voxels of the layer.
+ */
+function createBrushShape({
+  layerTransform,
+  flycamRotation,
+  voxelSizeFactor,
+  labeledMag,
+  brushMag,
+  diameterInMag,
+  planeAxis,
+}: {
+  layerTransform: Transform;
+  /** Is null if the viewport isn't rotated. */
+  flycamRotation: Vector3 | null;
+  voxelSizeFactor: Vector3;
+  labeledMag: Vector3;
+  brushMag: Vector3;
+  diameterInMag: Vector3;
+  planeAxis: 0 | 1 | 2;
+}): BrushShape {
+  // Keeps the radius unrounded. Together with the strict inside test of the rasterizer,
+  // a brush of size 1 then paints exactly the hovered voxel.
+  const radiusInMag = V3.scale(diameterInMag, 0.5);
+  if (flycamRotation != null) {
+    // Like the brush preview, the disk takes its diameter along x.
+    const radiusInUnit = (diameterInMag[0] * brushMag[0] * voxelSizeFactor[0]) / 2;
+    return {
+      radius: [radiusInUnit, radiusInUnit, radiusInUnit],
+      voxelToShapeSpace: voxelToViewportSpaceMap(
+        layerTransform,
+        labeledMag,
+        voxelSizeFactor,
+        flycamRotation,
+      ),
+      getBrushCenter: createViewportBrushCenterFn(
+        voxelToViewportSpaceMap(layerTransform, [1, 1, 1], voxelSizeFactor, flycamRotation),
+        planeAxis,
+        labeledMag,
+      ),
+    };
+  }
+  if (layerTransform !== IdentityTransform) {
+    const brushGrid = {
+      mag: brushMag,
+      origin: getGridOriginInRenderedSpace(brushMag, layerTransform),
+    };
+    const layerToRenderedSpace = getTransformPointUnscaledFn(layerTransform);
+    return {
+      radius: V3.scale3(radiusInMag, brushMag),
+      voxelToShapeSpace: voxelToRenderedSpaceMap(layerTransform, labeledMag),
+      getBrushCenter: (position) => {
+        const positionInLayer = roundAlmostIntegerPosition(position);
+        const positionInRenderedSpace = roundAlmostIntegerPosition(
+          layerToRenderedSpace(positionInLayer),
+        );
+        const center = getBrushCenterOnGrid(
+          positionInRenderedSpace,
+          brushGrid,
+          diameterInMag,
+          planeAxis,
+        );
+        center[planeAxis] = getNudgedPlanePosition(
+          positionInRenderedSpace[planeAxis],
+          planeAxis,
+          positionInLayer,
+          labeledMag,
+          layerToRenderedSpace,
+        );
+        return center;
+      },
+    };
+  }
+  return {
+    radius: radiusInMag,
+    voxelToShapeSpace: undefined,
+    getBrushCenter: (position) =>
+      getBrushCenterInMag(position, labeledMag, diameterInMag, planeAxis),
+  };
+}
 
 export function* editVolumeLayerAsync(): Saga<never> {
   // Waiting for the initialization is important. Otherwise, allowUpdate would be
@@ -339,7 +437,8 @@ export function* editVolumeLayerAsync(): Saga<never> {
     // Only the brush is driven from viewer/model/volumetracing; the trace
     // tool below still builds up a section labeler.
     let brushStroke: BrushStroke | null = null;
-    // Maps a floating mag-1 position to the brush center in source-mag voxels.
+    // Maps a floating mag-1 position of the layer to the brush center in the shape space
+    // (see BrushShape).
     let getBrushCenter: ((position: Vector3) => Vector3) | null = null;
     let lastBrushCenter: Vector3 | null = null;
 
@@ -366,71 +465,23 @@ export function* editVolumeLayerAsync(): Saga<never> {
               getBrushDiameterInMag(maximumBrushSize, voxelPerPixel, brushMag),
             )
           : drawDiameterInMag;
-      // Not rounded: together with the strict inside test of the rasterizer, a
-      // brush of size 1 paints exactly the hovered voxel.
-      const radiusInMag = V3.scale(diameterInMag, 0.5);
-      let radius = radiusInMag;
-      let voxelToShapeSpace;
-      if (isFlycamRotated) {
-        // In a rotated viewport, the brush is a round disk in the viewport plane, in the
-        // unit of the voxel size (see voxelToViewportSpaceMap). Like the brush preview, it
-        // takes its diameter along x.
-        const radiusInUnit = (diameterInMag[0] * brushMag[0] * voxelSize.factor[0]) / 2;
-        radius = [radiusInUnit, radiusInUnit, radiusInUnit];
-        voxelToShapeSpace = voxelToViewportSpaceMap(
-          layerTransform,
-          labeledMag,
-          voxelSize.factor,
-          flycamRotation,
-        );
-        getBrushCenter = createViewportBrushCenterFn(
-          voxelToViewportSpaceMap(layerTransform, [1, 1, 1], voxelSize.factor, flycamRotation),
-          planeAxis,
-          labeledMag,
-        );
-      } else if (isLayerTransformed) {
-        radius = V3.scale3(radiusInMag, brushMag);
-        voxelToShapeSpace = voxelToRenderedSpaceMap(layerTransform, labeledMag);
-        const brushGrid = {
-          mag: brushMag,
-          origin: getGridOriginInRenderedSpace(brushMag, layerTransform),
-        };
-        const layerToRenderedSpace = getTransformPointUnscaledFn(layerTransform);
-        getBrushCenter = (position) => {
-          // The position was mapped from the rendered space to the layer before.
-          // Mapping it back can turn 192 into 191.99999999, which would select
-          // the wrong slice.
-          const positionInLayer = position.map(roundIfAlmostInteger) as Vector3;
-          const positionInRenderedSpace = layerToRenderedSpace(positionInLayer).map(
-            roundIfAlmostInteger,
-          ) as Vector3;
-          const center = getBrushCenterOnGrid(
-            positionInRenderedSpace,
-            brushGrid,
-            diameterInMag,
-            planeAxis,
-          );
-          center[planeAxis] = getNudgedPlanePosition(
-            positionInRenderedSpace[planeAxis],
-            planeAxis,
-            positionInLayer,
-            labeledMag,
-            layerToRenderedSpace,
-          );
-          return center;
-        };
-      } else {
-        getBrushCenter = (position) =>
-          getBrushCenterInMag(position, labeledMag, diameterInMag, planeAxis);
-      }
+      const brushShape = createBrushShape({
+        layerTransform,
+        flycamRotation: isFlycamRotated ? flycamRotation : null,
+        voxelSizeFactor: voxelSize.factor,
+        labeledMag,
+        brushMag,
+        diameterInMag,
+        planeAxis,
+      });
+      const { radius, voxelToShapeSpace } = brushShape;
       if (voxelToShapeSpace != null && !isAffineMapInvertible(voxelToShapeSpace)) {
-        // Checked before the stroke starts, so that nothing was written when it's skipped.
-        yield* call(
-          [Toast, Toast.error],
-          "Brushing is not possible because the transform of the segmentation layer can't be inverted (e.g., because it scales an axis to 0).",
-        );
+        // Checks the map before the stroke starts, so that nothing is written when the
+        // stroke is skipped.
+        yield* call([Toast, Toast.error], messages["tracing.brush_transform_not_invertible"]);
         continue;
       }
+      getBrushCenter = brushShape.getBrushCenter;
       lastBrushCenter = getBrushCenter(startEditingAction.floatingPositionInLayerSpace);
       const saveMode = yield* call(getVolumeSaveMode);
       const driver = new BrushDriver(

@@ -282,8 +282,8 @@ function handleMoveFlycamOrtho(
 function FlycamReducer(state: WebknossosState, action: Action): WebknossosState {
   switch (action.type) {
     case "SET_DATASET": {
-      // The DatasetReducer already reset a natively rendered layer that doesn't exist in
-      // the new dataset.
+      // Relies on the DatasetReducer running first: it resets a natively rendered layer
+      // that doesn't exist in the new dataset.
       return update(state, {
         flycam: {
           currentMatrix: {

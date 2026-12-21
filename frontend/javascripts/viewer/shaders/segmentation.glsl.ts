@@ -303,7 +303,7 @@ export const getBrushOverlay: ShaderModule = {
         // In a rotated viewport, the brush is a round disk in the viewport plane, in the
         // unit of the voxel size, and doesn't snap to a voxel grid (see brush_plane.ts).
         // The fragment and the brush center both lie in that plane, so their 3D distance
-        // is their distance within the plane. Like the brush, take the diameter along x.
+        // is their distance within the plane. Takes the diameter along x, like the brush.
         vec3 deltaInUnit =
           (worldCoordUVW - transDim(brushCenterPosition)) * transDim(voxelSizeFactor);
         float radiusInUnit = brushDiameterInMag.x * brushMag.x * voxelSizeFactor.x / 2.0;

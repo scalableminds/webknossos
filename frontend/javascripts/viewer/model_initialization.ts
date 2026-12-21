@@ -947,20 +947,21 @@ function enforcePricingRestrictionsOnUserConfiguration(
   return userConfiguration;
 }
 
+/**
+ * Applies annotation-specific view configurations to the dataset settings, which are
+ * persisted per user per dataset. The AnnotationViewConfiguration currently only holds the
+ * "isDisabled" information per layer, which overrides the isDisabled information in
+ * DatasetConfiguration. Moreover, nativelyRenderedLayerName might be set to a layer that
+ * doesn't exist in this view or annotation, e.g., because it was set in another annotation.
+ * In this case, nativelyRenderedLayerName is set to null. The same happens if the dataset has
+ * no transforms, e.g., because they were removed. This also applies when viewing a dataset
+ * without an annotation.
+ */
 function applyAnnotationSpecificViewConfiguration(
   annotation: APIAnnotation | null | undefined,
   dataset: StoreDataset,
   originalDatasetSettings: DatasetConfiguration,
 ): DatasetConfiguration {
-  /**
-   * Apply annotation-specific view configurations to the dataset settings which are persisted
-   * per user per dataset. The AnnotationViewConfiguration currently only holds the "isDisabled"
-   * information per layer which should override the isDisabled information in DatasetConfiguration.
-   * Moreover, due to another annotation nativelyRenderedLayerName might be set to a layer which does
-   * not exist in this view / annotation. In this case, the nativelyRenderedLayerName should be set to null.
-   * The same applies if the dataset has no transforms (anymore), also when viewing a dataset.
-   */
-
   const initialDatasetSettings: Mutable<DatasetConfiguration> = cloneDeep(originalDatasetSettings);
   if (annotation?.viewConfiguration) {
     // The annotation already contains a user specific viewConfiguration. Merge that into the
@@ -968,8 +969,8 @@ function applyAnnotationSpecificViewConfiguration(
     merge(initialDatasetSettings, annotation.viewConfiguration);
   }
 
-  // Ensure configured nativelyRenderedLayerName is actually present in the dataset and that
-  // the dataset has transforms at all.
+  // Ensures that the configured nativelyRenderedLayerName exists in the dataset and that the
+  // dataset has transforms at all.
   if (
     initialDatasetSettings.nativelyRenderedLayerName != null &&
     !isValidNativelyRenderedLayerName(

@@ -26,6 +26,7 @@ import { areGeometriesTransformed, isSkeletonLayerVisible } from "./skeletontrac
 import {
   AnnotationTool,
   type AnnotationToolId,
+  isBrushTool,
   type Toolkit,
   Toolkits,
   VolumeTools,
@@ -88,8 +89,10 @@ type Params = {
   isOnly3DViewportVisible: boolean;
   isZoomInvalidForTracing: boolean;
   isEditableMappingActive: boolean;
-  // "affine" if the segmentation tracing layer is rendered with an affine transform,
-  // "other" for other transforms (thin plate splines).
+  /**
+   * Is "affine" if the segmentation tracing layer is rendered with an affine transform,
+   * "other" for other transforms (thin plate splines) and "none" without a transform.
+   */
   segmentationTracingTransform: "none" | "affine" | "other";
   isJSONMappingActive: boolean;
   isFlycamRotated: boolean;
@@ -138,15 +141,16 @@ const noVisibleSegmentationTracingRule = new DisableRule(
     isSegmentationTracingVisible ? null : DISABLED_EXPLANATION.NO_VISIBLE_SEGMENTATION_TRACING,
 );
 
-// The brush works under any affine transform of the segmentation layer and in a rotated
-// viewport (see rasterizeTransformedCapsule). The other volume tools work in axis-aligned
-// planes of the layer and support neither yet.
-const BrushTools = [AnnotationTool.BRUSH, AnnotationTool.ERASE_BRUSH] as AnnotationTool[];
-
+/**
+ * Disables all volume tools except the brushes in a rotated viewport. The brush works in a
+ * rotated viewport and under any affine transform of the segmentation layer (see
+ * rasterizeTransformedCapsule). The other volume tools work in axis-aligned planes of the
+ * layer and support neither yet.
+ */
 const rotationVolumeRule = new DisableRule(
   VolumeToolsWithProofreading,
   ({ isFlycamRotated }, tool) =>
-    isFlycamRotated && !BrushTools.includes(tool) ? DISABLED_EXPLANATION.ROTATION_ACTIVE : null,
+    isFlycamRotated && !isBrushTool(tool) ? DISABLED_EXPLANATION.ROTATION_ACTIVE : null,
 );
 
 const zoomInvalidForTracingVolumeRule = new DisableRule(
@@ -186,7 +190,7 @@ const segmentationTransformedRule = new DisableRule(
     if (segmentationTracingTransform === "other") {
       return DISABLED_EXPLANATION.SEGMENTATION_LAYER_TRANSFORMED_NON_AFFINE;
     }
-    return BrushTools.includes(tool) ? null : DISABLED_EXPLANATION.SEGMENTATION_LAYER_TRANSFORMED;
+    return isBrushTool(tool) ? null : DISABLED_EXPLANATION.SEGMENTATION_LAYER_TRANSFORMED;
   },
 );
 

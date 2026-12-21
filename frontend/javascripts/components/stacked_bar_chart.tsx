@@ -7,9 +7,59 @@ export const colors = {
   active: "var(--ant-color-info)",
   open: "var(--ant-color-warning)",
 };
-const indexToType = ["finished", "active", "open"];
+const segmentTypes = ["finished", "active", "open"] as const;
 
-export default function StackedBarChart({ a, b, c }: { a: number; b: number; c: number }) {
+type StackedBarChartProps = {
+  a: number;
+  b: number;
+  c: number;
+  // Renders a thin bar without the numbers, e.g. for table cells with little space.
+  compact?: boolean;
+};
+
+export default function StackedBarChart({ a, b, c, compact = false }: StackedBarChartProps) {
+  return compact ? (
+    <CompactStackedBar values={[a, b, c]} />
+  ) : (
+    <LabeledStackedBar a={a} b={b} c={c} />
+  );
+}
+
+const COMPACT_BAR_HEIGHT = 8;
+// Keeps small shares visible next to large ones.
+const COMPACT_MIN_SEGMENT_WIDTH = 4;
+
+function CompactStackedBar({ values }: { values: number[] }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        gap: 1,
+        height: COMPACT_BAR_HEIGHT,
+        borderRadius: COMPACT_BAR_HEIGHT / 2,
+        overflow: "hidden",
+        // Only visible if all values are zero.
+        background: "var(--ant-color-fill-secondary)",
+      }}
+    >
+      {values.map((value, index) => {
+        const type = segmentTypes[index];
+        return value > 0 ? (
+          <div
+            key={type}
+            style={{
+              flex: `${value} 0 0`,
+              minWidth: COMPACT_MIN_SEGMENT_WIDTH,
+              background: colors[type],
+            }}
+          />
+        ) : null;
+      })}
+    </div>
+  );
+}
+
+function LabeledStackedBar({ a, b, c }: { a: number; b: number; c: number }) {
   const total = a + b + c;
   const percentages = [a, b, c].map((el) => Math.ceil((el / total) * 100));
   const minPercentage = 10;
@@ -31,12 +81,11 @@ export default function StackedBarChart({ a, b, c }: { a: number; b: number; c: 
       }}
     >
       {[a, b, c].map((number, index) => {
-        const type = indexToType[index];
+        const type = segmentTypes[index];
         return (
           <div
             key={type}
             style={{
-              // @ts-expect-error ts-migrate(7053) FIXME: Element implicitly has an 'any' type because expre... Remove this comment to see the full error message
               background: colors[type],
               minWidth: `${renderedPercentages[index]}%`,
               display: percentages[index] === 0 ? "none" : "inline-block",

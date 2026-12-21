@@ -15,6 +15,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import AdminPage from "admin/admin_page";
 import { getAdminTablePagination } from "admin/admin_table_pagination";
 import { getTasks } from "admin/api/tasks";
+import {
+  compareByProgress,
+  matchesProgressFilter,
+  progressFilters,
+} from "admin/project/project_progress";
+import ProjectProgressCell from "admin/project/project_progress_cell";
 import TransferAllTasksModal from "admin/project/transfer_all_tasks_modal";
 import {
   deleteProject as deleteProjectAPI,
@@ -263,18 +269,15 @@ function ProjectListView() {
             width={250}
           />
           <Column
-            title="Pending Task Instances"
-            dataIndex="pendingInstances"
-            align="right"
-            key="pendingInstances"
-            sorter={compareBy<APIProjectWithStatus>((project) => project.pendingInstances)}
-            filters={greaterThanZeroFilters}
-            onFilter={(value, project: APIProjectWithStatus) => {
-              if (value === "0") {
-                return project.pendingInstances === 0;
-              }
-              return project.pendingInstances > 0;
-            }}
+            title="Progress"
+            key="progress"
+            width={220}
+            sorter={compareByProgress}
+            render={(__, project: APIProjectWithStatus) => (
+              <ProjectProgressCell project={project} />
+            )}
+            filters={progressFilters}
+            onFilter={matchesProgressFilter}
           />
           <Column
             title={<Tooltip title="Total annotating time spent on this project">Time</Tooltip>}

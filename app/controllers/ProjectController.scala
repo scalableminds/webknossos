@@ -51,12 +51,9 @@ class ProjectController @Inject() (
   def listWithStatus: Action[AnyContent] = sil.SecuredAction.fox { implicit request =>
     for {
       projects <- projectDAO.findAll ?~> Msg.Project.listFailed
-      allCounts <- taskDAO.countPendingInstancesAndTimeByProject
+      statusByProject <- taskDAO.countInstancesAndTimeByProject(projects.map(_._id))
       js <- Fox.serialCombined(projects) { project =>
-        for {
-          pendingInstancesAndTime <- Fox.successful(allCounts.getOrElse(project._id, (0L, 0L)))
-          r <- projectService.publicWritesWithStatus(project, pendingInstancesAndTime._1, pendingInstancesAndTime._2)
-        } yield r
+        projectService.publicWritesWithStatus(project, statusByProject.getOrElse(project._id, ProjectTaskStatus.empty))
       }
     } yield Ok(Json.toJson(js))
   }
@@ -152,12 +149,9 @@ class ProjectController @Inject() (
     for {
       _ <- taskTypeDAO.findOne(taskTypeId) ?~> Msg.TaskType.notFound(taskTypeId) ~> NOT_FOUND
       projects <- projectDAO.findAllWithTaskType(taskTypeId.toString) ?~> Msg.Project.listFailed
-      allCounts <- taskDAO.countPendingInstancesAndTimeByProject
+      statusByProject <- taskDAO.countInstancesAndTimeByProject(projects.map(_._id))
       js <- Fox.serialCombined(projects) { project =>
-        for {
-          pendingInstancesAndTime <- Fox.successful(allCounts.getOrElse(project._id, (0L, 0L)))
-          r <- projectService.publicWritesWithStatus(project, pendingInstancesAndTime._1, pendingInstancesAndTime._2)
-        } yield r
+        projectService.publicWritesWithStatus(project, statusByProject.getOrElse(project._id, ProjectTaskStatus.empty))
       }
     } yield Ok(Json.toJson(js))
   }
@@ -197,8 +191,11 @@ class ProjectController @Inject() (
           userService.isTeamManagerOrAdminOf(request.identity, project._team)
         ) ?~> Msg.notAllowed ~> FORBIDDEN
         _ <- taskDAO.incrementTotalInstancesOfAllWithProject(project._id, delta.getOrElse(1L))
-        pendingInstancesAndTime <- taskDAO.countPendingInstancesAndTimeForProject(project._id)
-        js <- projectService.publicWritesWithStatus(project, pendingInstancesAndTime._1, pendingInstancesAndTime._2)
+        statusByProject <- taskDAO.countInstancesAndTimeByProject(List(project._id))
+        js <- projectService.publicWritesWithStatus(
+          project,
+          statusByProject.getOrElse(project._id, ProjectTaskStatus.empty)
+        )
       } yield Ok(js)
     }
 

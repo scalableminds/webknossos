@@ -36,6 +36,17 @@ case class Task(
     isDeleted: Boolean = false
 )
 
+case class ProjectTaskStatus(
+    pendingInstances: Long,
+    activeInstances: Long,
+    finishedInstances: Long,
+    tracingTime: Long
+)
+
+object ProjectTaskStatus {
+  val empty: ProjectTaskStatus = ProjectTaskStatus(0L, 0L, 0L, 0L)
+}
+
 class TaskDAO @Inject() (sqlClient: SqlClient)(implicit ec: ExecutionContext)
     extends SQLDAO[Task, TasksRow, Tasks](sqlClient) {
   protected val collection = Tasks
@@ -255,21 +266,51 @@ class TaskDAO @Inject() (sqlClient: SqlClient)(implicit ec: ExecutionContext)
     } yield parsed
   }
 
-  def countPendingInstancesAndTimeForProject(projectId: ObjectId): Fox[(Long, Long)] =
-    for {
-      result <- run(q"""SELECT SUM(pendingInstances), SUM(tracingtime)
-                        FROM webknossos.tasks_
-                        WHERE _project = $projectId
-                        GROUP BY _project""".as[(Long, Option[Long])])
-      firstResult <- result.headOption.toFox
-    } yield (firstResult._1, firstResult._2.getOrElse(0L))
-
-  def countPendingInstancesAndTimeByProject: Fox[Map[ObjectId, (Long, Long)]] =
-    for {
-      rowsRaw <- run(q"""SELECT _project, SUM(pendingInstances), SUM(tracingtime)
-                         FROM webknossos.tasks_
-                         GROUP BY _project""".as[(String, Long, Option[Long])])
-    } yield rowsRaw.toList.map(r => (ObjectId(r._1), (r._2, r._3.getOrElse(0L)))).toMap
+  // Aggregates the task instance counts and the tracing time for all passed projects in a single query.
+  // An instance is active if it has an active task annotation, and finished if it is neither pending nor active
+  // (same definition as in TaskService.statusOf and in the project progress report).
+  // Projects without tasks are missing from the result.
+  def countInstancesAndTimeByProject(projectIds: List[ObjectId]): Fox[Map[ObjectId, ProjectTaskStatus]] =
+    if (projectIds.isEmpty) Fox.successful(Map.empty)
+    else
+      for {
+        rowsRaw <- run(
+          q"""WITH taskSums AS (
+                SELECT
+                  _project,
+                  SUM(totalInstances) AS totalInstances,
+                  SUM(pendingInstances) AS pendingInstances,
+                  SUM(tracingTime) AS tracingTime
+                FROM webknossos.tasks_
+                WHERE _project IN ${SqlToken.tupleFromList(projectIds)}
+                GROUP BY _project
+              ),
+              activeCounts AS (
+                SELECT t._project, COUNT(*) AS activeInstances
+                FROM webknossos.annotations_ a
+                JOIN webknossos.tasks_ t ON a._task = t._id
+                WHERE a.typ = ${AnnotationType.Task}
+                AND a.state = ${AnnotationState.Active}
+                AND t._project IN ${SqlToken.tupleFromList(projectIds)}
+                GROUP BY t._project
+              )
+              SELECT
+                s._project,
+                s.totalInstances,
+                s.pendingInstances,
+                COALESCE(a.activeInstances, 0),
+                COALESCE(s.tracingTime, 0)
+              FROM taskSums s
+              LEFT JOIN activeCounts a ON a._project = s._project""".as[(ObjectId, Long, Long, Long, Long)]
+        )
+      } yield rowsRaw.map { case (projectId, totalInstances, pendingInstances, activeInstances, tracingTime) =>
+        projectId -> ProjectTaskStatus(
+          pendingInstances,
+          activeInstances,
+          finishedInstances = Math.max(0L, totalInstances - pendingInstances - activeInstances),
+          tracingTime
+        )
+      }.toMap
 
   def listExperienceDomains(organizationId: String): Fox[List[String]] =
     for {

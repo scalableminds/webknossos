@@ -18,6 +18,8 @@ Create a Project
 
 To pause or resume a project, open `Task Management > Annotation Projects` and click the pause/resume icon in the project's `Actions` column.
 
+The `Progress` column of the project list shows how far along each project is: a bar with the finished, active, and pending task instances and the share of finished instances. Hover over the bar to see the exact numbers. You can sort the list by progress and filter it, e.g., for projects with pending instances or for projects where all instances are finished.
+
 
 ## Project Progress and Statistics
 

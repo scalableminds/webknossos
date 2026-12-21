@@ -507,6 +507,8 @@ export type APIProjectCreator = Pick<
 export type APIProjectUpdater = APIProjectCreator;
 export type APIProjectWithStatus = APIProject & {
   readonly pendingInstances: number;
+  readonly activeInstances: number;
+  readonly finishedInstances: number;
   readonly tracingTime: number;
 };
 export type APITask = {

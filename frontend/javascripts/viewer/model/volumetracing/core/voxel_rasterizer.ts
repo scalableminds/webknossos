@@ -265,7 +265,7 @@ function createPlaneSlab(
   return { reachesBox, rowRange };
 }
 
-function applyAffineMap(map: AffineMap, point: Vector3): Vector3 {
+export function applyAffineMap(map: AffineMap, point: Vector3): Vector3 {
   const { linear, offset } = map;
   return [
     linear[0] * point[0] + linear[1] * point[1] + linear[2] * point[2] + offset[0],

@@ -1,9 +1,15 @@
 /**
  * Where the brush lies when its shape space differs from the layer's voxels: for a
- * transformed layer, the rendered space. See the brush shape in core/volume_edit_intents.ts.
+ * transformed layer (the rendered space) and for a rotated viewport (the viewport space,
+ * see voxelToViewportSpaceMap). See the brush shape in core/volume_edit_intents.ts.
  */
 
+import { Euler, Matrix4 } from "three";
+import { roundIfAlmostInteger, type Transform } from "viewer/model/helpers/transformation_helpers";
 import type { Vector3 } from "../core/volume_annotation_types";
+import { type AffineMap, buildAffineLinear } from "../core/volume_edit_intents";
+import { applyAffineMap } from "../core/voxel_rasterizer";
+import { voxelToRenderedSpaceMap } from "./brush_driver";
 
 // Shifts the brush plane off a voxel boundary, in units of the shape space. Must be larger
 // than the tolerance of the rasterizer's plane test.
@@ -37,4 +43,65 @@ export function getNudgedPlanePosition(
   ) as Vector3;
   const hoveredVoxelOffset = layerToShapeSpace(hoveredVoxelCenter)[planeAxis] - planePosition;
   return planePosition + Math.sign(hoveredVoxelOffset) * PLANE_NUDGE;
+}
+
+/**
+ * Maps voxels of `mag` of a layer into the viewport space of a rotated camera, measured in
+ * the unit of the voxel size (e.g., nm): first into the rendered space (see
+ * voxelToRenderedSpaceMap), then scaled by the voxel size and rotated by the inverse of the
+ * camera rotation. The camera rotates in physical space (see calculateGlobalPos). So, the
+ * viewport plane is perpendicular to the viewport's third axis in this space, and a round
+ * brush is a round disk in it.
+ */
+export function voxelToViewportSpaceMap(
+  transform: Transform,
+  mag: Vector3,
+  voxelSize: Vector3,
+  rotationInRadian: Vector3,
+): AffineMap {
+  // As in calculateGlobalPos.
+  const rotation = new Matrix4().makeRotationFromEuler(new Euler(...rotationInRadian, "ZYX"));
+  // The elements are column-major, so row r of the inverse rotation is elements[4r..4r+2].
+  const elements = rotation.elements;
+  const renderedToViewport = (row: number, column: number) =>
+    elements[row * 4 + column] * voxelSize[column];
+
+  const { linear, offset } = voxelToRenderedSpaceMap(transform, mag);
+  const composedLinear = buildAffineLinear((row, column) =>
+    // Without rounding, a rotation by 90° would leave entries like 1e-15 instead of 0.
+    roundIfAlmostInteger(
+      [0, 1, 2].reduce((sum, k) => sum + renderedToViewport(row, k) * linear[k * 3 + column], 0),
+    ),
+  );
+  const composedOffset = [0, 1, 2].map((row) =>
+    [0, 1, 2].reduce((sum, k) => sum + renderedToViewport(row, k) * offset[k], 0),
+  ) as Vector3;
+  return { linear: composedLinear, offset: composedOffset };
+}
+
+/**
+ * Maps a floating mag-1 position of the layer to the brush center in the viewport space of
+ * a rotated camera (see voxelToViewportSpaceMap). Unlike in an unrotated viewport, the
+ * center doesn't snap to a voxel grid: the layer's grid is oblique to the viewport.
+ */
+export function createViewportBrushCenterFn(
+  layerToViewportSpace: AffineMap,
+  planeAxis: 0 | 1 | 2,
+  labeledMag: Vector3,
+): (position: Vector3) => Vector3 {
+  const toViewportSpace = (position: Vector3) => applyAffineMap(layerToViewportSpace, position);
+  return (position) => {
+    // With a transformed layer, the position was mapped from the rendered space to the
+    // layer before, which can turn 192 into 191.99999999 and select the wrong voxel.
+    const positionInLayer = position.map(roundIfAlmostInteger) as Vector3;
+    const center = toViewportSpace(positionInLayer);
+    center[planeAxis] = getNudgedPlanePosition(
+      center[planeAxis],
+      planeAxis,
+      positionInLayer,
+      labeledMag,
+      toViewportSpace,
+    );
+    return center;
+  };
 }

@@ -118,6 +118,7 @@ describe("VolumeTracingSaga", () => {
     saga.next(AnnotationTool.BRUSH);
     saga.next(false);
     saga.next(IdentityTransform); // pass the transform of the segmentation layer
+    saga.next([0, 0, 0]); // pass the rotation of the flycam
     // pass labeled mag
     saga.next({
       mag: [1, 1, 1],
@@ -162,6 +163,7 @@ describe("VolumeTracingSaga", () => {
     saga.next(AnnotationTool.TRACE);
     saga.next(false);
     saga.next(IdentityTransform); // pass the transform of the segmentation layer
+    saga.next([0, 0, 0]); // pass the rotation of the flycam
     saga.next({
       mag: [1, 1, 1],
       zoomStep: 0,
@@ -198,12 +200,15 @@ describe("VolumeTracingSaga", () => {
     saga.next(addToContourList([1, 2, 3]));
     saga.next(OrthoViews.PLANE_XY);
     saga.next(IdentityTransform); // pass the unchanged transform of the segmentation layer
+    saga.next([0, 0, 0]); // pass the rotation of the flycam
     saga.next(addToContourList([2, 3, 4]));
     saga.next(OrthoViews.PLANE_XY);
     saga.next(IdentityTransform);
+    saga.next([0, 0, 0]); // pass the rotation of the flycam
     saga.next(addToContourList([3, 4, 5]));
     saga.next(OrthoViews.PLANE_XY);
     saga.next(IdentityTransform);
+    saga.next([0, 0, 0]); // pass the rotation of the flycam
     expect(sectionLabeler.minCoord).toEqual([-1, 0, 1]);
     expect(sectionLabeler.maxCoord).toEqual([5, 6, 7]);
   });
@@ -221,6 +226,7 @@ describe("VolumeTracingSaga", () => {
     saga.next(AnnotationTool.TRACE);
     saga.next(false);
     saga.next(IdentityTransform); // pass the transform of the segmentation layer
+    saga.next([0, 0, 0]); // pass the rotation of the flycam
     saga.next({
       mag: [1, 1, 1],
       zoomStep: 0,
@@ -256,6 +262,8 @@ describe("VolumeTracingSaga", () => {
     saga.next(mockActionChannel);
     saga.next(addToContourList([1, 2, 3]));
     saga.next(OrthoViews.PLANE_XY);
+    saga.next(IdentityTransform); // pass the unchanged transform of the segmentation layer
+    saga.next([0, 0, 0]); // pass the unchanged rotation of the flycam
     // Validate that finishLayer was called
     const wroteVoxelsBox = {
       value: false,
@@ -288,6 +296,7 @@ describe("VolumeTracingSaga", () => {
     saga.next(AnnotationTool.TRACE);
     saga.next(false);
     saga.next(IdentityTransform); // pass the transform of the segmentation layer
+    saga.next([0, 0, 0]); // pass the rotation of the flycam
     saga.next({
       mag: [1, 1, 1],
       zoomStep: 0,
@@ -323,6 +332,8 @@ describe("VolumeTracingSaga", () => {
     saga.next(mockActionChannel);
     saga.next(addToContourList([1, 2, 3]));
     saga.next(OrthoViews.PLANE_XY);
+    saga.next(IdentityTransform); // pass the unchanged transform of the segmentation layer
+    saga.next([0, 0, 0]); // pass the unchanged rotation of the flycam
     const wroteVoxelsBox = {
       value: false,
     };
@@ -370,6 +381,7 @@ describe("VolumeTracingSaga", () => {
     saga.next(AnnotationTool.BRUSH);
     saga.next(false);
     saga.next(IdentityTransform); // pass the transform of the segmentation layer
+    saga.next([0, 0, 0]); // pass the rotation of the flycam
     // pass labeled mag
     saga.next({
       mag: [1, 1, 1],

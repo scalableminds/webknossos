@@ -138,8 +138,15 @@ const noVisibleSegmentationTracingRule = new DisableRule(
     isSegmentationTracingVisible ? null : DISABLED_EXPLANATION.NO_VISIBLE_SEGMENTATION_TRACING,
 );
 
-const rotationVolumeRule = new DisableRule(VolumeToolsWithProofreading, ({ isFlycamRotated }) =>
-  isFlycamRotated ? DISABLED_EXPLANATION.ROTATION_ACTIVE : null,
+// The brush works under any affine transform of the segmentation layer and in a rotated
+// viewport (see rasterizeTransformedCapsule). The other volume tools work in axis-aligned
+// planes of the layer and support neither yet.
+const BrushTools = [AnnotationTool.BRUSH, AnnotationTool.ERASE_BRUSH] as AnnotationTool[];
+
+const rotationVolumeRule = new DisableRule(
+  VolumeToolsWithProofreading,
+  ({ isFlycamRotated }, tool) =>
+    isFlycamRotated && !BrushTools.includes(tool) ? DISABLED_EXPLANATION.ROTATION_ACTIVE : null,
 );
 
 const zoomInvalidForTracingVolumeRule = new DisableRule(
@@ -170,10 +177,6 @@ const editableMappingActiveRule = new DisableRule(VolumeTools, ({ isEditableMapp
   isEditableMappingActive ? DISABLED_EXPLANATION.EDITABLE_MAPPING_ACTIVE : null,
 );
 
-// The brush works under any affine transform of the segmentation layer (see
-// rasterizeTransformedCapsule). The other volume tools work in axis-aligned planes of
-// the layer and don't support transforms yet.
-const BrushTools = [AnnotationTool.BRUSH, AnnotationTool.ERASE_BRUSH] as AnnotationTool[];
 const segmentationTransformedRule = new DisableRule(
   VolumeToolsWithProofreading,
   ({ segmentationTracingTransform }, tool) => {

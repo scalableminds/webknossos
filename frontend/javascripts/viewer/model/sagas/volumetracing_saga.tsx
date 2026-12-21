@@ -23,6 +23,7 @@ import {
   isInSupportedValueRangeForLayer,
 } from "viewer/model/accessors/dataset_accessor";
 import { getGlobalVoxelSizeFromState } from "viewer/model/accessors/dataset_layer_transformation_accessor";
+import { getRotationInRadian } from "viewer/model/accessors/flycam_accessor";
 import {
   AnnotationTool,
   isBrushTool,
@@ -100,7 +101,11 @@ import {
   getRunAxisForTransformedBrush,
   voxelToRenderedSpaceMap,
 } from "viewer/model/volumetracing/integration/brush_driver";
-import { getNudgedPlanePosition } from "viewer/model/volumetracing/integration/brush_plane";
+import {
+  createViewportBrushCenterFn,
+  getNudgedPlanePosition,
+  voxelToViewportSpaceMap,
+} from "viewer/model/volumetracing/integration/brush_plane";
 import { maskShapeFromVoxelBuffer2D } from "viewer/model/volumetracing/integration/fill_mask";
 import type { SaveMode } from "viewer/model/volumetracing/integration/tool_driver_types";
 import type SectionLabeler from "viewer/model/volumetracing/legacy/section_labeling";
@@ -248,14 +253,20 @@ export function* editVolumeLayerAsync(): Saga<never> {
       continue;
     }
 
-    // Only the brush supports a transformed segmentation layer. The tool rules
-    // disable the other tools in that case (see disabled_tool_accessor.ts).
+    // Only the brush supports an (affinely) transformed segmentation layer and a rotated
+    // viewport. The tool rules disable the other tools in these cases (see
+    // disabled_tool_accessor.ts).
     const layerTransform = yield* select((state) =>
       getTransformForSegmentationTracing(state, volumeTracing),
     );
+    const flycamRotation = yield* select((state) => getRotationInRadian(state.flycam));
     const isLayerTransformed = layerTransform !== IdentityTransform;
-    if (isLayerTransformed && (!isBrushTool(activeTool) || layerTransform.type !== "affine")) {
-      console.warn("Ignoring volume action: The tool does not support the layer's transform.");
+    const isFlycamRotated = !V3.equals(flycamRotation, [0, 0, 0]);
+    if (
+      ((isLayerTransformed || isFlycamRotated) && !isBrushTool(activeTool)) ||
+      layerTransform.type !== "affine"
+    ) {
+      console.warn("Ignoring volume action: The tool does not support the transform or rotation.");
       continue;
     }
 
@@ -301,17 +312,18 @@ export function* editVolumeLayerAsync(): Saga<never> {
     const { zoomStep: labeledZoomStep, mag: labeledMag } = maybeLabeledMagWithZoomStep;
 
     // The section labeler works in an axis-aligned plane of the layer, which the
-    // viewport plane isn't for a transformed layer. Without it, the brush neither
-    // fills closed strokes nor registers them for volume interpolation.
-    const currentSectionLabeler = isLayerTransformed
-      ? null
-      : yield* call(
-          createSectionLabeler,
-          volumeTracing,
-          startEditingAction.planeId,
-          labeledMag,
-          (thirdDim) => startEditingAction.positionInLayerSpace[thirdDim],
-        );
+    // viewport plane isn't for a transformed layer or a rotated viewport. Without it,
+    // the brush neither fills closed strokes nor registers them for volume interpolation.
+    const currentSectionLabeler =
+      isLayerTransformed || isFlycamRotated
+        ? null
+        : yield* call(
+            createSectionLabeler,
+            volumeTracing,
+            startEditingAction.planeId,
+            labeledMag,
+            (thirdDim) => startEditingAction.positionInLayerSpace[thirdDim],
+          );
     const initialViewport = yield* select((state) => state.viewModeData.plane.activeViewport);
     const segmentationLayer = yield* call(
       [Model, Model.getSegmentationTracingLayer],
@@ -359,7 +371,24 @@ export function* editVolumeLayerAsync(): Saga<never> {
       const radiusInMag = V3.scale(diameterInMag, 0.5);
       let radius = radiusInMag;
       let voxelToShapeSpace;
-      if (isLayerTransformed) {
+      if (isFlycamRotated) {
+        // In a rotated viewport, the brush is a round disk in the viewport plane, in the
+        // unit of the voxel size (see voxelToViewportSpaceMap). Like the brush preview, it
+        // takes its diameter along x.
+        const radiusInUnit = (diameterInMag[0] * brushMag[0] * voxelSize.factor[0]) / 2;
+        radius = [radiusInUnit, radiusInUnit, radiusInUnit];
+        voxelToShapeSpace = voxelToViewportSpaceMap(
+          layerTransform,
+          labeledMag,
+          voxelSize.factor,
+          flycamRotation,
+        );
+        getBrushCenter = createViewportBrushCenterFn(
+          voxelToViewportSpaceMap(layerTransform, [1, 1, 1], voxelSize.factor, flycamRotation),
+          planeAxis,
+          labeledMag,
+        );
+      } else if (isLayerTransformed) {
         radius = V3.scale3(radiusInMag, brushMag);
         voxelToShapeSpace = voxelToRenderedSpaceMap(layerTransform, labeledMag);
         const brushGrid = {
@@ -466,10 +495,14 @@ export function* editVolumeLayerAsync(): Saga<never> {
       const currentLayerTransform = yield* select((state) =>
         getTransformForSegmentationTracing(state, volumeTracing),
       );
-      if (currentLayerTransform !== layerTransform) {
-        // The stroke maps positions with the transform from pointer-down. If the
-        // transform changed (e.g., native rendering was toggled), the positions belong
-        // to another space, so the stroke ends here.
+      const currentFlycamRotation = yield* select((state) => getRotationInRadian(state.flycam));
+      if (
+        currentLayerTransform !== layerTransform ||
+        !V3.equals(currentFlycamRotation, flycamRotation)
+      ) {
+        // The stroke maps positions with the transform and the viewport rotation from
+        // pointer-down. If either changed (e.g., native rendering was toggled), the
+        // positions belong to another space, so the stroke ends here.
         channel.close();
         break;
       }

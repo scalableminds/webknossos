@@ -70,6 +70,25 @@ The following modes and actions are available in the toolbar when working with s
 ![Restrict Fill](./images/icon_restricted_floodfill.jpg){align=left width="60"} 
 **Restrict Fill by Bounding Box**: When enabled, the fill operation is restricted to the smallest bounding box that encloses the clicked position. This is useful when correcting a segmentation in a small bounding box (e.g., when curating training data).
 
+## Brushing Transformed Layers and Rotated Viewports
+
+!!! info "Experimental"
+    Brushing on transformed segmentation layers and in rotated viewports is experimental. Check the painted voxels, especially for rotations that aren't multiples of 90°.
+
+The Brush and the Eraser (Brush) also work in two cases in which the other volume tools are disabled:
+
+- **Transformed segmentation layer:** The segmentation layer is shown with an affine transform, e.g., translated, scaled or rotated (see the [Live Layer Transform Editor](../ui/layers.md#live-layer-transform-editor)). You don't need to render the layer natively to brush. The brush paints in the plane that the viewport shows and labels the voxels of the layer that this plane cuts through. For rotations by multiples of 90°, the brush and its preview snap to the voxels of the layer. For other rotations, the voxels of the layer are tilted against the viewport. Then, the painted voxels form a staircase, and the preview only roughly matches them.
+- **Rotated viewports:** While the viewports are [rotated](../ui/toolbar.md#rotating-the-viewports), the brush is a round disk in the viewport plane and doesn't snap to the voxels. It labels the voxels whose centers lie within the disk and that the viewport plane cuts through. So, the edge of the painted area is less smooth than the preview.
+
+In both cases, the following limitations apply:
+
+- Drawing around an object in one continuous motion doesn't fill the inside area.
+- Brush strokes aren't registered for [volume interpolation](#volume-interpolation), and the `Interpolate` button is disabled.
+- If the transform of the layer or the rotation of the viewports changes during a stroke, the stroke ends.
+- Layers with a thin plate spline transform can't be brushed.
+
+To use the other volume tools, render the segmentation layer natively via the transform icon to the left of the layer's `···` menu, and reset the rotation to 0, 0, 0.
+
 ## Annotating in Different Magnifications
 
 Like the image data, a volume annotation layer is stored in several [magnifications](../terminology.md) (mags): `1-1-1` is full resolution, `4-4-4` is downsampled by a factor of 4 in each dimension, and so on. When you zoom out, WEBKNOSSOS switches to a coarser mag, and the volume tools label voxels in the mag that is currently shown.

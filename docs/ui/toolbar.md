@@ -43,7 +43,9 @@ You can also rotate with the keyboard. The rotation axis depends on the active v
 The keyboard rotation speed can be adjusted with the `Keyboard Rotation` setting in the [Controls settings](./layers.md). All bindings can be [customized](./keyboard_shortcuts.md#customizing-shortcuts). The current rotation is also stored in [sharing links](../sharing/annotation_sharing.md#link-sharing).
 
 !!! info "Limitations while rotated"
-    Some tools only work on an unrotated view. While the viewports are rotated, the volume annotation tools (Brush, Trace, their erase variants, Fill Tool, and Quick Select), the Proofreading tool, the Bounding Box tool, and the area measurement tool are disabled. Hovering over a disabled tool shows the reason. Reset the rotation to 0, 0, 0 to use them again.
+    Some tools only work on an unrotated view. While the viewports are rotated, the Trace tool, the Eraser (Trace), the Fill Tool, Quick Select, the Proofreading tool, the Bounding Box tool, and the area measurement tool are disabled. Hovering over a disabled tool shows the reason. Reset the rotation to 0, 0, 0 to use them again.
+
+    The Brush and the Eraser (Brush) work in a rotated view as an experimental feature (see [Brushing Transformed Layers and Rotated Viewports](../volume_annotation/tools.md#brushing-transformed-layers-and-rotated-viewports)).
 
     The `Only Show Nodes of Current Section` setting is also unavailable while the view is rotated.
 

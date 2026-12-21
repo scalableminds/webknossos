@@ -1,6 +1,6 @@
 @(name: String, organizationName: String, newPlanLabel: String, featureHighlights: List[String], uri: String, additionalFooter: String)
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, s"Welcome to the $newPlanLabel plan") {
 <p>Hi @{name},</p>
 
 <p>
@@ -8,7 +8,7 @@
   The following features are now available to everyone in your organization:
 </p>
 
-<p><strong>@{newPlanLabel} plan</strong></p>
+<p><strong>New in the @{newPlanLabel} plan</strong></p>
 <ul>
   @for(feature <- featureHighlights) {
     <li>@feature</li>
@@ -19,5 +19,5 @@
 
 <p>If you have any questions about your new plan, simply reply to this email.</p>
 
-<p>With best regards,<br />the WEBKNOSSOS team</p>
+@emailSignature()
 }

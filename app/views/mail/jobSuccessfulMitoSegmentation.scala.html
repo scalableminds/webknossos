@@ -1,6 +1,6 @@
 @(name: String, datasetName: String, jobLink: String, additionalFooter: String)
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, "Your mitochondria detection is ready") {
 <p>Hi @{name},</p>
 
 <p>
@@ -8,19 +8,23 @@
   Click the button below to open the new, segmented dataset, or find it amongst your other datasets in the WEBKNOSSOS dashboard.
 </p>
 
-@emailButton("Open segmentation in WEBKNOSSOS", jobLink)
+@emailDetails(Seq("Dataset" -> datasetName, "Job" -> models.job.JobCommand.label(models.job.JobCommand.infer_mitochondria)))
 
-<p>
-  If you would like to improve detection accuracy for your specific data, consider <a href="https://youtu.be/MlT4MgU6ayw?si=uekAKL6kOC0c_Dhj">training a custom model</a> or contact us about our <a href="https://home.webknossos.org/services/automated-segmentation">automated segmentation services</a>.
-</p>
+@emailButton("Open segmentation in WEBKNOSSOS", jobLink)
 
 @emailImage(
   src = "https://static.webknossos.org/mails/email-mito-segmentation-preview.gif",
   alt = "A preview of a full, automated mitochondria segmentation of a WEBKNOSSOS dataset",
   width = 300,
-  height = 300
+  height = 300,
+  caption = "An automated mitochondria segmentation in WEBKNOSSOS"
 )
 
+@emailNextSteps() {
+  <p>
+    <b style="color: #1d2033;">Want better accuracy?</b> To improve detection accuracy for your specific data, consider <a href="https://youtu.be/MlT4MgU6ayw?si=uekAKL6kOC0c_Dhj">training a custom model</a> or contact us about our <a href="https://home.webknossos.org/services/automated-segmentation">automated segmentation services</a>.
+  </p>
+}
 
-<p>With best regards,<br />the WEBKNOSSOS team</p>
+@emailSignature()
 }

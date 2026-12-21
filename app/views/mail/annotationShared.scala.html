@@ -1,6 +1,6 @@
 @(name: String, sharerName: String, annotationName: String, datasetName: String, teamNames: List[String], annotationUrl: String, additionalFooter: String)
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, s"$sharerName shared an annotation with you") {
 <p>Hi @{name},</p>
 
 <p>
@@ -8,7 +8,13 @@
   @if(teamNames.length == 1) {your team <i>@{teamNames.head}</i>.} else {your teams <i>@{teamNames.mkString(", ")}</i>.}
 </p>
 
+@emailDetails(Seq(
+  "Annotation" -> annotationName,
+  "Dataset" -> datasetName,
+  (if (teamNames.length == 1) "Team" else "Teams") -> teamNames.mkString(", ")
+))
+
 @emailButton("Open Annotation", annotationUrl)
 
-<p>With best regards,<br />the WEBKNOSSOS team</p>
+@emailSignature()
 }

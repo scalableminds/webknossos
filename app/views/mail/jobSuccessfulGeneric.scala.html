@@ -1,14 +1,14 @@
-@(name: String, datasetName: String, jobLink: String, jobTitle: String, jobDescription: String, additionalFooter: String)
+@(name: String, datasetName: String, jobLink: String, jobTitle: String, headline: String, jobDescription: String, additionalFooter: String)
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, headline) {
 <p>Hi @{name},</p>
 
 <p>Your background job for the dataset <i>@{datasetName}</i> has finished successfully and is ready for exploration.</p>
-<p>@{jobDescription} Click the button below to open WEBKNOSSOS</p>
+<p>@{jobDescription} Click the button below to open WEBKNOSSOS.</p>
+
+@emailDetails(Seq("Dataset" -> datasetName, "Job" -> jobTitle))
 
 @emailButton("Open in WEBKNOSSOS", jobLink)
-
-<p>With best regards,<br />the WEBKNOSSOS team</p>
 
 @emailImage(
   src = "https://static.webknossos.org/mails/email-drawing-successful-job.png",
@@ -16,4 +16,6 @@
   width = 300,
   height = 250
 )
+
+@emailSignature()
 }

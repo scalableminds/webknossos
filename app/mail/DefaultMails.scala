@@ -188,13 +188,22 @@ private[mail] class DefaultMails @Inject() (conf: WkConf) extends Formatter {
       datasetName: String,
       jobLink: String,
       jobTitle: String,
+      headline: String,
       jobDescription: String
   ): Mail =
     Mail(
       from = defaultSender,
-      subject = s"$jobTitle is ready",
+      subject = headline,
       bodyHtml = html.mail
-        .jobSuccessfulGeneric(multiUser.fullName, datasetName, jobLink, jobTitle, jobDescription, additionalFooter)
+        .jobSuccessfulGeneric(
+          multiUser.fullName,
+          datasetName,
+          jobLink,
+          jobTitle,
+          headline,
+          jobDescription,
+          additionalFooter
+        )
         .body,
       recipients = List(multiUser.email)
     )
@@ -241,25 +250,19 @@ private[mail] class DefaultMails @Inject() (conf: WkConf) extends Formatter {
       recipients = List(multiUser.email)
     )
 
-  def jobFailedGenericMail(
-      multiUser: MultiUser,
-      datasetName: String,
-      jobTitle: String,
-      errorMessage: Option[String]
-  ): Mail =
+  def jobFailedGenericMail(multiUser: MultiUser, datasetName: String, jobTitle: String): Mail =
     Mail(
       from = defaultSender,
       subject = "Oops. Your WEBKNOSSOS job failed",
-      bodyHtml =
-        html.mail.jobFailedGeneric(multiUser.fullName, datasetName, jobTitle, errorMessage, additionalFooter).body,
+      bodyHtml = html.mail.jobFailedGeneric(multiUser.fullName, datasetName, jobTitle, additionalFooter).body,
       recipients = List(multiUser.email)
     )
 
-  def jobFailedUploadConvertMail(multiUser: MultiUser, datasetName: String, errorMessage: Option[String]): Mail =
+  def jobFailedUploadConvertMail(multiUser: MultiUser, datasetName: String): Mail =
     Mail(
       from = defaultSender,
       subject = "Oops. Your dataset upload & conversion failed",
-      bodyHtml = html.mail.jobFailedUploadConvert(multiUser.fullName, datasetName, errorMessage, additionalFooter).body,
+      bodyHtml = html.mail.jobFailedUploadConvert(multiUser.fullName, datasetName, additionalFooter).body,
       recipients = List(multiUser.email)
     )
 

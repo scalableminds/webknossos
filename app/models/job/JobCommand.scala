@@ -10,6 +10,7 @@ object JobCommand extends ExtendedEnumeration {
    * - Decide if it writes to the organization’s storage (see jobsWritingToStorage)
    * - Add it to the dbtool.js command enable-jobs and to defaultWorker in InitialDataService so it is available during development
    * - Add it to the migration guide (operators need to decide which workers should provide it)
+   * - Add a human-readable name to label (otherwise emails show the raw command name)
    */
 
   val compute_mesh_file, compute_segment_index_file, convert_to_wkw, export_tiff, find_largest_segment_id,
@@ -32,4 +33,27 @@ object JobCommand extends ExtendedEnumeration {
     infer_neurons,
     materialize_volume_annotation
   )
+
+  // Human-readable name, e.g. for use in emails
+  def label(command: Value): String = command match {
+    case `compute_mesh_file`             => "Mesh Generation"
+    case `compute_segment_index_file`    => "Segment Index Computation"
+    case `convert_to_wkw`                => "Dataset Conversion"
+    case `export_tiff`                   => "TIFF / OME-Zarr Export"
+    case `find_largest_segment_id`       => "Largest Segment ID Search"
+    case `materialize_volume_annotation` => "Volume Annotation Merge"
+    case `render_animation`              => "Dataset Animation"
+    case `align_sections`                => "Section Alignment"
+    case `infer_neurons`                 => "Neuron Segmentation"
+    case `infer_instances`               => "Instance Segmentation"
+    case `infer_mitochondria`            => "Mitochondria Segmentation"
+    case `train_neuron_model`            => "Neuron Model Training"
+    case `train_instance_model`          => "Instance Model Training"
+    case `align`                         => "Alignment"
+    case `globalize_floodfills`          => "Floodfill Globalization"
+    case `train_model`                   => "Model Training"
+    case `infer_with_model`              => "Model Inference"
+    case `infer_nuclei`                  => "Nuclei Segmentation"
+    case other                           => other.toString
+  }
 }

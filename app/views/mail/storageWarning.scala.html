@@ -1,6 +1,6 @@
 @(name: String, organizationName: String, usedStorage: String, includedStorage: String, usagePercent: Long, isExceeded: Boolean, organizationUrl: String, additionalFooter: String)
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, if (isExceeded) "Your organization's storage is full" else "Your organization is running out of storage") {
 <p>Hi @{name},</p>
 
 @if(isExceeded) {
@@ -24,9 +24,14 @@
 </p>
 }
 
+@emailDetails(Seq(
+  "Organization" -> organizationName,
+  "Storage used" -> (if (isExceeded) s"$usedStorage of $includedStorage" else s"$usedStorage of $includedStorage ($usagePercent%)")
+))
+
 @emailButton("Manage Storage", organizationUrl)
 
 <p>If you would like to discuss your options, simply reply to this email.</p>
 
-<p>With best regards,<br />the WEBKNOSSOS team</p>
+@emailSignature()
 }

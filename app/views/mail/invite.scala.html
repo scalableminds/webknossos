@@ -1,15 +1,25 @@
 @(senderName: String, organizationName: String, inviteTokenValue: String, uri: String, autoVerify: Boolean, additionalFooter: String )
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, s"Join $organizationName on WEBKNOSSOS") {
 
   <p>Hello,</p>
 
   <p>
     You have been invited by @senderName to join their organization “@organizationName” in WEBKNOSSOS.
   </p>
+
+  @emailDetails(Seq("Organization" -> organizationName, "Invited by" -> senderName))
+
   <p>
-    Please visit <a href="@{uri}/invite/@inviteTokenValue">@{uri}/invite/@inviteTokenValue</a> to sign up or join them with an existing WEBKNOSSOS account.
+    Accept the invitation to sign up or to join them with an existing WEBKNOSSOS account.
   </p>
 
-  <p>With best regards,<br />your WEBKNOSSOS team</p>
+  @emailButton("Accept invitation", s"$uri/invite/$inviteTokenValue")
+
+  <p style="color: #888888; font-size: 12px; word-break: break-all;">
+    If the button does not work, open this link in your browser:<br />
+    @{uri}/invite/@inviteTokenValue
+  </p>
+
+  @emailSignature()
 }

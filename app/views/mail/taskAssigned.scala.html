@@ -1,6 +1,6 @@
 @(name: String, issuerName: String, projectName: String, taskTypeName: String, annotationUrl: String, additionalFooter: String)
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, "You have a new task") {
 <p>Hi @{name},</p>
 
 <p>
@@ -8,7 +8,9 @@
   You can also find it in the task list of your dashboard.
 </p>
 
+@emailDetails(Seq("Project" -> projectName, "Task type" -> taskTypeName, "Assigned by" -> issuerName))
+
 @emailButton("Start Task", annotationUrl)
 
-<p>With best regards,<br />the WEBKNOSSOS team</p>
+@emailSignature()
 }

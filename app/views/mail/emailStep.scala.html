@@ -1,0 +1,16 @@
+@(number: Int, title: String)(content: Html)
+
+<table role="presentation" cellpadding="0" cellspacing="0" style="width: 100%; margin: 0 0 16px 0;">
+  <tr>
+    <td style="width: 26px; padding: 0 14px 0 0; vertical-align: top;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td width="26" height="26" align="center" valign="middle" bgcolor="#eceeff" style="width: 26px; height: 26px; line-height: 26px; border-radius: 13px; background-color: #eceeff; color: #5660ff; font-size: 13px; font-weight: 700; text-align: center;">@number</td>
+        </tr>
+      </table>
+    </td>
+    <td style="padding: 1px 0 0 0; vertical-align: top; color: #333333; font-size: 15px; line-height: 1.6;">
+      <b style="color: #1d2033;">@title</b> @content
+    </td>
+  </tr>
+</table>

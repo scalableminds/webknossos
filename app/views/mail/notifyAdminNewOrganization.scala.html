@@ -1,11 +1,13 @@
 @( organizationName: String, creatorMail: String, domain: String, additionalFooter: String )
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, "A new organization was created") {
   <p>Hi,</p>
 
   <p>
     we noticed that @creatorMail created a new WEBKNOSSOS organization named “@organizationName” on <a href="@domain">@domain</a>.
   </p>
 
-  <p>With best regards,<br />your WEBKNOSSOS team</p>
+  @emailDetails(Seq("Organization" -> organizationName, "Created by" -> creatorMail, "Instance" -> domain))
+
+  @emailSignature()
 }

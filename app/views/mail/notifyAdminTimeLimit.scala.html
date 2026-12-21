@@ -1,21 +1,15 @@
 @(userName: String, projectName: String, taskId: String, annotationId: String, uri: String, additionalFooter: String )
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, "A user reached the time limit of a task") {
   <p>Hi,</p>
 
   <p>
     We noticed a user reached the time limit for a project:
   </p>
 
-  <p>
-    <ul>
-      <li>User: @{userName}</li>
-      <li>Project: @{projectName}</li>
-      <li>Task: @{taskId}</li>
-    </ul>
+  @emailDetails(Seq("User" -> userName, "Project" -> projectName, "Task" -> taskId))
 
-  </p>
-  <p>For more information visit <a href="@{uri}/annotations/Task/@{annotationId}">@{uri}/annotations/Task/@{annotationId}</a></p>
+  @emailButton("Open annotation", s"$uri/annotations/Task/$annotationId")
 
-  <p>With best regards,<br />your WEBKNOSSOS team</p>
+  @emailSignature()
 }

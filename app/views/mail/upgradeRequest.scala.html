@@ -1,9 +1,9 @@
 @(name: String, email: String, organizationName: String, requestedChanges: Seq[String], note: Option[String], additionalFooter: String)
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, "We received your upgrade request") {
 <p>Hi @{name}</p>
 <p>Thank you for your upgrade request. Our sales team will contact you shortly.</p>
-<p>Organization: @organizationName<br />Requested by: @name (<a href="mailto:@email">@email</a>)</p>
+@emailDetails(Seq("Organization" -> organizationName, "Requested by" -> name, "Email" -> email), links = Map("Email" -> s"mailto:$email"))
 <p>Requested changes:</p>
 <ul>
   @for(change <- requestedChanges) {
@@ -14,5 +14,5 @@
 <p>Note:</p>
 <p style="white-space: pre-wrap">@noteText</p>
 }
-<p>With best regards,<br />the WEBKNOSSOS team</p>
+@emailSignature()
 }

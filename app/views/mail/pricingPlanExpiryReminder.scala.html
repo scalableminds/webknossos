@@ -1,12 +1,14 @@
 @(name: String, organizationName: String, pricingPlanLabel: String, expiryDate: String, daysRemaining: Long, renewUrl: String, additionalFooter: String)
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, if (daysRemaining == 1) s"Your $pricingPlanLabel plan expires tomorrow" else s"Your $pricingPlanLabel plan expires in $daysRemaining days") {
 <p>Hi @{name},</p>
 
 <p>
   the WEBKNOSSOS <i>@{pricingPlanLabel}</i> plan of your organization <i>@{organizationName}</i> expires on
   <b>@{expiryDate}</b>@if(daysRemaining == 1) { — that is tomorrow.} else { — that is in @{daysRemaining} days.}
 </p>
+
+@emailDetails(Seq("Organization" -> organizationName, "Plan" -> pricingPlanLabel, "Expires on" -> expiryDate))
 
 <p>
   Renew now to keep access to all features of your plan. Once the plan has expired, your organization may be downgraded,
@@ -17,5 +19,5 @@
 
 <p>If you have already renewed or would like to discuss your options, simply reply to this email.</p>
 
-<p>With best regards,<br />the WEBKNOSSOS team</p>
+@emailSignature()
 }

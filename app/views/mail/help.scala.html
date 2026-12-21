@@ -1,6 +1,6 @@
 @( name: String, organizationName: String, message: String, currentUrl: String, additionalFooter: String)
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, s"Question or feedback from $name") {
 <p>Hi WEBKNOSSOS team</p>
 <p>I have a question or feedback for you:</p>
 <p style="white-space: pre-wrap">

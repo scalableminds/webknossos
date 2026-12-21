@@ -18,14 +18,21 @@ class JobEmailService @Inject() (
       for {
         multiUser <- multiUserDAO.findOne(owner._multiUser)(using GlobalAccessContext)
         datasetName = job.datasetNameForEmail.getOrElse("")
-        genericEmailTemplate = defaultMails.jobSuccessfulGenericMail(multiUser, datasetName, resultLink, _, _)
+        genericEmailTemplate = defaultMails.jobSuccessfulGenericMail(
+          multiUser,
+          datasetName,
+          resultLink,
+          JobCommand.label(job.command),
+          _,
+          _
+        )
         emailTemplate = job.command match {
           case JobCommand.convert_to_wkw =>
             Some(defaultMails.jobSuccessfulUploadConvertMail(multiUser, datasetName, resultLink))
           case JobCommand.export_tiff =>
             Some(
               genericEmailTemplate(
-                "TIFF / OME-Zarr Export",
+                "Your export is ready",
                 "Your data export is ready for download."
               )
             )
@@ -34,7 +41,7 @@ class JobEmailService @Inject() (
           case JobCommand.infer_instances =>
             Some(
               genericEmailTemplate(
-                "Instance Segmentation",
+                "Your instance segmentation is ready",
                 "Your instance segmentation is ready."
               )
             )
@@ -45,7 +52,7 @@ class JobEmailService @Inject() (
           case JobCommand.align =>
             Some(
               genericEmailTemplate(
-                "Alignment",
+                "Your alignment project is ready",
                 "Your alignment project job has finished. The result is available as a new dataset in your dashboard."
               )
             )
@@ -56,21 +63,21 @@ class JobEmailService @Inject() (
           case JobCommand.materialize_volume_annotation =>
             Some(
               genericEmailTemplate(
-                "Volume Annotation Merged",
+                "Your merged volume annotation is ready",
                 "Your volume annotation has been successfully merged with the existing segmentation. The result is available as a new dataset in your dashboard."
               )
             )
           case JobCommand.compute_mesh_file =>
             Some(
               genericEmailTemplate(
-                "Mesh Generation",
+                "Your meshes are ready",
                 "Your 3D meshes for the whole segmentation layer of your dataset are ready. Load pre-computed meshes by right-clicking any segment and choosing the corresponding option for near instant visualizations."
               )
             )
           case JobCommand.render_animation =>
             Some(
               genericEmailTemplate(
-                "Dataset Animation",
+                "Your animation is ready",
                 "Your WEBKNOSSOS dataset animation is ready."
               )
             )
@@ -85,14 +92,11 @@ class JobEmailService @Inject() (
       for {
         multiUser <- multiUserDAO.findOne(owner._multiUser)(using GlobalAccessContext)
         datasetName = job.datasetNameForEmail.getOrElse("")
-        errorMessage = job.latestRunErrorDetails
-          .flatMap(details => (details \ "message").asOpt[String])
-          .map(_.trim)
-          .filter(_.nonEmpty)
         emailTemplate = job.command match {
           case JobCommand.convert_to_wkw =>
-            defaultMails.jobFailedUploadConvertMail(multiUser, datasetName, errorMessage)
-          case _ => defaultMails.jobFailedGenericMail(multiUser, datasetName, job.command.toString, errorMessage)
+            defaultMails.jobFailedUploadConvertMail(multiUser, datasetName)
+          case _ =>
+            defaultMails.jobFailedGenericMail(multiUser, datasetName, JobCommand.label(job.command))
         }
       } yield mailSender.send(emailTemplate)
     }

@@ -1,21 +1,16 @@
 @(label: String, url: String)
 
-<div style="text-align: center;">
-  <a href="@{url}" style="
-      color: #fff;
-      padding: 4px 15px;
-      margin: 10px;
-      height: 32px;
-      background: #5660ff;
-      border: 1px solid #808cff;
-      text-align: center;
-      font-weight: 400;
-      font-size: 14px;
-      line-height: 2.1;
-      text-decoration: none;
-      border-radius: 4px;
-      display: inline-block;
-    ">
-    @{label}
-  </a>
-</div>
+@* The padding sits on the link so the whole button is clickable. Classic Outlook ignores padding on links, so there the cell carries it via mso-padding-alt. *@
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    <td align="center" style="padding: 28px 0;">
+      <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0">
+        <tr>
+          <td align="center" bgcolor="#5660ff" style="background-color: #5660ff; border-radius: 8px; mso-padding-alt: 14px 28px;">
+            <a href="@{url}" style="display: inline-block; padding: 14px 28px; border-radius: 8px; color: #ffffff; font-size: 16px; font-weight: 600; line-height: 20px; text-align: center; text-decoration: none;">@{label}</a>
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>

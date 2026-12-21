@@ -1,6 +1,6 @@
 @(name: String, sharerName: String, datasetName: String, teamNames: List[String], datasetUrl: String, additionalFooter: String)
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, s"$sharerName shared a dataset with you") {
 <p>Hi @{name},</p>
 
 <p>
@@ -9,7 +9,12 @@
   access to the dataset <i>@{datasetName}</i>.
 </p>
 
+@emailDetails(Seq(
+  "Dataset" -> datasetName,
+  (if (teamNames.length == 1) "Team" else "Teams") -> teamNames.mkString(", ")
+))
+
 @emailButton("View Dataset", datasetUrl)
 
-<p>With best regards,<br />the WEBKNOSSOS team</p>
+@emailSignature()
 }

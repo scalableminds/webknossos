@@ -1,6 +1,6 @@
 @(name: String, enableAutoVerify: Boolean, additionalFooter: String )
 
-@emailBaseTemplate(additionalFooter) {
+@emailBaseTemplate(additionalFooter, "Welcome to WEBKNOSSOS") {
 
   <p>Hi @name,</p>
 
@@ -15,5 +15,5 @@
     </p>
   }
 
-  <p>With best regards,<br />your WEBKNOSSOS team</p>
+  @emailSignature()
 }

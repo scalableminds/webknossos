@@ -1,72 +1,122 @@
-@(additionalFooter: String)(content:Html)
-<html>
+@(additionalFooter: String, headline: String)(content:Html)
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office">
 
-<body style="background-color: #f0f2f5; margin: 0; padding: 0;">
+<head>
+  <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="x-apple-disable-message-reformatting" />
   <style type="text/css">
     body,
     p,
     li,
+    td,
+    h1,
     h2 {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
         "Helvetica Neue", Helvetica, Arial, sans-serif;
-      font-size: 14px;
+      font-size: 15px;
       line-height: 1.6;
     }
   </style>
+  @* Classic Outlook on Windows renders with Word. It falls back to Times New Roman for the font stack above and
+     scales images on high-DPI screens unless told otherwise. Only Outlook reads these conditional comments. *@
+  <!--[if mso]>
+  <style type="text/css">
+    body, table, td, p, li, a, h1, h2, b, i, div, span { font-family: "Segoe UI", Arial, sans-serif !important; }
+  </style>
+  <noscript>
+    <xml>
+      <o:OfficeDocumentSettings>
+        <o:PixelsPerInch>96</o:PixelsPerInch>
+      </o:OfficeDocumentSettings>
+    </xml>
+  </noscript>
+  <![endif]-->
+</head>
 
-  <div style="background-color: #f0f2f5; padding: 32px 16px;">
-    <div style="margin-left: auto; margin-right: auto; max-width: 600px;">
+@* The layout uses tables, as classic Outlook ignores max-width, auto margins and padding on divs.
+   The font is also set inline, as some mail clients drop the style block. *@
+<body style="background-color: #f0f2f5; margin: 0; padding: 0;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f0f2f5"
+    style="width: 100%; background-color: #f0f2f5;">
+    <tr>
+      <td align="center" style="padding: 32px 16px; font-family: -apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, Roboto, &quot;Helvetica Neue&quot;, Helvetica, Arial, sans-serif; font-size: 15px; line-height: 1.6;">
+        @* Fluid up to 600px. Classic Outlook ignores max-width, so it gets a fixed-width wrapper only it reads. *@
+        <!--[if mso]><table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+        <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0"
+          style="width: 100%; max-width: 600px;">
+          <tr>
+            <td style="padding: 0;">
+              <a href="https://webknossos.org">
+                <img src="https://static.webknossos.org/mails/email-header-compact.png"
+                  alt="WEBKNOSSOS" width="600" style="width: 100%; max-width: 600px; height: auto; display: block; border: 0; border-radius: 8px 8px 0 0;" />
+              </a>
+            </td>
+          </tr>
+          <tr>
+            <td bgcolor="#ffffff" style="background-color: #ffffff; border-radius: 0 0 8px 8px; padding: 36px 40px 40px 40px; color: #333333; text-align: left;">
+              <h1 style="margin: 0 0 20px 0; font-size: 24px; line-height: 1.3; font-weight: 700; color: #1d2033; overflow-wrap: break-word; word-wrap: break-word;">@headline</h1>
+              @content
+            </td>
+          </tr>
 
-      <a href="https://webknossos.org">
-        <img src="https://static.webknossos.org/mails/email-header.600.png"
-          alt="WEBKNOSSOS" style="width: 100%; max-width: 600px; display: block; border-radius: 8px 8px 0 0;" />
-      </a>
-      <div style="background-color: #ffffff; border-radius: 0 0 8px 8px; padding: 36px 40px 40px 40px; color: #333333;">
-        @content
-      </div>
+          <!-- Social icons -->
+          <tr>
+            <td align="center" style="padding: 28px 0 20px 0;">
+              <table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="padding: 0 10px;">
+                    <a href="https://webknossos.org">
+                      <img src="https://static.webknossos.org/mails/email-footer-webknossos-grey.png"
+                        alt="WEBKNOSSOS" width="20" height="20" style="width: 20px; height: 20px; display: block; border: 0;" />
+                    </a>
+                  </td>
+                  <td style="padding: 0 10px;">
+                    <a href="https://docs.webknossos.org">
+                      <img src="https://static.webknossos.org/mails/email-footer-docs-grey.png"
+                        alt="Documentation" width="20" height="20" style="width: 20px; height: 20px; display: block; border: 0;" />
+                    </a>
+                  </td>
+                  <td style="padding: 0 10px;">
+                    <a href="https://www.youtube.com/channel/UCVQqjQ50lJORCZuLxnEE-tA">
+                      <img src="https://static.webknossos.org/mails/email-footer-youtube-grey.png"
+                        alt="YouTube Channel" width="20" height="20" style="width: 20px; height: 20px; display: block; border: 0;" />
+                    </a>
+                  </td>
+                  <td style="padding: 0 10px;">
+                    <a href="https://x.com/webknossos">
+                      <img src="https://static.webknossos.org/mails/email-footer-x-grey.png"
+                        alt="X" width="20" height="20" style="width: 20px; height: 20px; display: block; border: 0;" />
+                    </a>
+                  </td>
+                  <td style="padding: 0 10px;">
+                    <a href="https://bsky.app/profile/webknossos.org">
+                      <img src="https://static.webknossos.org/mails/email-footer-bluesky-grey.png"
+                        alt="Bluesky" width="20" height="20" style="width: 20px; height: 20px; display: block; border: 0;" />
+                    </a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
 
-      <!-- Social icons -->
-      <p style="text-align: center; padding-top: 28px; padding-bottom: 4px;">
-        <a href="https://webknossos.org"
-          style="display: inline-block; background-color: #5660ff; border-radius: 50%; width: 44px; height: 44px; line-height: 44px; text-align: center; margin: 0 4px;">
-          <img src="https://static.webknossos.org/mails/email-footer-webknossos.png"
-            alt="WEBKNOSSOS" width="44" height="44" style="width: 22px; height: 22px; margin: 11px; display:block;"/>
-        </a>
-        <a href="https://docs.webknossos.org"
-          style="display: inline-block; background-color: #5660ff; border-radius: 50%; width: 44px; height: 44px; line-height: 44px; text-align: center; margin: 0 4px;">
-          <img src="https://static.webknossos.org/mails/email-footer-docs.png"
-            alt="Documentation" width="44" height="44" style="width: 22px; height: 22px; margin: 11px; display:block;"/>
-        </a>
-        <a href="https://www.youtube.com/channel/UCVQqjQ50lJORCZuLxnEE-tA"
-          style="display: inline-block; background-color: #5660ff; border-radius: 50%; width: 44px; height: 44px; line-height: 44px; text-align: center; margin: 0 4px;">
-          <img src="https://static.webknossos.org/mails/email-footer-youtube.png"
-            alt="YouTube Channel" width="44" height="44" style="width: 22px; height: 22px; margin: 11px; display:block;"/>
-        </a>
-        <a href="https://twitter.com/webknossos"
-          style="display: inline-block; background-color: #5660ff; border-radius: 50%; width: 44px; height: 44px; line-height: 44px; text-align: center; margin: 0 4px;">
-          <img src="https://static.webknossos.org/mails/email-footer-twitter.png"
-            alt="Twitter / X" width="44" height="44" style="width: 22px; height: 22px; margin: 11px; display:block;"/>
-        </a>
-        <a href="https://bsky.app/profile/webknossos.org"
-          style="display: inline-block; background-color: #5660ff; border-radius: 50%; width: 44px; height: 44px; line-height: 44px; text-align: center; margin: 0 4px;">
-          <img src="https://static.webknossos.org/mails/email-footer-bluesky.png"
-            alt="Bluesky" width="44" height="44" style="width: 22px; height: 22px; margin: 11px; display:block;"/>
-        </a>
-      </p>
-
-      <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;" />
-
-      <p style="color: #aaaaaa; font-size: 0.8em; line-height: 1.6; text-align: center; margin: 0 0 8px 0;">
-        You are receiving this email because you signed up for an account on WEBKNOSSOS. You may
-        cancel your account at any time.
-      </p>
-      <p style="color: #aaaaaa; font-size: 0.8em; text-align: center; margin: 0;">
-        @Html(additionalFooter)
-      </p>
-
-      <div style="height: 40px;">&nbsp;</div>
-    </div>
-  </div>
+          <tr>
+            <td align="center" style="border-top: 1px solid #e0e0e0; padding: 20px 0 40px 0;">
+              <p style="color: #8a8f9c; font-size: 12px; line-height: 1.6; text-align: center; margin: 0 0 8px 0;">
+                You are receiving this email because you signed up for an account on WEBKNOSSOS. You may
+                cancel your account at any time.
+              </p>
+              <p style="color: #8a8f9c; font-size: 12px; text-align: center; margin: 0;">
+                @Html(additionalFooter)
+              </p>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td>
+    </tr>
+  </table>
 </body>
 
 </html>

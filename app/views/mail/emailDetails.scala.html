@@ -1,0 +1,15 @@
+@(rows: Seq[(String, String)], links: Map[String, String] = Map.empty)
+
+@* Rows without a value are left out, e.g. a job without a dataset. A row whose label is a key of links shows its value as a link to that href. *@
+@defining(rows.filter(_._2.nonEmpty)) { shownRows =>
+@if(shownRows.nonEmpty) {
+<table role="presentation" cellpadding="0" cellspacing="0" style="width: 100%; border-collapse: separate; background-color: #f5f6fa; border-radius: 8px; margin: 20px 0;">
+  @for((row, index) <- shownRows.zipWithIndex) {
+  <tr>
+    <td style="padding: @{if (index == 0) "14px" else "4px"} 16px @{if (index == shownRows.length - 1) "14px" else "4px"} 16px; width: 1%; white-space: nowrap; vertical-align: top; color: #6b7080; font-size: 14px;">@{row._1}</td>
+    <td style="padding: @{if (index == 0) "14px" else "4px"} 16px @{if (index == shownRows.length - 1) "14px" else "4px"} 0; vertical-align: top; color: #1d2033; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; word-break: break-word;">@links.get(row._1) match { case Some(href) => {<a href="@href" style="color: #5660ff;">@{row._2}</a>} case None => {@{row._2}} }</td>
+  </tr>
+  }
+</table>
+}
+}

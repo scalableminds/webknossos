@@ -32,6 +32,11 @@ import {
 } from "viewer/constants";
 import { getRenderer } from "viewer/controller/renderer";
 import {
+  getBrushCenterPosition,
+  getBrushPreviewDiameterInMag,
+  getVoxelGridOfActiveVolumeLayer,
+} from "viewer/model/accessors/brush_accessor";
+import {
   getColorLayers,
   getDataLayers,
   getElementClass,
@@ -67,12 +72,9 @@ import {
   getActiveCellId,
   getActiveSegmentationTracing,
   getActiveUnmappedSegmentId,
-  getBrushCenterPosition,
-  getBrushPreviewDiameterInMag,
   getBucketRetrievalSourceFn,
   getHideUnregisteredSegmentsForLayer,
   getProofreadingMarkerPosition,
-  getVoxelGridOfActiveVolumeLayer,
   isZoomThresholdExceededForAgglomerateMapping,
   needsLocalHdf5Mapping,
 } from "viewer/model/accessors/volumetracing_accessor";

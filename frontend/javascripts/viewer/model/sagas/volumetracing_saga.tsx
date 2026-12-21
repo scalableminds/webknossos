@@ -19,6 +19,14 @@ import {
   mayEditAnnotation,
 } from "viewer/model/accessors/annotation_accessor";
 import {
+  getBrushCenterInMag,
+  getBrushCenterOnGrid,
+  getBrushDiameterInMag,
+  getEraseBrushDiameterInMag,
+  getGridOriginInRenderedSpace,
+  getMagInRenderedSpace,
+} from "viewer/model/accessors/brush_accessor";
+import {
   getElementClass,
   isInSupportedValueRangeForLayer,
 } from "viewer/model/accessors/dataset_accessor";
@@ -34,13 +42,7 @@ import { getGlobalMousePositionFloating } from "viewer/model/accessors/view_mode
 import {
   enforceActiveVolumeTracing,
   getActiveSegmentationTracing,
-  getBrushCenterInMag,
-  getBrushCenterOnGrid,
-  getBrushDiameterInMag,
   getContourTracingMode,
-  getEraseBrushDiameterInMag,
-  getGridOriginInRenderedSpace,
-  getMagInRenderedSpace,
   getMaximumBrushSize,
   getRenderableMagForSegmentationTracing,
   getRequestedOrVisibleSegmentationLayer,

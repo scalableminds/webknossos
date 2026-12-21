@@ -3,7 +3,7 @@ import {
   getBrushCenterInMag,
   getBrushDiameterInMag,
   getEraseBrushDiameterInMag,
-} from "viewer/model/accessors/volumetracing_accessor";
+} from "viewer/model/accessors/brush_accessor";
 import { describe, expect, it } from "vitest";
 
 const XY_PLANE_AXIS = 2;

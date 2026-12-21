@@ -2,9 +2,8 @@ import { V3 } from "libs/mjs";
 import Toast from "libs/toast";
 import messages from "messages";
 import type { Channel } from "redux-saga";
-import type { ActionPattern } from "redux-saga/effects";
 import { actionChannel, call, fork, put, takeEvery, takeLatest } from "typed-redux-saga";
-import type { ContourMode, OverwriteMode, Vector3 } from "viewer/constants";
+import type { ContourMode, OverwriteMode } from "viewer/constants";
 import {
   ContourModeEnum,
   IdentityTransform,
@@ -19,18 +18,9 @@ import {
   mayEditAnnotation,
 } from "viewer/model/accessors/annotation_accessor";
 import {
-  getBrushCenterInMag,
-  getBrushCenterOnGrid,
-  getBrushDiameterInMag,
-  getEraseBrushDiameterInMag,
-  getGridOriginInRenderedSpace,
-  getMagInRenderedSpace,
-} from "viewer/model/accessors/brush_accessor";
-import {
   getElementClass,
   isInSupportedValueRangeForLayer,
 } from "viewer/model/accessors/dataset_accessor";
-import { getGlobalVoxelSizeFromState } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import { getRotationInRadian } from "viewer/model/accessors/flycam_accessor";
 import {
   AnnotationTool,
@@ -43,7 +33,6 @@ import {
   enforceActiveVolumeTracing,
   getActiveSegmentationTracing,
   getContourTracingMode,
-  getMaximumBrushSize,
   getRenderableMagForSegmentationTracing,
   getRequestedOrVisibleSegmentationLayer,
   getSegmentsForLayer,
@@ -56,10 +45,7 @@ import type {
   AddPrecomputedMeshAction,
   SetCollaborationModeAction,
 } from "viewer/model/actions/annotation_actions";
-import {
-  updateTemporarySettingAction,
-  updateUserSettingAction,
-} from "viewer/model/actions/settings_actions";
+import { updateTemporarySettingAction } from "viewer/model/actions/settings_actions";
 import type {
   ClickSegmentAction,
   CreateCellAction,
@@ -73,13 +59,7 @@ import {
   updateSegmentAction,
 } from "viewer/model/actions/volumetracing_actions";
 import { markVolumeTransactionEnd } from "viewer/model/bucket_data_handling/bucket";
-import type DataCube from "viewer/model/bucket_data_handling/data_cube";
-import Dimensions from "viewer/model/dimensions";
 import { getSegmentIdRangeForElementClass } from "viewer/model/helpers/element_class_ranges";
-import {
-  getTransformPointUnscaledFn,
-  type Transform,
-} from "viewer/model/helpers/transformation_helpers";
 import type { Saga } from "viewer/model/sagas/effect_generators";
 import { select, take } from "viewer/model/sagas/effect_generators";
 import {
@@ -94,44 +74,23 @@ import {
 import listenToMinCut from "viewer/model/sagas/volume/min_cut_saga";
 import listenToQuickSelect from "viewer/model/sagas/volume/quick_select/quick_select_saga";
 import { deleteSegmentDataVolumeAction } from "viewer/model/sagas/volume/update_actions";
-import { getVoxelPerPixel } from "viewer/model/scaleinfo";
-import { type AffineMap, isAffineMapInvertible } from "viewer/model/volumetracing/core/affine_map";
-import { runAxisForPlane } from "viewer/model/volumetracing/core/bucket_diff";
-import type { RunAxis } from "viewer/model/volumetracing/core/bucket_voxel_mask";
-import {
-  BrushDriver,
-  getRunAxisForTransformedBrush,
-} from "viewer/model/volumetracing/integration/brush_driver";
-import {
-  createViewportBrushCenterFn,
-  getNudgedPlanePosition,
-  roundAlmostIntegerPosition,
-  voxelToRenderedSpaceMap,
-  voxelToViewportSpaceMap,
-} from "viewer/model/volumetracing/integration/brush_plane";
-import { maskShapeFromVoxelBuffer2D } from "viewer/model/volumetracing/integration/fill_mask";
-import type { SaveMode } from "viewer/model/volumetracing/integration/tool_driver_types";
 import type SectionLabeler from "viewer/model/volumetracing/legacy/section_labeling";
 import type { TransformedSectionLabeler } from "viewer/model/volumetracing/legacy/section_labeling";
 import { api, Model } from "viewer/singletons";
 import { pushSaveQueueTransaction } from "../actions/save_actions";
 import { ensureWkInitialized } from "./ready_sagas";
-import { floodFill } from "./volume/floodfill_saga";
 import {
-  type BooleanBox,
-  createSectionLabeler,
-  getVolumeSaveMode,
-  labelWithVoxelBuffer2D,
-  pushPartialBucketUpdates,
-} from "./volume/helpers";
+  type BrushStroke,
+  ensureValidBrushSize,
+  extendBrushStroke,
+  finishBrushStroke,
+  startBrushStroke,
+} from "./volume/brush_stroke_saga";
+import { floodFill } from "./volume/floodfill_saga";
+import { type BooleanBox, createSectionLabeler, labelWithVoxelBuffer2D } from "./volume/helpers";
 import maybeInterpolateSegmentationLayer from "./volume/volume_interpolation_saga";
 
 const NO_VOXELS_CHANGED_WARNING_KEY = "NO-VOXELS-CHANGED-WARNING";
-
-// Brushing runs through viewer/model/volumetracing, not the VoxelBuffer2D
-// path. Buckets are mutated in place; nothing reaches the save queue or the
-// undo stack (design doc §12.2). The trace tool is unaffected — it keeps
-// using the section labeler.
 
 function* watchVolumeTracingAsync(): Saga<void> {
   yield* call(ensureWkInitialized);
@@ -200,111 +159,6 @@ function* warnAboutInvalidSegmentId(): Saga<void> {
       Toast.warning(messages["tracing.segment_id_out_of_bounds"](requestedSegmentId, validRange));
     }
   }
-}
-
-// A brush stroke in progress: its driver, plus what is needed to save it.
-type BrushStroke = {
-  driver: BrushDriver;
-  cube: DataCube;
-  /** Is the run order of the wire encoding in which the stroke is most compact. */
-  runAxis: RunAxis;
-  saveMode: SaveMode;
-};
-
-type BrushShape = {
-  /** Contains the per-axis brush radius in units of the shape space. */
-  radius: Vector3;
-  /**
-   * Maps source-mag voxels of the layer into the space of the brush shape. Is undefined if
-   * the brush is given in source-mag voxels of the layer.
-   */
-  voxelToShapeSpace: AffineMap | undefined;
-  /** Maps a floating mag-1 position of the layer to the brush center in the shape space. */
-  getBrushCenter: (position: Vector3) => Vector3;
-};
-
-/**
- * Returns the shape of a brush stroke. In a rotated viewport, the brush is a round disk in the
- * viewport space (see voxelToViewportSpaceMap). For a transformed layer, it is given in
- * mag-1 voxels of the rendered space and snaps to the layer's mag in that space, just as
- * the brush preview does. Otherwise, it is given in source-mag voxels of the layer.
- */
-function createBrushShape({
-  layerTransform,
-  flycamRotation,
-  voxelSizeFactor,
-  labeledMag,
-  brushMag,
-  diameterInMag,
-  planeAxis,
-}: {
-  layerTransform: Transform;
-  /** Is null if the viewport isn't rotated. */
-  flycamRotation: Vector3 | null;
-  voxelSizeFactor: Vector3;
-  labeledMag: Vector3;
-  brushMag: Vector3;
-  diameterInMag: Vector3;
-  planeAxis: 0 | 1 | 2;
-}): BrushShape {
-  // Keeps the radius unrounded. Together with the strict inside test of the rasterizer,
-  // a brush of size 1 then paints exactly the hovered voxel.
-  const radiusInMag = V3.scale(diameterInMag, 0.5);
-  if (flycamRotation != null) {
-    // Like the brush preview, the disk takes its diameter along x.
-    const radiusInUnit = (diameterInMag[0] * brushMag[0] * voxelSizeFactor[0]) / 2;
-    return {
-      radius: [radiusInUnit, radiusInUnit, radiusInUnit],
-      voxelToShapeSpace: voxelToViewportSpaceMap(
-        layerTransform,
-        labeledMag,
-        voxelSizeFactor,
-        flycamRotation,
-      ),
-      getBrushCenter: createViewportBrushCenterFn(
-        voxelToViewportSpaceMap(layerTransform, [1, 1, 1], voxelSizeFactor, flycamRotation),
-        planeAxis,
-        labeledMag,
-      ),
-    };
-  }
-  if (layerTransform !== IdentityTransform) {
-    const voxelGrid = {
-      mag: brushMag,
-      origin: getGridOriginInRenderedSpace(brushMag, layerTransform),
-    };
-    const layerToRenderedSpace = getTransformPointUnscaledFn(layerTransform);
-    return {
-      radius: V3.scale3(radiusInMag, brushMag),
-      voxelToShapeSpace: voxelToRenderedSpaceMap(layerTransform, labeledMag),
-      getBrushCenter: (position) => {
-        const positionInLayer = roundAlmostIntegerPosition(position);
-        const positionInRenderedSpace = roundAlmostIntegerPosition(
-          layerToRenderedSpace(positionInLayer),
-        );
-        const center = getBrushCenterOnGrid(
-          positionInRenderedSpace,
-          voxelGrid,
-          diameterInMag,
-          planeAxis,
-        );
-        center[planeAxis] = getNudgedPlanePosition(
-          positionInRenderedSpace[planeAxis],
-          planeAxis,
-          positionInLayer,
-          labeledMag,
-          layerToRenderedSpace,
-        );
-        return center;
-      },
-    };
-  }
-  return {
-    radius: radiusInMag,
-    voxelToShapeSpace: undefined,
-    getBrushCenter: (position) =>
-      getBrushCenterInMag(position, labeledMag, diameterInMag, planeAxis),
-  };
 }
 
 export function* editVolumeLayerAsync(): Saga<never> {
@@ -438,84 +292,24 @@ export function* editVolumeLayerAsync(): Saga<never> {
     // Only the brush is driven from viewer/model/volumetracing; the trace
     // tool below still builds up a section labeler.
     let brushStroke: BrushStroke | null = null;
-    // Maps a floating mag-1 position of the layer to the brush center in the shape space
-    // (see BrushShape).
-    let getBrushCenter: ((position: Vector3) => Vector3) | null = null;
-    let lastBrushCenter: Vector3 | null = null;
-
     if (isBrushTool(activeTool)) {
-      const brushSize = yield* select((state) => state.userConfiguration.brushSize);
-      const maximumBrushSize = yield* select((state) => getMaximumBrushSize(state));
-      const voxelSize = yield* select(getGlobalVoxelSizeFromState);
-      const voxelPerPixel = getVoxelPerPixel(voxelSize);
-      const dimIndices = Dimensions.getIndices(startEditingAction.planeId);
-      const planeAxis = dimIndices[2] as 0 | 1 | 2;
-      // For a transformed layer, the brush is defined in the rendered space, in mag-1
-      // voxels of that space, and the voxels of the layer are mapped into it. The
-      // brush snaps to the layer's mag, aligned with the rendered axes, just as the
-      // brush preview does.
-      const brushMag = isLayerTransformed
-        ? getMagInRenderedSpace(labeledMag, layerTransform)
-        : labeledMag;
-      const drawDiameterInMag = getBrushDiameterInMag(brushSize, voxelPerPixel, brushMag);
-      // The eraser is slightly larger than the draw brush (see getEraseBrushDiameterInMag).
-      const diameterInMag =
-        contourTracingMode === ContourModeEnum.DELETE
-          ? getEraseBrushDiameterInMag(
-              drawDiameterInMag,
-              getBrushDiameterInMag(maximumBrushSize, voxelPerPixel, brushMag),
-            )
-          : drawDiameterInMag;
-      const brushShape = createBrushShape({
+      brushStroke = yield* startBrushStroke({
+        planeId: startEditingAction.planeId,
+        startPosition: startEditingAction.floatingPositionInLayerSpace,
+        cube: segmentationLayer.cube,
+        labeledMag,
+        labeledZoomStep,
         layerTransform,
         flycamRotation: isFlycamRotated ? flycamRotation : null,
-        voxelSizeFactor: voxelSize.factor,
-        labeledMag,
-        brushMag,
-        diameterInMag,
-        planeAxis,
+        contourTracingMode,
+        overwriteMode,
+        activeCellId,
+        additionalCoordinates: additionalCoordinates ?? null,
       });
-      const { radius, voxelToShapeSpace } = brushShape;
-      if (voxelToShapeSpace != null && !isAffineMapInvertible(voxelToShapeSpace)) {
-        // Checks the map before the stroke starts, so that nothing is written when the
-        // stroke is skipped.
-        yield* call([Toast, Toast.error], messages["tracing.brush_transform_not_invertible"]);
+      if (brushStroke == null) {
         continue;
       }
-      getBrushCenter = brushShape.getBrushCenter;
-      lastBrushCenter = getBrushCenter(startEditingAction.floatingPositionInLayerSpace);
-      const saveMode = yield* call(getVolumeSaveMode);
-      const driver = new BrushDriver(
-        {
-          cube: segmentationLayer.cube,
-          magIndex: labeledZoomStep,
-          segmentId: contourTracingMode === ContourModeEnum.DELETE ? 0n : activeCellId,
-          overwriteMode:
-            overwriteMode === OverwriteModeEnum.OVERWRITE_EMPTY
-              ? "overwrite-empty-only"
-              : "overwrite-all",
-          // As in labelWithVoxelBuffer2D: under overwrite-empty, painting only
-          // writes over background, and erasing only removes the active segment.
-          overwritableValue: contourTracingMode === ContourModeEnum.DELETE ? activeCellId : 0n,
-          additionalCoordinates: additionalCoordinates ?? null,
-          radius,
-          planeAxis,
-          voxelToShapeSpace,
-          saveMode,
-        },
-        lastBrushCenter,
-      );
-      brushStroke = {
-        driver,
-        cube: segmentationLayer.cube,
-        runAxis:
-          voxelToShapeSpace == null
-            ? runAxisForPlane(startEditingAction.planeId)
-            : getRunAxisForTransformedBrush(voxelToShapeSpace, planeAxis),
-        saveMode,
-      };
     }
-
     let lastPosition = startEditingAction.positionInLayerSpace;
     const channel: Channel<Action> = yield* actionChannel([
       "ADD_TO_CONTOUR_LIST",
@@ -559,16 +353,10 @@ export function* editVolumeLayerAsync(): Saga<never> {
         break;
       }
 
-      if (brushStroke != null && getBrushCenter != null && lastBrushCenter != null) {
+      if (brushStroke != null) {
         // The brush center can change within a mag-1 voxel (see getBrushCenterInMag),
         // which is why this happens before the check below.
-        const brushCenter = getBrushCenter(addToContourListAction.floatingPositionInLayerSpace);
-        if (!V3.equals(lastBrushCenter, brushCenter)) {
-          // One incremental capsule per pointer-move; the transaction's write set
-          // coalesces overlap, and mag propagation is deferred to pointer-up.
-          brushStroke.driver.extend(brushCenter);
-          lastBrushCenter = brushCenter;
-        }
+        extendBrushStroke(brushStroke, addToContourListAction.floatingPositionInLayerSpace);
       }
 
       if (V3.equals(lastPosition, addToContourListAction.positionInLayerSpace)) {
@@ -594,25 +382,16 @@ export function* editVolumeLayerAsync(): Saga<never> {
     }
 
     if (brushStroke != null) {
-      // A stroke released near its start fills the area it encloses. The fill
-      // joins the stroke's transaction, so both are propagated and saved as one.
-      const fill = currentSectionLabeler?.getFillingVoxelBuffer2D(activeTool);
-      if (fill != null && !fill.isEmpty()) {
-        brushStroke.driver.fill(maskShapeFromVoxelBuffer2D(fill, startEditingAction.planeId));
-      }
-      // Pointer-up: mag propagation runs once over the coalesced write set.
-      const { voxels, bucketDiffs } = brushStroke.driver.finish();
+      const didWriteVoxels = yield* finishBrushStroke(
+        brushStroke,
+        currentSectionLabeler,
+        activeTool,
+        startEditingAction.planeId,
+        volumeTracing.tracingId,
+      );
       // Only a stroke that wrote something counts, so that the "no voxels
       // were changed" hint below still fires when overwrite-empty skipped all.
-      if (voxels > 0) wroteVoxelsBox.value = true;
-      yield* call(
-        pushPartialBucketUpdates,
-        brushStroke.saveMode,
-        bucketDiffs,
-        brushStroke.cube,
-        volumeTracing.tracingId,
-        brushStroke.runAxis,
-      );
+      if (didWriteVoxels) wroteVoxelsBox.value = true;
     }
     // For the trace tool: fills the area enclosed by the stroke, within the
     // same undo step. For every tool, including the brush: registers the stroke
@@ -848,32 +627,6 @@ function* maintainVolumeTransactionEnds(): Saga<void> {
   // on other operations (such as pending compressions) as it has been the case
   // before. Otherwise, different undo states would "bleed" into each other.
   yield* takeEvery("FINISH_ANNOTATION_STROKE", markVolumeTransactionEnd);
-}
-
-function* ensureValidBrushSize(): Saga<void> {
-  // A valid brush size needs to be ensured in certain events,
-  // since the maximum brush size depends on the available magnifications
-  // of the active volume layer.
-  // Currently, these events are:
-  // - when webKnossos is loaded
-  // - when a layer's visibility is toggled
-  function* maybeClampBrushSize(): Saga<void> {
-    const currentBrushSize = yield* select((state) => state.userConfiguration.brushSize);
-    const maximumBrushSize = yield* select((state) => getMaximumBrushSize(state));
-
-    if (currentBrushSize > maximumBrushSize) {
-      yield* put(updateUserSettingAction("brushSize", maximumBrushSize));
-    }
-  }
-
-  yield* takeLatest(
-    [
-      "WK_INITIALIZED",
-      (action: Action) =>
-        action.type === "UPDATE_LAYER_SETTING" && action.propertyName === "isDisabled",
-    ] as ActionPattern<Action>,
-    maybeClampBrushSize,
-  );
 }
 
 function* saveWholeBucketsBeforeLiveCollaboration(): Saga<void> {

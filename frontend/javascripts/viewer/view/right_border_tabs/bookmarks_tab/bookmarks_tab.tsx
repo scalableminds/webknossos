@@ -630,8 +630,7 @@ export default function BookmarksTab() {
         <AdvancedSearchPopover
           data={bookmarks}
           onSelect={handleSelectBookmark}
-          searchKey={(bookmark) => bookmark.name ?? DEFAULT_BOOKMARK_NAME}
-          provideShortcut
+          getSearchText={(bookmark) => bookmark.name ?? DEFAULT_BOOKMARK_NAME}
           targetId={BOOKMARKS_TAB_ID}
         >
           <ButtonComponent

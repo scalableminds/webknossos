@@ -1892,34 +1892,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@redux-saga/symbols@npm:^1.1.3":
-  version: 1.1.3
-  resolution: "@redux-saga/symbols@npm:1.1.3"
-  checksum: 10c0/71141bf8fe74420d0929f3c08e8ebfb54bda47ef4177dc46045c73de2f4b5762f176e80c573bce5ac77bc3cb39aa872e943ecbd80b9b317a571c93986c8b9f22
-  languageName: node
-  linkType: hard
-
 "@redux-saga/symbols@npm:^1.2.1":
   version: 1.2.1
   resolution: "@redux-saga/symbols@npm:1.2.1"
   checksum: 10c0/6df1042772907d1b695b79a501c480d663ca61547e77412e47af5b115887363448a3d70257e2fadf06593ca27a2cf12c72ba46c07bb0b4756d9ccca87cd27fe0
-  languageName: node
-  linkType: hard
-
-"@redux-saga/testing-utils@npm:^1.1.5":
-  version: 1.1.5
-  resolution: "@redux-saga/testing-utils@npm:1.1.5"
-  dependencies:
-    "@redux-saga/symbols": "npm:^1.1.3"
-    "@redux-saga/types": "npm:^1.2.1"
-  checksum: 10c0/90a73ed184b478f43bfdde376af33a6d449bd7320026aaec045ccdf976e9d55e03cbfede2d8b117b6318e9a3cd268d46a5405d9a9120c8d5d4558c282c249233
-  languageName: node
-  linkType: hard
-
-"@redux-saga/types@npm:^1.2.1":
-  version: 1.2.1
-  resolution: "@redux-saga/types@npm:1.2.1"
-  checksum: 10c0/38dc478c5e20dc52511ee122d0011fc71d26266a300ed1b66ec7863c8075aa27cc1ef1ba79dcc4aac0682912e3257ff4cddc52b9be55ee873a4e8f1a1bc7ee7c
   languageName: node
   linkType: hard
 
@@ -3276,15 +3252,6 @@ __metadata:
   version: 5.0.0
   resolution: "abbrev@npm:5.0.0"
   checksum: 10c0/8e88f5c798ea4562d28c5a3e9ad69e3879890bc5d695d8f2dffb8609be4c890aacc8f80ef4553fdd2c6a62d70c2ce8bc57b38074e383beb7487bdafa9ed42ea5
-  languageName: node
-  linkType: hard
-
-"abort-controller@npm:^3.0.0":
-  version: 3.0.0
-  resolution: "abort-controller@npm:3.0.0"
-  dependencies:
-    event-target-shim: "npm:^5.0.0"
-  checksum: 10c0/90ccc50f010250152509a344eb2e71977fbf8db0ab8f1061197e3275ddf6c61a41a6edfd7b9409c664513131dd96e962065415325ef23efa5db931b382d24ca5
   languageName: node
   linkType: hard
 
@@ -4906,13 +4873,6 @@ __metadata:
   version: 1.0.0
   resolution: "esutils@npm:1.0.0"
   checksum: 10c0/da208c8481a6a7e6deb3a720e7cc9eb44a62d4bfc9a15c44229d3337d1542f4f9f0a258d9eb7ef03ad158b4fa94be95f8831675e67ff656b0a227c2b562d52b4
-  languageName: node
-  linkType: hard
-
-"event-target-shim@npm:^5.0.0":
-  version: 5.0.1
-  resolution: "event-target-shim@npm:5.0.1"
-  checksum: 10c0/0255d9f936215fd206156fd4caa9e8d35e62075d720dc7d847e89b417e5e62cf1ce6c9b4e0a1633a9256de0efefaf9f8d26924b1f3c8620cffb9db78e7d3076b
   languageName: node
   linkType: hard
 
@@ -9607,7 +9567,6 @@ __metadata:
     "@dnd-kit/sortable": "npm:^8.0.0"
     "@github/webauthn-json": "npm:^2.1.1"
     "@rc-component/virtual-list": "npm:^1.0.2"
-    "@redux-saga/testing-utils": "npm:^1.1.5"
     "@rolldown/plugin-babel": "npm:^0.2.3"
     "@rwh/keystrokes": "github:scalableminds/Keystrokes#dist/keystrokes"
     "@scalableminds/prop-types": "npm:^15.8.1"
@@ -9641,7 +9600,6 @@ __metadata:
     "@vitejs/plugin-react": "npm:^6.0.3"
     "@vitest/coverage-v8": "npm:^5.0.5"
     "@zip.js/zip.js": "npm:^2.7.32"
-    abort-controller: "npm:^3.0.0"
     ansi-to-react: "npm:^6.1.6"
     antd: "npm:^6.6.7"
     babel-plugin-react-compiler: "npm:^1.0.0"

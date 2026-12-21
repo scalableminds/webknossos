@@ -1,7 +1,7 @@
 import Request from "libs/request";
 import type { APIJob, VoxelSize } from "types/api_types";
 import type { Vector3 } from "viewer/constants";
-import { getJobs, type JobCreditCostInfo } from "./jobs";
+import { getJobs } from "./jobs";
 import { doWithToken } from "./token";
 
 // Inclusive on both ends, so it contains last - first + 1 sections.
@@ -62,20 +62,6 @@ export function deleteAlignmentProject(id: string): Promise<void> {
 
 export function getAlignmentProjectJobs(id: string): Promise<APIJob[]> {
   return getJobs(undefined, undefined, { alignmentProjectId: id });
-}
-
-export function getAlignmentProjectJobCreditCost(
-  id: string,
-  renderUnaligned: boolean,
-  // null means all sections.
-  sectionRange: SectionRange | null,
-): Promise<JobCreditCostInfo> {
-  const params = new URLSearchParams({ renderUnaligned: renderUnaligned ? "true" : "false" });
-  if (sectionRange != null) {
-    params.set("firstSection", String(sectionRange.first));
-    params.set("lastSection", String(sectionRange.last));
-  }
-  return Request.receiveJSON(`/api/alignmentProjects/${id}/jobCreditCost?${params}`);
 }
 
 export type AlignmentJobSettings = {

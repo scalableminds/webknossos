@@ -2,29 +2,20 @@ import { CheckSquareOutlined, DownOutlined, UpOutlined } from "@ant-design/icons
 import { Input, type InputRef, Popover, Space, Tooltip, Typography, theme } from "antd";
 import Shortcut from "libs/shortcut_component";
 import { mod } from "libs/utils";
-import memoizeOne from "memoize-one";
 import type React from "react";
-import { Fragment, PureComponent } from "react";
+import { useCallback, useMemo, useState } from "react";
 import ButtonComponent from "viewer/view/components/button_component";
 import DomVisibilityObserver from "viewer/view/components/dom_visibility_observer";
 
 type Props<S> = {
   data: S[];
-  searchKey: keyof S | ((item: S) => string);
+  getSearchText: (item: S) => string;
   onSelect: (arg0: S) => void;
   onSelectAllMatches?: (arg0: S[]) => void;
   children: React.ReactNode;
-  provideShortcut?: boolean;
   targetId: string;
   // Shown below the search input, e.g., to point out that only part of the items is searched.
   hint?: React.ReactNode;
-};
-
-type State = {
-  isVisible: boolean;
-  searchQuery: string;
-  currentPosition: number | null | undefined;
-  areAllMatchesSelected: boolean;
 };
 
 const SEARCH_HINT_MAX_WIDTH = 450;
@@ -46,212 +37,133 @@ function SearchHint({ children }: { children: React.ReactNode }) {
   );
 }
 
-export default class AdvancedSearchPopover<S extends Record<string, any>> extends PureComponent<
-  Props<S>,
-  State
-> {
-  state: State = {
-    isVisible: false,
-    searchQuery: "",
-    currentPosition: null,
-    areAllMatchesSelected: false,
-  };
+function focusInput(input: InputRef | null) {
+  if (input) setTimeout(() => input.focus(), 0);
+}
 
-  getAvailableOptions = memoizeOne(
-    (data: S[], searchQuery: string, searchKey: Props<S>["searchKey"]): S[] => {
-      const searchKeyFn =
-        typeof searchKey === "string"
-          ? (element: S) => element[searchKey]
-          : (searchKey as (s: S) => string);
-      return searchQuery !== ""
-        ? data.filter(
-            (datum) => searchKeyFn(datum).toLowerCase().indexOf(searchQuery.toLowerCase()) > -1,
-          )
-        : [];
-    },
+export default function AdvancedSearchPopover<S extends object>({
+  data,
+  getSearchText,
+  onSelect,
+  onSelectAllMatches,
+  targetId,
+  children,
+  hint,
+}: Props<S>) {
+  const [isVisible, setIsVisible] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [position, setPosition] = useState<number | null>(null);
+  const [areAllMatchesSelected, setAllMatchesSelected] = useState(false);
+  const openSearchPopover = useCallback(() => setIsVisible(true), []);
+  const closeSearchPopover = useCallback(() => setIsVisible(false), []);
+
+  const matches = useMemo(() => {
+    const query = searchQuery.toLowerCase();
+    return query ? data.filter((item) => getSearchText(item).toLowerCase().includes(query)) : [];
+  }, [data, getSearchText, searchQuery]);
+  const selectableMatches = matches.filter(
+    (item) => !("type" in item) || (item.type !== "Group" && item.type !== "group"),
   );
+  const hasNoResults = matches.length === 0;
+  // Deleting items can shorten the list while the search is open.
+  const currentPosition = Math.min(position ?? -1, matches.length - 1);
 
-  selectNextOptionWithOffset = (offset: number) => {
-    const { data, searchKey } = this.props;
-    const { searchQuery } = this.state;
-    let { currentPosition } = this.state;
-    const availableOptions = this.getAvailableOptions(data, searchQuery, searchKey);
-    const numberOfAvailableOptions = availableOptions.length;
-
-    if (numberOfAvailableOptions === 0) {
-      return;
-    }
-
-    if (currentPosition == null) {
-      // If there was no previous currentPosition for the current search query,
-      // set currentPosition to an initial value.
-      currentPosition = offset >= 0 ? -1 : numberOfAvailableOptions;
-    }
-
-    // It can happen that currentPosition > availableOptions.length if trees are deleted.
-    // In that case taking the min ensures that the last available option is treated as
-    // selected and then the offset is added.
-    currentPosition = Math.min(currentPosition, numberOfAvailableOptions - 1);
-    currentPosition = mod(currentPosition + offset, numberOfAvailableOptions);
-    this.setState({
-      currentPosition,
-      areAllMatchesSelected: false,
-    });
-    this.props.onSelect(availableOptions[currentPosition]);
-  };
-
-  selectNextOption = () => {
-    this.selectNextOptionWithOffset(1);
-  };
-
-  selectPreviousOption = () => {
-    this.selectNextOptionWithOffset(-1);
-  };
-
-  openSearchPopover = () => {
-    this.setState({
-      isVisible: true,
-    });
-  };
-
-  closeSearchPopover = () => {
-    this.setState({
-      isVisible: false,
-    });
-  };
-
-  autoFocus = (inputElement: InputRef) => {
-    if (inputElement) {
-      setTimeout(() => inputElement.focus(), 0);
-    }
-  };
-
-  render() {
-    const { data, searchKey, provideShortcut, children, targetId } = this.props;
-    const { searchQuery, isVisible, areAllMatchesSelected } = this.state;
-    let { currentPosition } = this.state;
-    const availableOptions = this.getAvailableOptions(data, searchQuery, searchKey);
-    const numberOfAvailableOptions = availableOptions.length;
-    // Ensure that currentPosition to not higher than numberOfAvailableOptions.
-    currentPosition =
-      currentPosition == null ? -1 : Math.min(currentPosition, numberOfAvailableOptions - 1);
-    const hasNoResults = numberOfAvailableOptions === 0;
-    const availableOptionsToSelectAllMatches = availableOptions.filter((result) => {
-      const resultType = result.type;
-      return resultType == null || (resultType !== "Group" && resultType !== "group");
-    });
-    const isSelectAllMatchesDisabled = availableOptionsToSelectAllMatches.length < 2;
-    const additionalInputStyle =
-      hasNoResults && searchQuery !== ""
-        ? {
-            color: "var(--ant-color-error)",
-          }
-        : {};
-
-    return (
-      <Fragment>
-        {provideShortcut ? (
-          <DomVisibilityObserver targetId={targetId}>
-            {(isVisibleInDom) =>
-              isVisibleInDom && (
-                <Shortcut
-                  supportInputElements
-                  keys="ctrl + shift + f"
-                  onTrigger={this.openSearchPopover}
-                />
-              )
-            }
-          </DomVisibilityObserver>
-        ) : null}
-        <Popover
-          title="Search"
-          trigger="click"
-          placement="left"
-          classNames={{ root: "search-input-popover" }}
-          open={isVisible}
-          onOpenChange={(newVisibility) =>
-            newVisibility ? this.openSearchPopover() : this.closeSearchPopover()
-          }
-          content={
-            // Only render search components when the popover is visible
-            // This ensures that the component is completely re-mounted when
-            // the popover is opened. Thus unnecessary computations are avoided.
-            isVisible && (
-              <Fragment>
-                <Shortcut supportInputElements keys="escape" onTrigger={this.closeSearchPopover} />
-                <Space.Compact
-                  style={{
-                    width: 450,
-                  }}
-                >
-                  <Input
-                    style={{
-                      width: "calc(100% - 100px)",
-                      ...additionalInputStyle,
-                    }}
-                    value={searchQuery}
-                    placeholder="Enter your search keywords"
-                    onPressEnter={(event) => {
-                      if (event.shiftKey) {
-                        this.selectPreviousOption();
-                      } else {
-                        this.selectNextOption();
-                      }
-                    }}
-                    onChange={(evt) =>
-                      this.setState({
-                        searchQuery: evt.target.value,
-                        currentPosition: null,
-                        areAllMatchesSelected: false,
-                      })
-                    }
-                    ref={this.autoFocus}
-                    autoFocus
-                  />
-                  <ButtonComponent disabled>
-                    {areAllMatchesSelected
-                      ? "all"
-                      : `${currentPosition + 1}/${numberOfAvailableOptions}`}
-                  </ButtonComponent>
-                  <Tooltip title="Previous (shift+enter)">
-                    <ButtonComponent
-                      onClick={this.selectPreviousOption}
-                      disabled={hasNoResults}
-                      icon={<UpOutlined />}
-                    />
-                  </Tooltip>
-                  <Tooltip title="Next (enter)">
-                    <ButtonComponent
-                      onClick={this.selectNextOption}
-                      disabled={hasNoResults}
-                      icon={<DownOutlined />}
-                    />
-                  </Tooltip>
-                  <Tooltip title="Select all matches (except groups)">
-                    <ButtonComponent
-                      type={areAllMatchesSelected ? "primary" : "default"}
-                      onClick={
-                        this.props.onSelectAllMatches != null
-                          ? () => {
-                              this.props.onSelectAllMatches!(availableOptionsToSelectAllMatches);
-                              if (!areAllMatchesSelected)
-                                this.setState({ areAllMatchesSelected: true });
-                            }
-                          : undefined
-                      }
-                      disabled={isSelectAllMatchesDisabled}
-                      icon={<CheckSquareOutlined />}
-                    />
-                  </Tooltip>
-                </Space.Compact>
-                {this.props.hint != null ? <SearchHint>{this.props.hint}</SearchHint> : null}
-              </Fragment>
-            )
-          }
-        >
-          {children}
-        </Popover>
-      </Fragment>
-    );
+  function move(offset: 1 | -1) {
+    if (hasNoResults) return;
+    const start = position == null && offset < 0 ? 0 : currentPosition;
+    const next = mod(start + offset, matches.length);
+    setPosition(next);
+    setAllMatchesSelected(false);
+    onSelect(matches[next]);
   }
+
+  const additionalInputStyle =
+    hasNoResults && searchQuery !== ""
+      ? {
+          color: "var(--ant-color-error)",
+        }
+      : {};
+
+  return (
+    <>
+      <DomVisibilityObserver targetId={targetId}>
+        {(isVisibleInDom) =>
+          isVisibleInDom && (
+            <Shortcut supportInputElements keys="ctrl + shift + f" onTrigger={openSearchPopover} />
+          )
+        }
+      </DomVisibilityObserver>
+      <Popover
+        title="Search"
+        trigger="click"
+        placement="left"
+        classNames={{ root: "search-input-popover" }}
+        open={isVisible}
+        onOpenChange={setIsVisible}
+        content={
+          // Only render search components when the popover is visible
+          // This ensures that the component is completely re-mounted when
+          // the popover is opened. Thus unnecessary computations are avoided.
+          isVisible && (
+            <>
+              <Shortcut supportInputElements keys="escape" onTrigger={closeSearchPopover} />
+              <Space.Compact
+                style={{
+                  width: 450,
+                }}
+              >
+                <Input
+                  style={{
+                    width: "calc(100% - 100px)",
+                    ...additionalInputStyle,
+                  }}
+                  value={searchQuery}
+                  placeholder="Enter your search keywords"
+                  onPressEnter={(event) => move(event.shiftKey ? -1 : 1)}
+                  onChange={(event) => {
+                    setSearchQuery(event.target.value);
+                    setPosition(null);
+                    setAllMatchesSelected(false);
+                  }}
+                  ref={focusInput}
+                  autoFocus
+                />
+                <ButtonComponent disabled>
+                  {areAllMatchesSelected ? "all" : `${currentPosition + 1}/${matches.length}`}
+                </ButtonComponent>
+                <Tooltip title="Previous (shift+enter)">
+                  <ButtonComponent
+                    onClick={() => move(-1)}
+                    disabled={hasNoResults}
+                    icon={<UpOutlined />}
+                  />
+                </Tooltip>
+                <Tooltip title="Next (enter)">
+                  <ButtonComponent
+                    onClick={() => move(1)}
+                    disabled={hasNoResults}
+                    icon={<DownOutlined />}
+                  />
+                </Tooltip>
+                <Tooltip title="Select all matches (except groups)">
+                  <ButtonComponent
+                    type={areAllMatchesSelected ? "primary" : "default"}
+                    onClick={() => {
+                      onSelectAllMatches?.(selectableMatches);
+                      setAllMatchesSelected(true);
+                    }}
+                    disabled={!onSelectAllMatches || selectableMatches.length < 2}
+                    icon={<CheckSquareOutlined />}
+                  />
+                </Tooltip>
+              </Space.Compact>
+              {hint != null ? <SearchHint>{hint}</SearchHint> : null}
+            </>
+          )
+        }
+      >
+        {children}
+      </Popover>
+    </>
+  );
 }

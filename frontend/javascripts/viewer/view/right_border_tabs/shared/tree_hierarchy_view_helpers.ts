@@ -1,7 +1,5 @@
-import type { DataNode } from "antd/es/tree";
 import cloneDeep from "lodash-es/cloneDeep";
 import groupBy from "lodash-es/groupBy";
-import orderBy from "lodash-es/orderBy";
 import memoizeOne from "memoize-one";
 import type { Tree, TreeGroup, TreeMap } from "viewer/model/types/tree_types";
 import type { Segment, SegmentGroup, SegmentMap } from "viewer/store";
@@ -12,17 +10,6 @@ export const UNNAMED_GROUP_LABEL = "<Unnamed Group>";
 export enum GroupTypeEnum {
   GROUP = "Group",
   TREE = "Tree",
-}
-
-export interface TreeNode extends DataNode {
-  name: string;
-  id: number;
-  expanded: boolean;
-  isChecked: boolean;
-  containsTrees: boolean;
-  timestamp: number;
-  type: GroupTypeEnum;
-  children: TreeNode[];
 }
 
 export function makeBasicGroupObject(
@@ -36,75 +23,6 @@ export function makeBasicGroupObject(
     children,
     isExpanded: false,
   };
-}
-
-function makeTreeNode(
-  id: number,
-  name: string,
-  type: GroupTypeEnum,
-  optionalProperties: Partial<TreeNode> = {},
-): TreeNode {
-  return {
-    key: getNodeKey(type, id),
-    id,
-    type,
-    title: name,
-    name,
-    timestamp: 0,
-    children: [],
-    expanded: true,
-    isChecked: true,
-    containsTrees: false,
-    ...optionalProperties,
-  };
-}
-
-function makeTreeNodeFromTree(tree: Tree): TreeNode {
-  return makeTreeNode(tree.treeId, tree.name, GroupTypeEnum.TREE, {
-    isChecked: tree.isVisible,
-    timestamp: tree.timestamp,
-    containsTrees: true,
-  });
-}
-
-function makeTreeNodeFromGroup(group: TreeGroup, optionalProperties: Partial<TreeNode>): TreeNode {
-  return makeTreeNode(group.groupId, group.name, GroupTypeEnum.GROUP, optionalProperties);
-}
-
-export function insertTreesAndTransform(
-  groups: TreeGroup[],
-  groupToTreesMap: Record<number, Tree[]>,
-  sortBy: string,
-): TreeNode[] {
-  // Insert all trees into their respective groups in the group hierarchy and transform groups to tree nodes
-  return groups.map((group) => {
-    const { groupId } = group;
-
-    // Groups are always sorted by name and appear before the trees, trees are sorted according to the sortBy prop
-    const trees = orderBy(groupToTreesMap[groupId] || [], [sortBy], ["asc"]).map(
-      makeTreeNodeFromTree,
-    );
-
-    const treeNodeChildren = insertTreesAndTransform(
-      group.children,
-      groupToTreesMap,
-      sortBy,
-    ).concat(trees);
-    const treeNode = makeTreeNodeFromGroup(group, {
-      // Ensure that groups are always at the top when sorting by timestamp
-      timestamp: 0,
-      children: orderBy(treeNodeChildren, [sortBy], ["asc"]),
-      disableCheckbox: treeNodeChildren.length === 0,
-      expanded: group.isExpanded == null || group.isExpanded,
-      isChecked: treeNodeChildren.every(
-        // Groups that don't contain any trees should not influence the state of their parents
-        (groupOrTree) => groupOrTree.isChecked || !groupOrTree.containsTrees,
-      ),
-      containsTrees:
-        trees.length > 0 || treeNodeChildren.some((groupOrTree) => groupOrTree.containsTrees),
-    });
-    return treeNode;
-  });
 }
 export function callDeep(
   groups: TreeGroup[],
@@ -169,31 +87,6 @@ export function findParentIdForGroupId(
     foundParentGroupId = parentGroupId;
   });
   return foundParentGroupId;
-}
-
-function forEachTreeNode(groups: TreeNode[], callback: (arg0: TreeNode) => void) {
-  for (const group of groups) {
-    callback(group);
-
-    if (group.children) {
-      forEachTreeNode(group.children, callback);
-    }
-  }
-}
-export function anySatisfyDeep(groups: TreeNode[], testFunction: (arg0: TreeNode) => boolean) {
-  for (const group of groups) {
-    if (testFunction(group)) {
-      return true;
-    }
-
-    if (group.children) {
-      if (anySatisfyDeep(group.children, testFunction)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
 }
 
 function _createGroupToTreesMap(trees: TreeMap): Record<number, Tree[]> {
@@ -379,16 +272,6 @@ export function getNodeKey(type: GroupTypeEnum, id: number): string {
 
 export function getGroupNodeKey(groupId: number): string {
   return getNodeKey(GroupTypeEnum.GROUP, groupId);
-}
-
-export function findParentGroupNode(nodes: TreeNode[], parentGroupId: number): TreeNode | null {
-  let foundParentNode: TreeNode | null = null;
-  forEachTreeNode(nodes, (node) => {
-    if (node.type === GroupTypeEnum.GROUP && node.id === parentGroupId) {
-      foundParentNode = node;
-    }
-  });
-  return foundParentNode;
 }
 
 export function additionallyExpandGroup<T extends string | number>(

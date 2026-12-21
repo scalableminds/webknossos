@@ -1,4 +1,3 @@
-import { Chalk } from "chalk";
 import dayjs from "dayjs";
 import naturalSort from "javascript-natural-sort";
 import window, { document, location } from "libs/window";
@@ -17,7 +16,7 @@ import zipObject from "lodash-es/zipObject";
 import type { APIDataset, APIUser, MapEntries } from "types/api_types";
 import type { BoundingBoxMinMaxType, BoundingBoxObject } from "types/bounding_box";
 import type { ArbitraryObject, Comparator } from "types/type_utils";
-import type { Point3, TypedArray, Vector3, Vector4, Vector6 } from "viewer/constants";
+import type { Point3, Vector3, Vector4, Vector6 } from "viewer/constants";
 import type { TreeGroup } from "viewer/model/types/tree_types";
 import type { Mapping, NumberLike, SegmentGroup } from "viewer/store";
 
@@ -160,16 +159,6 @@ export function clamp(min: number, value: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-export function zeroPad(num: number, zeros: number = 0): string {
-  let paddedNum = `${num.toString()}`;
-
-  while (paddedNum.length < zeros) {
-    paddedNum = `0${paddedNum}`;
-  }
-
-  return paddedNum;
-}
-
 export function roundTo(value: number, digits: number): number {
   const digitMultiplier = Math.pow(10, digits);
   return Math.round(value * digitMultiplier) / digitMultiplier;
@@ -254,19 +243,6 @@ export function aggregateBoundingBox(
     min,
     max,
   };
-}
-
-export function areBoundingBoxesOverlappingOrTouching(
-  firstBB: BoundingBoxMinMaxType,
-  secondBB: BoundingBoxMinMaxType,
-) {
-  let areOverlapping = true;
-
-  for (let dim = 0; dim < 3 && areOverlapping; ++dim) {
-    areOverlapping = firstBB.max[dim] >= secondBB.min[dim] && secondBB.max[dim] >= firstBB.min[dim];
-  }
-
-  return areOverlapping;
 }
 
 export function compareBy<T>(
@@ -433,19 +409,6 @@ export function getUrlParamValue(paramName: string): string {
 export function hasUrlParam(paramName: string): boolean {
   const params = getUrlParamsObject();
   return Object.hasOwn(params, paramName);
-}
-
-export function __range__(left: number, right: number, inclusive: boolean): Array<number> {
-  const range = [];
-  const ascending = left < right;
-
-  const end = !inclusive ? right : ascending ? right + 1 : right - 1;
-
-  for (let i = left; ascending ? i < end : i > end; ascending ? i++ : i--) {
-    range.push(i);
-  }
-
-  return range;
 }
 
 export function sleep(timeout: number): Promise<void> {
@@ -891,14 +854,6 @@ function convertDecToBase256(num: number): Vector4 {
   return map4((el) => sign * el, [r, g, b, a]);
 }
 
-export function castForArrayType(uncastNumber: NumberLike, data: TypedArray): NumberLike {
-  const needsBigInt = data instanceof BigUint64Array || data instanceof BigInt64Array;
-  if (needsBigInt) {
-    return typeof uncastNumber === "bigint" ? uncastNumber : BigInt(uncastNumber);
-  }
-  return typeof uncastNumber === "number" ? uncastNumber : Number(uncastNumber);
-}
-
 function _convertNumberTo64Bit(num: number | bigint | null): [Vector4, Vector4] {
   const [bigNumHigh, bigNumLow] = convertNumberTo64BitTuple(num);
 
@@ -1289,10 +1244,6 @@ export function getAdaptToTypeFunctionFromList<T extends number | bigint>(
     : (el: bigint) => el;
 }
 
-export function isBigInt(x: NumberLike): x is bigint {
-  return typeof x === "bigint";
-}
-
 /**
  * Returns a URL safe, base 62 encoded hash code from a string
  * @param  {String} str The string to hash.
@@ -1323,13 +1274,6 @@ export function encodeToBase62(numberToEncode: number): string {
     num = Math.floor(num / 62);
   }
   return encoded;
-}
-
-export function safeNumberToStr(num: number): string {
-  if (typeof num === "number") {
-    return `${num}`;
-  }
-  return "NaN";
 }
 
 export function generateRandomId(length: number) {
@@ -1414,29 +1358,6 @@ export function addToNestedMap<K, IK, IV>(
   }
   innerMap.set(innerKey, innerValue);
 }
-
-// ColoredLogger can be used to make certain log outputs easier to find (especially useful
-// when automatic logging of redux actions is enabled which makes the overall logging
-// very verbose).
-const chalk = new Chalk({ level: 3 });
-export const ColoredLogger = {
-  log: (...args: unknown[]) => {
-    // Simple wrapper to allow easy switching from colored to non-colored logs
-    console.log(...args);
-  },
-  logRed: (str: string, ...args: unknown[]) => {
-    console.log(chalk.bgRed.black(str), ...args);
-  },
-  logGreen: (str: string, ...args: unknown[]) => {
-    console.log(chalk.bgGreen.black(str), ...args);
-  },
-  logYellow: (str: string, ...args: unknown[]) => {
-    console.log(chalk.bgYellow.black(str), ...args);
-  },
-  logBlue: (str: string, ...args: unknown[]) => {
-    console.log(chalk.bgBlue.black(str), ...args);
-  },
-};
 
 export async function retryAsyncFunction<T>(
   fn: () => Promise<T>,

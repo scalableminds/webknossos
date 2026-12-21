@@ -75,7 +75,6 @@ export type KeyboardNoLoopHandler = {
   onPressed: KeyboardNoLoopHandlerFn;
   onReleased?: KeyboardNoLoopHandlerFn;
 };
-export type KeyComboToNoLoopHandlerMap = Record<KeystrokesKeyComboStr, KeyboardNoLoopHandler>;
 
 // KeyboardLoop types
 export type KeyboardLoopHandlerFn = {
@@ -127,11 +126,6 @@ type MouseScrollEventHandler = (
   modifier: ModifierKeys | null | undefined,
 ) => void;
 type MouseHoverEventHandler = () => void;
-export type MouseHandler =
-  | MouseMoveEventHandler
-  | MouseClickEventHandler
-  | MouseScrollEventHandler
-  | MouseHoverEventHandler;
 export type HammerJSHandler = (delta: number, center: Point2) => void;
 type FullMouseBindingMap = Record<MouseClickEvents, MouseClickEventHandler> &
   Record<MouseMoveEvents, MouseMoveEventHandler> &

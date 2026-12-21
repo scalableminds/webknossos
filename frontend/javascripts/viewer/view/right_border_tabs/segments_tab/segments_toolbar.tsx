@@ -78,8 +78,7 @@ export function SegmentsToolbar({
         <AdvancedSearchPopover
           onSelect={onSearchSelect}
           data={hierarchy.flatNodes}
-          searchKey={getUiNodeName}
-          provideShortcut
+          getSearchText={getUiNodeName}
           targetId={segmentsTabId}
           onSelectAllMatches={onSelectAllMatches}
           hint={

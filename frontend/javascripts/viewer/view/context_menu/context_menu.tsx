@@ -1,4 +1,3 @@
 import { createContext } from "react";
-import type { ContextMenuContextValue } from "./types";
 
-export const ContextMenuContext = createContext<ContextMenuContextValue>(null);
+export const ContextMenuContext = createContext<HTMLElement | null>(null);

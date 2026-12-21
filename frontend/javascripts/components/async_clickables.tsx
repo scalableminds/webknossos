@@ -1,7 +1,7 @@
 import { LoadingOutlined } from "@ant-design/icons";
 import { Button, type ButtonProps, ConfigProvider } from "antd";
 import type React from "react";
-import { cloneElement, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import FastTooltip from "./fast_tooltip";
 
 /**
@@ -75,20 +75,6 @@ export function AsyncButton(props: AsyncButtonProps) {
       </ConfigProvider>
     </FastTooltip>
   );
-}
-
-/**
- * An icon button component that handles asynchronous actions.
- * It displays a loading indicator in place of the icon while the `onClick` promise is pending.
- */
-export function AsyncIconButton(
-  props: Omit<AsyncButtonProps, "icon"> & {
-    /** The icon to be displayed on the button. */
-    icon: React.ReactElement<any>;
-  },
-) {
-  const [isLoading, onClick] = useLoadingClickHandler(props.onClick);
-  return cloneElement(isLoading ? <LoadingOutlined /> : props.icon, { ...props, onClick });
 }
 
 /**

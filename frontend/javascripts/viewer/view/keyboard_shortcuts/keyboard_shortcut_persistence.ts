@@ -1,5 +1,4 @@
 import { Validator } from "jsonschema";
-import Store from "viewer/store";
 import {
   ALL_KEYBOARD_SHORTCUT_IDS,
   getAllDefaultKeyboardShortcuts,
@@ -84,15 +83,4 @@ export function validateShortcutMapText(input: string): {
     errors,
     parsed,
   };
-}
-
-/**
- * Load keyboard shortcuts from the store.
- */
-export function loadKeyboardShortcuts(): KeyboardShortcutsMap {
-  const state = Store.getState();
-  if (state.keyboardConfiguration.shortcutsConfig != null) {
-    return state.keyboardConfiguration.shortcutsConfig;
-  }
-  return getAllDefaultKeyboardShortcuts();
 }

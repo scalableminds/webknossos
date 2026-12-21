@@ -469,11 +469,6 @@ export function getVisibleOrLastSegmentationLayer(
   return null;
 }
 
-export function hasVisibleUint64Segmentation(state: WebknossosState) {
-  const segmentationLayer = getVisibleSegmentationLayer(state);
-  return segmentationLayer ? segmentationLayer.elementClass === "uint64" : false;
-}
-
 function _getVisibleSegmentationLayers(state: WebknossosState): Array<APISegmentationLayer> {
   const { datasetConfiguration } = state;
   const { viewMode } = state.temporaryConfiguration;
@@ -613,16 +608,6 @@ export function isLayerVisible(
 function _hasFallbackLayer(layer: APIDataLayer) {
   return "fallbackLayer" in layer && layer.fallbackLayer != null;
 }
-
-function _getLayerNameToIsDisabled(datasetConfiguration: DatasetConfiguration) {
-  const nameToIsDisabled: { [name: string]: boolean } = {};
-  for (const layerName of Object.keys(datasetConfiguration.layers)) {
-    nameToIsDisabled[layerName] = datasetConfiguration.layers[layerName].isDisabled;
-  }
-  return nameToIsDisabled;
-}
-
-export const getLayerNameToIsDisabled = memoizeOne(_getLayerNameToIsDisabled);
 
 function _getUnifiedAdditionalAxes(
   mutableDataset: APIDataset,

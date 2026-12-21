@@ -527,8 +527,7 @@ export default function BoundingBoxTab() {
             setSelection([boundingBox.id]);
           }}
           onSelectAllMatches={handleSelectAllMatchingBoundingBoxes}
-          searchKey="name"
-          provideShortcut
+          getSearchText={(box) => box.name}
           targetId={BOUNDING_BOX_TAB_ID}
         >
           <ButtonComponent

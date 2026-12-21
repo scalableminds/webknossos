@@ -63,8 +63,7 @@ export function CommentTabToolbar(props: CommentTabToolbarProps) {
       <AdvancedSearchPopover
         onSelect={props.onSelectComment}
         data={props.sortedComments}
-        searchKey="content"
-        provideShortcut
+        getSearchText={(comment) => comment.content}
         targetId={props.targetId}
       >
         <ButtonComponent

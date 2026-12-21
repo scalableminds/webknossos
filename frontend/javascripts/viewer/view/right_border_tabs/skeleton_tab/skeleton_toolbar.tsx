@@ -290,8 +290,7 @@ export function SkeletonToolbar({ hierarchy, selection, groupOperations, skeleto
           <AdvancedSearchPopover
             onSelect={onSearchSelect}
             data={hierarchy.flatNodes}
-            searchKey={getNodeName}
-            provideShortcut
+            getSearchText={getNodeName}
             targetId={skeletonTabId}
             onSelectAllMatches={onSelectAllMatchingTrees}
           >

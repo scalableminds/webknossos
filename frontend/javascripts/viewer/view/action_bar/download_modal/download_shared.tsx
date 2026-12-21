@@ -1,5 +1,5 @@
 import { CopyOutlined } from "@ant-design/icons";
-import { Button, Divider, Flex, Row, Typography } from "antd";
+import { Button, Divider, Row, Typography } from "antd";
 import { copyToClipboard } from "libs/clipboard";
 import messages from "messages";
 
@@ -11,24 +11,6 @@ export function Hint({
   style?: React.CSSProperties;
 }) {
   return <Typography.Text style={{ ...style, fontSize: 12 }}>{children}</Typography.Text>;
-}
-
-export function MoreInfoHint() {
-  return (
-    <Flex justify="center">
-      <Hint>
-        For more information on how to work with annotations and datasets visit the{" "}
-        <a
-          href="https://docs.webknossos.org/webknossos/data/export_ui.html"
-          target="_blank"
-          rel="noreferrer"
-        >
-          user documentation
-        </a>
-        .
-      </Hint>
-    </Flex>
-  );
 }
 
 export function CopyableCodeSnippet({ code, onCopy }: { code: string; onCopy?: () => void }) {

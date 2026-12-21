@@ -85,19 +85,6 @@ export function bucketPositionToGlobalAddress(
 function getMagFactors(magA: Vector3, magB: Vector3): Vector3 {
   return [magA[0] / magB[0], magA[1] / magB[1], magA[2] / magB[2]];
 }
-export function zoomedPositionToZoomedAddress(
-  [x, y, z]: Vector3,
-  magIndex: number,
-  additionalCoordinates: AdditionalCoordinate[] | null,
-): BucketAddress {
-  return [
-    Math.floor(x / constants.BUCKET_WIDTH),
-    Math.floor(y / constants.BUCKET_WIDTH),
-    Math.floor(z / constants.BUCKET_WIDTH),
-    magIndex,
-    additionalCoordinates || [],
-  ];
-}
 export function zoomedAddressToZoomedPosition([x, y, z, _]: BucketAddress): Vector3 {
   return [x * constants.BUCKET_WIDTH, y * constants.BUCKET_WIDTH, z * constants.BUCKET_WIDTH];
 }

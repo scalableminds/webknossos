@@ -1,11 +1,5 @@
 import type { ResumableUpload } from "./resumable_upload";
 
-// Helper functions
-export function stopEvent(e: Event): void {
-  e.stopPropagation();
-  e.preventDefault();
-}
-
 export function generateUniqueIdentifier(file: File, _event?: Event): string {
   const relativePath = (file as any).webkitRelativePath || (file as any).relativePath || file.name;
   const size = file.size;

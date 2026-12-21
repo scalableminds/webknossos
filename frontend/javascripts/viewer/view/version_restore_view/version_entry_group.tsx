@@ -1,9 +1,7 @@
 import { CaretDownOutlined, CaretRightOutlined } from "@ant-design/icons";
 import { Avatar, List } from "antd";
 import FormattedDate from "components/formatted_date";
-import last from "lodash-es/last";
 import max from "lodash-es/max";
-import { Component, Fragment } from "react";
 import type { APIUpdateActionBatch } from "types/api_types";
 import VersionEntry from "viewer/view/version_restore_view/version_entry";
 
@@ -30,7 +28,7 @@ function GroupHeader({
   batches: APIUpdateActionBatch[];
 }) {
   const lastTimestamp = max(batches[0].value.map((action) => action.value.actionTimestamp)) || 0;
-  const lastVersion = last(batches)?.version || 0;
+  const lastVersion = batches.at(-1)?.version || 0;
   return (
     <List.Item
       style={{
@@ -41,10 +39,10 @@ function GroupHeader({
     >
       <List.Item.Meta
         title={
-          <Fragment>
+          <>
             {lastVersion} to {batches[0].version} (
             <FormattedDate timestamp={lastTimestamp} format="HH:mm" />)
-          </Fragment>
+          </>
         }
         avatar={
           <Avatar size="small" icon={expanded ? <CaretDownOutlined /> : <CaretRightOutlined />} />
@@ -69,44 +67,41 @@ export function isActiveVersionInGroup(
   );
 }
 
-export default class VersionEntryGroup extends Component<Props> {
-  toggleExpand = () => {
-    this.props.onSetExpanded(!this.props.expanded);
-  };
-
-  render() {
-    const {
-      batches,
-      initialAllowUpdate,
-      newestVersion,
-      activeVersion,
-      expanded,
-      onRestoreVersion,
-      onPreviewVersion,
-    } = this.props;
-
-    const containsMultipleBatches = batches.length > 1;
-    return (
-      <Fragment>
-        {containsMultipleBatches ? (
-          <GroupHeader toggleExpand={this.toggleExpand} expanded={expanded} batches={batches} />
-        ) : null}
-        {expanded || !containsMultipleBatches
-          ? batches.map((batch) => (
-              <VersionEntry
-                initialAllowUpdate={initialAllowUpdate}
-                isIndented={containsMultipleBatches}
-                actions={batch.value}
-                version={batch.version}
-                isNewest={batch.version === newestVersion}
-                isActive={batch.version === activeVersion}
-                onRestoreVersion={onRestoreVersion}
-                onPreviewVersion={onPreviewVersion}
-                key={batch.version}
-              />
-            ))
-          : null}
-      </Fragment>
-    );
-  }
+export default function VersionEntryGroup({
+  batches,
+  initialAllowUpdate,
+  newestVersion,
+  activeVersion,
+  expanded,
+  onSetExpanded,
+  onRestoreVersion,
+  onPreviewVersion,
+}: Props) {
+  const containsMultipleBatches = batches.length > 1;
+  return (
+    <>
+      {containsMultipleBatches ? (
+        <GroupHeader
+          toggleExpand={() => onSetExpanded(!expanded)}
+          expanded={expanded}
+          batches={batches}
+        />
+      ) : null}
+      {expanded || !containsMultipleBatches
+        ? batches.map((batch) => (
+            <VersionEntry
+              initialAllowUpdate={initialAllowUpdate}
+              isIndented={containsMultipleBatches}
+              actions={batch.value}
+              version={batch.version}
+              isNewest={batch.version === newestVersion}
+              isActive={batch.version === activeVersion}
+              onRestoreVersion={onRestoreVersion}
+              onPreviewVersion={onPreviewVersion}
+              key={batch.version}
+            />
+          ))
+        : null}
+    </>
+  );
 }

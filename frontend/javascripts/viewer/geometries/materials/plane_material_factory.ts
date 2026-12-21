@@ -68,11 +68,11 @@ import {
   getActiveSegmentationTracing,
   getActiveUnmappedSegmentId,
   getBrushCenterPosition,
-  getBrushGridInRenderedSpace,
   getBrushPreviewDiameterInMag,
   getBucketRetrievalSourceFn,
   getHideUnregisteredSegmentsForLayer,
   getProofreadingMarkerPosition,
+  getVoxelGridOfActiveVolumeLayer,
   isZoomThresholdExceededForAgglomerateMapping,
   needsLocalHdf5Mapping,
 } from "viewer/model/accessors/volumetracing_accessor";
@@ -817,7 +817,7 @@ class PlaneMaterialFactory {
           }),
         ),
         listenToStoreProperty(
-          (storeState) => getBrushGridInRenderedSpace(storeState),
+          (storeState) => getVoxelGridOfActiveVolumeLayer(storeState),
           (grid) => {
             // The brush preview should snap to the voxel grid of the mag in which
             // the brush is actually applied.

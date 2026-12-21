@@ -726,7 +726,7 @@ export function getMagInRenderedSpace(mag: Vector3, transform: Transform): Vecto
 }
 
 /**
- * Returns the origin of the voxel grid (see BrushGrid) of a transformed layer. It is the
+ * Returns the origin of the voxel grid (see VoxelGrid) of a transformed layer. It is the
  * transform's translation, which is where the layer's position 0 (a voxel corner) ends up,
  * modulo `magInRenderedSpace`. The modulo is allowed because each voxel boundary describes
  * the same grid. The grid matches the voxels exactly only if the transform keeps them
@@ -753,9 +753,9 @@ export function getGridOriginInRenderedSpace(
  * origin + k * mag for every integer k (..., -1, 0, 1, ...). Without a transform, the
  * origin is 0, so the boundaries lie at the multiples of the mag.
  */
-export type BrushGrid = { mag: Vector3; origin: Vector3 };
+export type VoxelGrid = { mag: Vector3; origin: Vector3 };
 
-function _getBrushGridInRenderedSpace(state: WebknossosState): BrushGrid | null {
+function _getVoxelGridOfActiveVolumeLayer(state: WebknossosState): VoxelGrid | null {
   const volumeTracing = getActiveSegmentationTracing(state);
   const magWithZoomStep = getRenderableMagForSegmentationTracing(state, volumeTracing);
   if (volumeTracing == null || magWithZoomStep == null) {
@@ -767,12 +767,14 @@ function _getBrushGridInRenderedSpace(state: WebknossosState): BrushGrid | null 
 }
 
 /**
- * Returns the voxel grid of the active volume layer at its rendered mag (see BrushGrid).
+ * Returns the voxel grid of the active volume layer at its rendered mag (see VoxelGrid).
  * The brush paints whole voxels of this mag, so the brush and its preview snap to this
  * grid. Otherwise, the preview could show a circle that is shifted against the painted
  * voxels.
  */
-export const getBrushGridInRenderedSpace = reuseInstanceOnEquality(_getBrushGridInRenderedSpace);
+export const getVoxelGridOfActiveVolumeLayer = reuseInstanceOnEquality(
+  _getVoxelGridOfActiveVolumeLayer,
+);
 
 /**
  * Per-axis brush diameter in voxels of `mag`. brushSize is a diameter in pixels at zoom
@@ -840,7 +842,7 @@ export function getBrushCenterInMag(
  */
 export function getBrushCenterOnGrid(
   position: Vector3,
-  grid: BrushGrid,
+  grid: VoxelGrid,
   diameterInMag: Vector3,
   planeAxis: number,
 ): Vector3 {
@@ -857,13 +859,13 @@ function _getBrushPreviewDiameterInMag(
   state: WebknossosState,
   isEraseShortcutPressed: boolean = false,
 ): Vector3 {
-  const mag = getBrushGridInRenderedSpace(state)?.mag ?? [1, 1, 1];
+  const mag = getVoxelGridOfActiveVolumeLayer(state)?.mag ?? [1, 1, 1];
   return getEffectiveBrushDiameterInMag(state, mag, isEraseShortcutPressed);
 }
 
 /**
- * Returns the per-axis brush diameter in voxels of the brush grid (see
- * getBrushGridInRenderedSpace), as the brush preview uses it.
+ * Returns the per-axis brush diameter in voxels of the active volume layer at its rendered
+ * mag (see getVoxelGridOfActiveVolumeLayer), as the brush preview uses it.
  */
 export const getBrushPreviewDiameterInMag = reuseInstanceOnEquality(_getBrushPreviewDiameterInMag);
 
@@ -872,7 +874,7 @@ function _getBrushCenterPosition(
   isEraseShortcutPressed: boolean = false,
 ): Vector3 | null {
   const mousePosition = getGlobalMousePositionFloating(state);
-  const grid = getBrushGridInRenderedSpace(state);
+  const grid = getVoxelGridOfActiveVolumeLayer(state);
   if (mousePosition == null || grid == null) {
     return null;
   }

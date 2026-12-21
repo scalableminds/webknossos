@@ -268,7 +268,7 @@ function createBrushShape({
     };
   }
   if (layerTransform !== IdentityTransform) {
-    const brushGrid = {
+    const voxelGrid = {
       mag: brushMag,
       origin: getGridOriginInRenderedSpace(brushMag, layerTransform),
     };
@@ -283,7 +283,7 @@ function createBrushShape({
         );
         const center = getBrushCenterOnGrid(
           positionInRenderedSpace,
-          brushGrid,
+          voxelGrid,
           diameterInMag,
           planeAxis,
         );

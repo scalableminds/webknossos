@@ -3,11 +3,11 @@ import { useWkSelector } from "libs/react_hooks";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDispatch } from "react-redux";
 import {
-  deselectActiveTreeAction,
   deselectActiveTreeGroupAction,
   setActiveTreeAction,
   setActiveTreeGroupAction,
 } from "viewer/model/actions/skeletontracing_actions";
+import { getMultiSelectTreeUpdate } from "../tree_selection";
 
 export type TreeSelection = {
   selectedTreeIds: number[];
@@ -52,35 +52,13 @@ export function useTreeSelection(): TreeSelection {
 
   const multiSelectTree = useCallback(
     (treeId: number) => {
-      if (selectedTreeIds.includes(treeId)) {
-        if (selectedTreeIds.length === 2) {
-          // Only one tree remains selected -> make it the active tree again.
-          const remainingTreeId = selectedTreeIds.find((id) => id !== treeId);
-          if (remainingTreeId != null) {
-            dispatch(setActiveTreeAction(remainingTreeId));
-          }
-          setSelectedTreeIds([]);
-        } else {
-          const remainingTreeIds = selectedTreeIds.filter((id) => id !== treeId);
-          setSelectedTreeIds(remainingTreeIds);
-          if (remainingTreeIds.length === 0 && treeId === activeTreeId) {
-            // Deselecting the sole, active tree -> also clear it in the store so the
-            // tab and the rest of the app stay in sync.
-            dispatch(deselectActiveTreeAction());
-          }
-        }
-        return;
-      }
-
-      dispatch(deselectActiveTreeGroupAction());
-
-      if (selectedTreeIds.length === 0 && activeTreeId != null) {
-        // The first multi-selected tree also pulls the active tree into the selection.
-        setSelectedTreeIds([treeId, activeTreeId]);
+      const update = getMultiSelectTreeUpdate(selectedTreeIds, activeTreeId, treeId);
+      setSelectedTreeIds(update.selectedTreeIds);
+      if (update.suppressNextActiveTreeSync) {
         suppressNextActiveTreeSync.current = true;
-        dispatch(deselectActiveTreeAction());
-      } else {
-        setSelectedTreeIds([...selectedTreeIds, treeId]);
+      }
+      for (const action of update.actions) {
+        dispatch(action);
       }
     },
     [dispatch, selectedTreeIds, activeTreeId],

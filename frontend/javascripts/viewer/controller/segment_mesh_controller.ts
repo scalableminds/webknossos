@@ -64,7 +64,7 @@ const HOVER_GLOW_MAX_LIGHTNESS_BLEND = 0.7;
 const HOVER_GLOW_MAX_SATURATION_BLEND = 0.4;
 // BASE applies to all colors and mainly sets how noticeable the glow is for light
 // colors. DARK_BONUS is scaled by how dark the color is.
-const HOVER_EMISSIVE_INTENSITY_BASE = 0.15;
+const HOVER_EMISSIVE_INTENSITY_BASE = 0.45;
 const HOVER_EMISSIVE_INTENSITY_DARK_BONUS = 0.35;
 
 const getHoverGlowColor = (originalColor: Vector3): { color: Color; darkness: number } => {

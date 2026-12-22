@@ -10,6 +10,9 @@ import type { PartialCameraData, WebknossosState } from "viewer/store";
 function ViewModeReducer(state: WebknossosState, action: Action): WebknossosState {
   switch (action.type) {
     case "SET_VIEWPORT": {
+      if (state.viewModeData.plane.activeViewport === action.viewport) {
+        return state;
+      }
       return update(state, {
         viewModeData: {
           plane: {

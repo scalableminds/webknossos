@@ -31,7 +31,6 @@ import {
 import {
   calculateGlobalPos,
   calculateMaybeGlobalPos,
-  getInputCatcherRect,
   type PositionWithRounding,
 } from "viewer/model/accessors/view_mode_accessor";
 import { setDirectionAction } from "viewer/model/actions/flycam_actions";
@@ -56,7 +55,7 @@ import type FlightModeView from "viewer/view/arbitrary_view";
 import { getNewLandmarkTreeProperties } from "viewer/view/layer_registration/layer_registration_landmark_iframe";
 import { isLayerRegistrationLandmarkIframe } from "viewer/view/layer_registration/layer_registration_protocol";
 import type PlaneView from "viewer/view/plane_view";
-import { renderToTexture } from "viewer/view/rendering_utils";
+import { renderPickingPixel } from "viewer/view/rendering_utils";
 
 export function handleMergeTrees(
   view: PlaneView | FlightModeView,
@@ -475,38 +474,38 @@ export function maybeGetNodeIdFromPosition(
   }
 
   const skeleton = skeletonsWhichSupportPicking[0];
+  if (!skeleton.hasPickableNodes()) {
+    return null;
+  }
   // render the clicked viewport with picking enabled
   // we need a dedicated pickingScene, since we only want to render all nodes and no planes / bounding box / edges etc.
   const pickingNode = skeleton.startPicking(isTouch);
-  // Replicate the section clipping used during normal rendering so that nodes which
-  // are culled to the current section cannot be picked (the dedicated picking scene
-  // does not go through SceneController.updateSceneForCam).
-  const pickingState = Store.getState();
-  const clippingAxis =
-    isSkeletonSectionClippingActive(pickingState) &&
-    plane !== OrthoViews.TDView &&
-    plane !== "flightViewport"
-      ? Dimensions.getIndices(plane)[2]
-      : -1;
-  skeleton.setSectionClippingUniforms(clippingAxis, getPosition(pickingState.flycam));
-  const pickingScene = new Scene();
-  pickingScene.add(pickingNode);
-  const camera = planeView.getCameraForPlane(plane);
+  let pixel: Uint8Array | null;
+  try {
+    // Replicate the section clipping used during normal rendering so that nodes which
+    // are culled to the current section cannot be picked (the dedicated picking scene
+    // does not go through SceneController.updateSceneForCam).
+    const pickingState = Store.getState();
+    const clippingAxis =
+      isSkeletonSectionClippingActive(pickingState) &&
+      plane !== OrthoViews.TDView &&
+      plane !== "flightViewport"
+        ? Dimensions.getIndices(plane)[2]
+        : -1;
+    skeleton.setSectionClippingUniforms(clippingAxis, getPosition(pickingState.flycam));
+    const pickingScene = new Scene();
+    pickingScene.add(pickingNode);
+    const camera = planeView.getCameraForPlane(plane);
 
-  let { width, height } = getInputCatcherRect(pickingState, plane);
-  width = Math.round(width);
-  height = Math.round(height);
-  const buffer = renderToTexture(plane, pickingScene, camera, true);
-  // Beware of the fact that new browsers yield float numbers for the mouse position
-  const [x, y] = [Math.round(position.x), Math.round(position.y)];
-  // compute the index of the pixel under the cursor,
-  // while inverting along the y-axis, because WebGL has its origin bottom-left :/
-  const index = (x + (height - y) * width) * 4;
+    pixel = renderPickingPixel(plane, pickingScene, camera, position.x, position.y, true);
+  } finally {
+    skeleton.stopPicking();
+  }
+  if (pixel == null) {
+    return null;
+  }
   // the nodeId can be reconstructed by interpreting the RGB values of the pixel as a base-256 number
-  const nodeId = buffer.subarray(index, index + 3).reduce((a, b) => a * 256 + b, 0);
-  skeleton.stopPicking();
-  // prevent flickering sometimes caused by picking
-  planeView.renderFunction(true);
+  const nodeId = pixel[0] * 65536 + pixel[1] * 256 + pixel[2];
   return nodeId > 0 ? nodeId : null;
 }
 

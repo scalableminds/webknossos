@@ -20,7 +20,12 @@ import {
   getGroundTruthLayoutRect,
   show3DViewportInFlightMode,
 } from "viewer/view/layouting/default_layout_configs";
-import { clearCanvas, renderToTexture, setupRenderArea } from "viewer/view/rendering_utils";
+import {
+  clearCanvas,
+  renderToTexture,
+  setupRenderArea,
+  shouldScheduleRerenderForStateChange,
+} from "viewer/view/rendering_utils";
 
 const flipYRotationMatrix = new Matrix4().makeRotationY(Math.PI);
 const cameraOffset = new Matrix4().makeTranslation(0, 0, FLIGHT_CAM_DISTANCE);
@@ -65,6 +70,7 @@ class FlightModeView {
       // timings are no longer accurate and should not be used.
       window.measuredTimeToFirstRender = true;
 
+      let prevStoreState = Store.getState();
       this.unsubscribeFunctions.push(
         app.vent.on("rerender", () => {
           // Layer refreshes (e.g. reloading buckets) only emit "rerender" without a store change.
@@ -72,8 +78,16 @@ class FlightModeView {
           this.needsRerender = true;
         }),
         Store.subscribe(() => {
-          this.texturesDirty = true;
-          this.scheduleRerender();
+          const nextStoreState = Store.getState();
+          const shouldRerender = shouldScheduleRerenderForStateChange(
+            prevStoreState,
+            nextStoreState,
+          );
+          prevStoreState = nextStoreState;
+          if (shouldRerender) {
+            this.texturesDirty = true;
+            this.scheduleRerender();
+          }
         }),
       );
 

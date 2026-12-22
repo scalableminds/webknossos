@@ -51,6 +51,7 @@ import {
   clearCanvas,
   getActiveTDViewCameraName,
   setupRenderArea,
+  shouldScheduleRerenderForStateChange,
 } from "viewer/view/rendering_utils";
 
 // The lights below are attached to the TD camera, so their positions are in camera
@@ -456,9 +457,15 @@ class PlaneView {
       }),
     );
 
+    let prevStoreState = Store.getState();
     this.unsubscribeFunctions.push(
       Store.subscribe(() => {
-        this.scheduleRerender();
+        const nextStoreState = Store.getState();
+        const shouldRerender = shouldScheduleRerenderForStateChange(prevStoreState, nextStoreState);
+        prevStoreState = nextStoreState;
+        if (shouldRerender) {
+          this.scheduleRerender();
+        }
       }),
     );
 

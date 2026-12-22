@@ -15,8 +15,22 @@ export function wasContextLossForced(): boolean {
   return wasContextLossForcedByTeardown;
 }
 
+// Callbacks invoked right before the WebGLRenderer is disposed so offscreen GPU
+// resources (e.g., cached picking render targets) are released with the context.
+const rendererDisposalCallbacks = new Set<() => void>();
+
+export function registerRendererDisposalCallback(callback: () => void): () => void {
+  rendererDisposalCallbacks.add(callback);
+  return () => {
+    rendererDisposalCallbacks.delete(callback);
+  };
+}
+
 export function destroyRenderer(): void {
   if (renderer == null) return;
+  for (const callback of rendererDisposalCallbacks) {
+    callback();
+  }
   renderer.dispose();
   wasContextLossForcedByTeardown = true;
   renderer.forceContextLoss();

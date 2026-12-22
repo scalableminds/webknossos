@@ -22,10 +22,11 @@ import constants, {
   TDViewPerspectiveCameraName,
   type Viewport,
 } from "viewer/constants";
+import { registerRendererDisposalCallback } from "viewer/controller/renderer";
 import getSceneController from "viewer/controller/scene_controller_provider";
 import { getFlooredPosition } from "viewer/model/accessors/flycam_accessor";
 import { getInputCatcherRect } from "viewer/model/accessors/view_mode_accessor";
-import Store from "viewer/store";
+import Store, { type WebknossosState } from "viewer/store";
 
 const getBackgroundColor = (): number =>
   getActiveTheme(Store.getState()) === "dark" ? 0x000000 : 0xffffff;
@@ -67,15 +68,153 @@ export const clearCanvas = (renderer: WebGLRenderer) => {
   );
   renderer.clear();
 };
+function adaptCameraToCurrentClippingDistance<T extends OrthographicCamera | PerspectiveCamera>(
+  camera: T,
+  state: WebknossosState,
+): T {
+  const isFlightMode = state.temporaryConfiguration.viewMode === constants.MODE_FLIGHT;
+  const adaptedCamera = camera.clone() as T;
+  // The near value is already set in the camera (done in the CameraController/FlightModeView).
+  if (isFlightMode) {
+    // The far value has to be set, since in normal rendering the far clipping is
+    // achieved by the data plane which is not rendered during node picking
+    adaptedCamera.far = FLIGHT_CAM_DISTANCE;
+  } else {
+    // The far value has to be set, since in normal rendering the far clipping is
+    // achieved by offsetting the plane instead of setting the far property.
+    adaptedCamera.far = state.userConfiguration.clippingDistance;
+  }
+  adaptedCamera.updateProjectionMatrix();
+  return adaptedCamera;
+}
+
+// Reused across node picking calls to avoid allocating a WebGLRenderTarget on every click.
+let pickingRenderTargetEntry: { renderer: WebGLRenderer; target: WebGLRenderTarget } | null = null;
+
+export function disposePickingRenderTarget(): void {
+  pickingRenderTargetEntry?.target.dispose();
+  pickingRenderTargetEntry = null;
+}
+
+registerRendererDisposalCallback(disposePickingRenderTarget);
+
+function getPickingRenderTarget(
+  renderer: WebGLRenderer,
+  width: number,
+  height: number,
+): WebGLRenderTarget {
+  if (pickingRenderTargetEntry == null || pickingRenderTargetEntry.renderer !== renderer) {
+    pickingRenderTargetEntry?.target.dispose();
+    pickingRenderTargetEntry = {
+      renderer,
+      target: new WebGLRenderTarget(width, height),
+    };
+  } else if (
+    pickingRenderTargetEntry.target.width !== width ||
+    pickingRenderTargetEntry.target.height !== height
+  ) {
+    pickingRenderTargetEntry.target.setSize(width, height);
+  }
+  return pickingRenderTargetEntry.target;
+}
+
+// Renders `scene` into a scissored 1x1 pixel of an offscreen WebGLRenderTarget and
+// reads back just that pixel (RGBA). Unlike `renderToTexture`, this avoids clearing,
+// shading, and downloading the entire viewport when only a single pixel is needed.
+export function renderPickingPixel(
+  plane: OrthoView | typeof FlightViewport,
+  scene: Scene,
+  camera: OrthographicCamera | PerspectiveCamera,
+  x: number,
+  y: number,
+  withFarClipping: boolean = true,
+): Uint8Array | null {
+  const { renderer } = getSceneController();
+  const state = Store.getState();
+
+  let { width, height } = getInputCatcherRect(state, plane);
+  width = Math.round(width);
+  height = Math.round(height);
+
+  // Invert along the y-axis because WebGL has its origin bottom-left:
+  // CSS pixel row y in [0, height) maps to WebGL row height - 1 - floor(y).
+  const pixelX = Math.floor(x);
+  const pixelY = height - 1 - Math.floor(y);
+  if (
+    width <= 0 ||
+    height <= 0 ||
+    pixelX < 0 ||
+    pixelX >= width ||
+    pixelY < 0 ||
+    pixelY >= height
+  ) {
+    return null;
+  }
+
+  const effectiveCamera =
+    withFarClipping && plane !== OrthoViews.TDView
+      ? adaptCameraToCurrentClippingDistance(camera, state)
+      : camera;
+
+  const renderTarget = getPickingRenderTarget(renderer, width, height);
+  // Keep the full viewport so GL_POINTS centers near the cursor aren't clipped by the
+  // frustum, while scissoring clearing and rasterization to the single target pixel.
+  renderTarget.scissorTest = true;
+  renderTarget.scissor.set(pixelX, pixelY, 1, 1);
+
+  const pixelBuffer = new Uint8Array(4);
+  renderer.autoClear = true;
+  renderer.setClearColor(0x000000, 1);
+  renderer.setRenderTarget(renderTarget);
+  renderer.render(scene, effectiveCamera);
+  renderer.readRenderTargetPixels(renderTarget, pixelX, pixelY, 1, 1, pixelBuffer);
+  renderer.setRenderTarget(null);
+  return pixelBuffer;
+}
+
+// Returns true iff `changedKey` actually changed (`!==`) and every other key is `===`.
+function didOnlyKeyChange<T extends object>(prev: T, next: T, changedKey: keyof T): boolean {
+  if (prev === next || prev[changedKey] === next[changedKey]) return false;
+  const prevKeys = Object.keys(prev) as Array<keyof T>;
+  const nextKeys = Object.keys(next);
+  if (prevKeys.length !== nextKeys.length) return false;
+  for (const key of prevKeys) {
+    if (key === changedKey) continue;
+    if (prev[key] !== next[key]) return false;
+  }
+  return true;
+}
+
+// Returns false when a Redux state update only touched UI fields that do not
+// affect the WebGL scene, avoiding unnecessary viewport re-renders (e.g., when
+// opening or closing the context menu).
+export function shouldScheduleRerenderForStateChange(
+  prevState: WebknossosState,
+  nextState: WebknossosState,
+): boolean {
+  if (prevState === nextState) {
+    return false;
+  }
+
+  // Opening/closing the context menu only updates uiInformation.contextInfo, which is
+  // purely React UI state and has no effect on the WebGL canvas.
+  if (
+    didOnlyKeyChange(prevState, nextState, "uiInformation") &&
+    didOnlyKeyChange(prevState.uiInformation, nextState.uiInformation, "contextInfo")
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
 export function renderToTexture(
   plane: OrthoView | typeof FlightViewport,
   scene?: Scene,
   camera?: OrthographicCamera | PerspectiveCamera,
   // When withFarClipping is true, the user-specified clipping distance is used.
   // Note that the data planes might not be included in the rendered texture, since
-  // these are exactly offset by the clipping distance. Currently, `withFarClipping`
-  // is only used for node picking (which does not render the data planes), which is why
-  // this behavior is not problematic for us.
+  // these are exactly offset by the clipping distance.
   withFarClipping?: boolean,
   clearColor?: number,
   enableAntialiasing: boolean = false,
@@ -95,26 +234,7 @@ export function renderToTexture(
   // Don't respect withFarClipping for the TDViewport as we don't do any clipping for
   // nodes there.
   if (withFarClipping && plane !== OrthoViews.TDView) {
-    function adaptCameraToCurrentClippingDistance<T extends OrthographicCamera | PerspectiveCamera>(
-      camera: T,
-    ): T {
-      const isFlightMode = state.temporaryConfiguration.viewMode === constants.MODE_FLIGHT;
-      const adaptedCamera = camera.clone() as T;
-      // The near value is already set in the camera (done in the CameraController/FlightModeView).
-      if (isFlightMode) {
-        // The far value has to be set, since in normal rendering the far clipping is
-        // achieved by the data plane which is not rendered during node picking
-        adaptedCamera.far = FLIGHT_CAM_DISTANCE;
-      } else {
-        // The far value has to be set, since in normal rendering the far clipping is
-        // achieved by offsetting the plane instead of setting the far property.
-        adaptedCamera.far = state.userConfiguration.clippingDistance;
-      }
-      adaptedCamera.updateProjectionMatrix();
-      return adaptedCamera;
-    }
-
-    camera = adaptCameraToCurrentClippingDistance(camera);
+    camera = adaptCameraToCurrentClippingDistance(camera, state);
   }
 
   clearColor = clearColor != null ? clearColor : 0x000000;

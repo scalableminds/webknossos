@@ -242,4 +242,16 @@ describe("Skeleton", () => {
     expect(getTreeAlpha(skeleton, otherTreeId)).toBe(1 + DIMMED_TREE_ALPHA_OFFSET);
     skeleton.destroy();
   });
+
+  it("should report pickable nodes only when visible and non-empty", () => {
+    const skeleton = skeletonCreator();
+    expect(skeleton.hasPickableNodes()).toBe(true);
+
+    skeleton.getRootGroup().visible = false;
+    expect(skeleton.hasPickableNodes()).toBe(false);
+
+    skeleton.getRootGroup().visible = true;
+    expect(skeleton.hasPickableNodes()).toBe(true);
+    skeleton.destroy();
+  });
 });

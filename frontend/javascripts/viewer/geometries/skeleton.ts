@@ -636,6 +636,10 @@ class Skeleton {
     return this.rootGroup;
   }
 
+  hasPickableNodes(): boolean {
+    return this.rootGroup.visible && (this.nodes?.idToBufferPosition.size ?? 0) > 0;
+  }
+
   startPicking(isTouch: boolean): Object3D {
     this.pickingNode.matrixAutoUpdate = false;
     this.pickingNode.matrix.copy(this.rootGroup.matrixWorld);

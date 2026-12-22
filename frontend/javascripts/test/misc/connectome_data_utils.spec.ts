@@ -4,15 +4,14 @@ import {
   computeSynapseTreeDiff,
   ensureTypeToString,
   getAgglomerateIdsFromConnectomeData,
-  getAgglomerateIdsFromKeys,
+  getAgglomerateTreeSnapshot,
   getSynapseIdsFromConnectomeData,
-  mapAndFilterTreeData,
 } from "viewer/view/right_border_tabs/connectome_tab/connectome_data_utils";
-import type {
-  ConnectomeData,
-  Synapse,
-  TreeNode,
-} from "viewer/view/right_border_tabs/connectome_tab/synapse_tree";
+import {
+  buildSynapseTree,
+  type ConnectomeData,
+  type Synapse,
+} from "viewer/view/right_border_tabs/connectome_tab/synapse_tree_data";
 import { describe, expect, it } from "vitest";
 
 const connectomeFileA: APIConnectomeFile = {
@@ -86,7 +85,7 @@ describe("getSynapseIdsFromConnectomeData", () => {
       agglomerates: {
         10: {
           in: [1, 2],
-        } as ConnectomeData["agglomerates"][number],
+        },
       },
     };
     expect(getSynapseIdsFromConnectomeData(directionFiltered)).toEqual([1, 2]);
@@ -98,50 +97,58 @@ describe("getAgglomerateIdsFromConnectomeData", () => {
     expect(getAgglomerateIdsFromConnectomeData(connectomeData)).toEqual([10n, 20n, 21n, 22n]);
   });
 
+  it("includes zero-valued outgoing partner IDs", () => {
+    expect(
+      getAgglomerateIdsFromConnectomeData({
+        ...connectomeData,
+        synapses: { 3: outSynapse(3, 0n) },
+      }),
+    ).toEqual([10n, 0n]);
+  });
+
   it("omits partners whose synapses were filtered out", () => {
     expect(getAgglomerateIdsFromConnectomeData(filteredConnectomeData)).toEqual([10n, 20n, 22n]);
   });
 });
 
-describe("getAgglomerateIdsFromKeys", () => {
-  it("extracts the unique agglomerate ids from tree keys", () => {
-    expect(
-      getAgglomerateIdsFromKeys(["segment;10;", "segment;20;in;10;", "segment;10;out;22;"]),
-    ).toEqual([10n, 20n]);
+describe("buildSynapseTree", () => {
+  it("checks all occurrences of an ID without matching longer IDs with the same prefix", () => {
+    const large = 18446744073709551615n;
+    const tree = buildSynapseTree({
+      ...connectomeData,
+      agglomerates: { 10: { in: [1, 2], out: [3] }, [large.toString()]: { in: [], out: [] } },
+      synapses: { 1: inSynapse(1, large), 2: inSynapse(2, 100n), 3: outSynapse(3, large) },
+    });
+    expect(tree.checkedKeysFor([large])).toEqual([
+      `segment;${large};in;10;`,
+      `segment;${large};out;10;`,
+      `segment;${large};`,
+    ]);
+    expect(tree.checkedKeysFor([10n])).toEqual(["segment;10;"]);
+    expect(tree.checkedKeysFor([])).toEqual([]);
   });
-});
 
-describe("mapAndFilterTreeData", () => {
-  const treeNode = (key: string, children: Array<TreeNode> = []): TreeNode => ({
-    key,
-    title: key,
-    children,
-    data: {
-      type: "none",
-      id: 0,
-    },
-  });
-  const treeData = [treeNode("a", [treeNode("a1"), treeNode("a2")]), treeNode("b")];
-
-  it("visits all nodes recursively", () => {
-    expect(Array.from(mapAndFilterTreeData(treeData, (node) => node.key))).toEqual([
-      "a",
-      "a1",
-      "a2",
-      "b",
+  it("restores checked partners when clearing filters", () => {
+    const checked = [10n, 21n];
+    expect(buildSynapseTree(filteredConnectomeData).checkedKeysFor(checked)).toEqual([
+      "segment;10;",
+    ]);
+    expect(buildSynapseTree(connectomeData).checkedKeysFor(checked)).toEqual([
+      "segment;10;",
+      "segment;21;in;10;",
     ]);
   });
 
-  it("applies the condition to each node", () => {
-    expect(
-      Array.from(
-        mapAndFilterTreeData(
-          treeData,
-          (node) => node.key,
-          (node) => node.key !== "a1",
-        ),
-      ),
-    ).toEqual(["a", "a2", "b"]);
+  it("expands segments and directions but leaves synapses as leaves", () => {
+    const tree = buildSynapseTree({
+      ...filteredConnectomeData,
+      agglomerates: { 10: { in: [1, 2] } },
+    });
+    expect(tree.expandableKeys).toEqual(["segment;10;", "in;segment;10;", "segment;20;in;10;"]);
+    expect(tree.nodes[0].children?.[0].children?.[0].children?.[0].data).toEqual({
+      type: "synapse",
+      synapse: connectomeData.synapses[1],
+    });
   });
 });
 
@@ -200,22 +207,24 @@ describe("computeSynapseTreeDiff", () => {
 });
 
 describe("computeAgglomerateTreeDiff", () => {
-  const allKeys = ["segment;10;", "segment;20;in;10;", "segment;21;in;10;", "segment;22;out;10;"];
+  const allIds = [10n, 20n, 21n, 22n];
 
   const snapshot = (
     data: ConnectomeData | null,
     filteredData: ConnectomeData | null,
-    checkedKeys: Array<string>,
-  ) => ({
-    connectomeData: data,
-    filteredConnectomeData: filteredData,
-    checkedKeys,
-  });
+    checkedIds: bigint[],
+  ) =>
+    getAgglomerateTreeSnapshot(
+      data?.connectomeFile.mappingName,
+      getAgglomerateIdsFromConnectomeData(data),
+      new Set(getAgglomerateIdsFromConnectomeData(filteredData)),
+      checkedIds,
+    );
   const emptySnapshot = snapshot(null, null, []);
 
   it("adds all checked agglomerates when starting from no data", () => {
     expect(
-      computeAgglomerateTreeDiff(emptySnapshot, snapshot(connectomeData, connectomeData, allKeys)),
+      computeAgglomerateTreeDiff(emptySnapshot, snapshot(connectomeData, connectomeData, allIds)),
     ).toEqual({
       deletedAgglomerateIds: [],
       hiddenAgglomerateIds: [],
@@ -227,7 +236,7 @@ describe("computeAgglomerateTreeDiff", () => {
     expect(
       computeAgglomerateTreeDiff(
         emptySnapshot,
-        snapshot(connectomeData, filteredConnectomeData, allKeys),
+        snapshot(connectomeData, filteredConnectomeData, allIds),
       ),
     ).toEqual({
       deletedAgglomerateIds: [],
@@ -238,7 +247,7 @@ describe("computeAgglomerateTreeDiff", () => {
 
   it("deletes all agglomerates when the data is reset", () => {
     expect(
-      computeAgglomerateTreeDiff(snapshot(connectomeData, connectomeData, allKeys), emptySnapshot),
+      computeAgglomerateTreeDiff(snapshot(connectomeData, connectomeData, allIds), emptySnapshot),
     ).toEqual({
       deletedAgglomerateIds: [10n, 20n, 21n, 22n],
       // Deleted agglomerates are also reported as hidden. This is harmless because
@@ -249,11 +258,11 @@ describe("computeAgglomerateTreeDiff", () => {
   });
 
   it("hides agglomerates that are unchecked but keeps their trees", () => {
-    const keysWithout21 = allKeys.filter((key) => !key.startsWith("segment;21;"));
+    const idsWithout21 = allIds.filter((id) => id !== 21n);
     expect(
       computeAgglomerateTreeDiff(
-        snapshot(connectomeData, connectomeData, allKeys),
-        snapshot(connectomeData, connectomeData, keysWithout21),
+        snapshot(connectomeData, connectomeData, allIds),
+        snapshot(connectomeData, connectomeData, idsWithout21),
       ),
     ).toEqual({
       deletedAgglomerateIds: [],
@@ -265,8 +274,8 @@ describe("computeAgglomerateTreeDiff", () => {
   it("hides agglomerates whose synapses were filtered out", () => {
     expect(
       computeAgglomerateTreeDiff(
-        snapshot(connectomeData, connectomeData, allKeys),
-        snapshot(connectomeData, filteredConnectomeData, allKeys),
+        snapshot(connectomeData, connectomeData, allIds),
+        snapshot(connectomeData, filteredConnectomeData, allIds),
       ),
     ).toEqual({
       deletedAgglomerateIds: [],
@@ -282,8 +291,8 @@ describe("computeAgglomerateTreeDiff", () => {
     };
     expect(
       computeAgglomerateTreeDiff(
-        snapshot(connectomeData, connectomeData, allKeys),
-        snapshot(otherMappingData, otherMappingData, allKeys),
+        snapshot(connectomeData, connectomeData, allIds),
+        snapshot(otherMappingData, otherMappingData, allIds),
       ),
     ).toEqual({
       deletedAgglomerateIds: [10n, 20n, 21n, 22n],
@@ -299,8 +308,8 @@ describe("computeAgglomerateTreeDiff", () => {
     };
     expect(
       computeAgglomerateTreeDiff(
-        snapshot(connectomeData, connectomeData, allKeys),
-        snapshot(otherFileSameMappingData, otherFileSameMappingData, allKeys),
+        snapshot(connectomeData, connectomeData, allIds),
+        snapshot(otherFileSameMappingData, otherFileSameMappingData, allIds),
       ),
     ).toEqual({
       deletedAgglomerateIds: [],

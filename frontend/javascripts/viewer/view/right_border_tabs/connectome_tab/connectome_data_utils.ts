@@ -13,13 +13,8 @@ import type { APIConnectomeFile, APIDataset, APISegmentationLayer } from "types/
 import Constants, { TreeTypeEnum, type Vector3 } from "viewer/constants";
 import EdgeCollection from "viewer/model/edge_collection";
 import type { MutableNode, MutableTree } from "viewer/model/types/tree_types";
-import type {
-  Agglomerate,
-  ConnectomeData,
-  TreeNode,
-} from "viewer/view/right_border_tabs/connectome_tab/synapse_tree";
-import { convertConnectomeToTreeData } from "viewer/view/right_border_tabs/connectome_tab/synapse_tree";
 import { getBaseSegmentationName } from "viewer/view/right_border_tabs/segments_tab/segments_view_helper";
+import { type ConnectomeData, directions, getPartnerId } from "./synapse_tree_data";
 
 export const getSynapseIdsFromConnectomeData = (connectomeData: ConnectomeData): Array<number> => {
   // Since the synapse direction filter filters the agglomerates' in/out keys and the synapse type filter
@@ -27,44 +22,31 @@ export const getSynapseIdsFromConnectomeData = (connectomeData: ConnectomeData):
   // that occur in one of the agglomerates' in/out arrays as well as in the synapses object need to be returned.
   const { synapses, agglomerates } = connectomeData;
   return unique(
-    Object.values(agglomerates).flatMap(
-      ({ in: inSynapses = [], out: outSynapses = [] }: Agglomerate) =>
-        inSynapses.concat(outSynapses),
+    Object.values(agglomerates).flatMap(({ in: inSynapses = [], out: outSynapses = [] }) =>
+      inSynapses.concat(outSynapses),
     ),
   ).filter((synapseId) => synapses[synapseId]);
 };
 
 export const getAgglomerateIdsFromConnectomeData = (
-  connectomeData: ConnectomeData,
+  connectomeData: ConnectomeData | null,
 ): Array<bigint> => {
-  // In order to find all existing agglomerate ids, the top level agglomerate ids (Object.keys(agglomerates)) need to be merged
-  // with the synaptic partner agglomerate ids. The synaptic partner agglomerate ids can be found by looking at the
-  // filtered set of all synapses and picking the src/dst key, depending on whether the partner is pre- or postsynaptic
-  // (the other key will usually be undefined). For synapses that occur for both directions it doesn't matter, because that
-  // implicates that the associated agglomerated ids both need to be top level agglomerate ids as well.
+  if (!connectomeData) return [];
   const { synapses, agglomerates } = connectomeData;
-  const topLevelAgglomerateIds = Object.keys(agglomerates).map((agglomerateId) =>
-    BigInt(agglomerateId),
-  );
-  const filteredSynapseIds = getSynapseIdsFromConnectomeData(connectomeData);
-  const partnerAgglomerateIds = filteredSynapseIds.map((synapseId): bigint => {
-    const synapse = synapses[synapseId];
-    if (synapse.src != null) {
-      return synapse.src;
-    } else if (synapse.dst) {
-      return synapse.dst;
-    } else {
-      // Satisfy typescript
-      throw new Error(`Synapse has neither source nor destination. Synapse: ${synapse}`);
+  const ids = new Set(Object.keys(agglomerates).map(BigInt));
+  // Direction filters remove branches and type filters remove synapses.
+  for (const connections of Object.values(agglomerates)) {
+    for (const direction of directions) {
+      for (const id of connections[direction] ?? []) {
+        const synapse = synapses[id];
+        if (synapse) ids.add(getPartnerId(synapse, direction));
+      }
     }
-  });
-  return unique(topLevelAgglomerateIds.concat(partnerAgglomerateIds));
+  }
+  return [...ids];
 };
 
 export const getTreeNameForSynapse = (synapseId: number): string => `synapse-${synapseId}`;
-
-export const getAgglomerateIdsFromKeys = (keys: Array<string>): Array<bigint> =>
-  unique(keys.map((key) => BigInt(key.split(";")[1]))); // The id identifying the respective agglomerate is at the second position (pattern is segment;xxx;[...])
 
 export const synapseTreeCreator = (synapseId: number, synapseType: string): MutableTree => ({
   name: getTreeNameForSynapse(synapseId),
@@ -97,22 +79,6 @@ export const synapseNodeCreator = (synapseId: number, synapsePosition: Vector3):
   additionalCoordinates: null,
 });
 
-export function* mapAndFilterTreeData<R>(
-  nodes: Array<TreeNode>,
-  callback: (arg0: TreeNode) => R,
-  condition: (arg0: TreeNode) => boolean = () => true,
-): Generator<R, void, void> {
-  for (const node of nodes) {
-    if (condition(node)) {
-      yield callback(node);
-    }
-
-    if (node.children) {
-      yield* mapAndFilterTreeData(node.children, callback, condition);
-    }
-  }
-}
-
 export function ensureTypeToString(synapseTypesAndNames: {
   synapseTypes: number[];
   typeToString: string[];
@@ -138,19 +104,9 @@ The format should be: \`{
   return synapseTypesAndNames;
 }
 
-export const getMappingNameFromConnectomeData = (
-  connectome: ConnectomeData | null | undefined,
-): string => {
-  // This should never be the case, but it's not straightforward for TS to infer
-  if (connectome == null) throw new Error("Connectome data was null.");
-  return connectome.connectomeFile.mappingName;
-};
-
 export type ConnectomeFetchResult = {
   connectomeData: ConnectomeData;
   availableSynapseTypes: Array<string>;
-  initialCheckedKeys: Array<string>;
-  initialExpandedKeys: Array<string>;
 };
 
 export async function fetchConnectomeData(
@@ -217,31 +173,9 @@ export async function fetchConnectomeData(
     synapses,
     connectomeFile,
   };
-  // Auto-expand all nodes by default. The antd properties like `defaultExpandAll` only work on the first render
-  // but not when switching to another agglomerate, afterwards.
-  const treeData = convertConnectomeToTreeData(connectomeData) || [];
-  const initialExpandedKeys = Array.from(
-    mapAndFilterTreeData(
-      treeData,
-      (node) => node.key,
-      (node) => node.data.type !== "synapse",
-    ),
-  );
-  // Auto-load the skeletons of the active agglomerates and check all occurrences of the same agglomerate
-  const topLevelCheckedKeys = treeData.map((topLevelTreeNode) => topLevelTreeNode.key);
-  const initialCheckedKeys = Array.from(
-    mapAndFilterTreeData(
-      treeData,
-      (node) => node.key,
-      (node) => topLevelCheckedKeys.some((topLevelKey) => node.key.startsWith(topLevelKey)),
-    ),
-  );
-
   return {
     connectomeData,
     availableSynapseTypes: typeToString,
-    initialCheckedKeys,
-    initialExpandedKeys,
   };
 }
 
@@ -283,81 +217,42 @@ export function computeSynapseTreeDiff(
 }
 
 export type AgglomerateTreeSnapshot = {
-  connectomeData: ConnectomeData | null | undefined;
-  filteredConnectomeData: ConnectomeData | null | undefined;
-  checkedKeys: Array<string>;
+  mappingName: string | undefined;
+  allIds: bigint[];
+  visibleIds: bigint[];
 };
+
+export function getAgglomerateTreeSnapshot(
+  mappingName: string | undefined,
+  allIds: bigint[],
+  filteredIds: Set<bigint>,
+  checkedIds: bigint[],
+): AgglomerateTreeSnapshot {
+  return { mappingName, allIds, visibleIds: checkedIds.filter((id) => filteredIds.has(id)) };
+}
 
 export function computeAgglomerateTreeDiff(
   prev: AgglomerateTreeSnapshot,
   current: AgglomerateTreeSnapshot,
-): {
-  deletedAgglomerateIds: Array<bigint>;
-  hiddenAgglomerateIds: Array<bigint>;
-  addedAgglomerateIds: Array<bigint>;
-} {
-  const {
-    connectomeData: prevConnectomeData,
-    filteredConnectomeData: prevFilteredConnectomeData,
-    checkedKeys: prevCheckedKeys,
-  } = prev;
-  const { connectomeData, filteredConnectomeData, checkedKeys } = current;
-  const prevFilteredAgglomerateIds =
-    prevFilteredConnectomeData != null
-      ? getAgglomerateIdsFromConnectomeData(prevFilteredConnectomeData)
-      : [];
-  const filteredAgglomerateIds =
-    filteredConnectomeData != null
-      ? getAgglomerateIdsFromConnectomeData(filteredConnectomeData)
-      : [];
-  const prevUnfilteredAgglomerateIds =
-    prevConnectomeData != null ? getAgglomerateIdsFromConnectomeData(prevConnectomeData) : [];
-  const unfilteredAgglomerateIds =
-    connectomeData != null ? getAgglomerateIdsFromConnectomeData(connectomeData) : [];
-
-  const checkedAgglomerateIds = getAgglomerateIdsFromKeys(checkedKeys);
-  const filteredAgglomerateIdSet = new Set(filteredAgglomerateIds);
-  const visibleAgglomerateIds = checkedAgglomerateIds.filter((agglomerateId) =>
-    filteredAgglomerateIdSet.has(agglomerateId),
-  );
-
-  const connectomeFileMappingChanged =
-    prevConnectomeData != null &&
-    connectomeData != null &&
-    prevConnectomeData.connectomeFile.mappingName !== connectomeData.connectomeFile.mappingName;
-
-  if (connectomeFileMappingChanged) {
-    // If the connectome file's mapping has changed, all existing trees need to be removed
-    // and all non-existing trees need to be newly added.
-    // Otherwise, agglomerate IDs of one mapping file would get mixed up with agglomerate IDs
-    // from the other.
-    // If the connectome file has changed but the mapping file remained the same, the agglomerate
-    // skeletons can be reused since they are the same.
+) {
+  // A different mapping can assign the same ID to a different skeleton.
+  if (
+    prev.mappingName != null &&
+    current.mappingName != null &&
+    prev.mappingName !== current.mappingName
+  ) {
     return {
-      deletedAgglomerateIds: prevUnfilteredAgglomerateIds,
+      deletedAgglomerateIds: prev.allIds,
       hiddenAgglomerateIds: [],
-      addedAgglomerateIds: visibleAgglomerateIds,
+      addedAgglomerateIds: current.visibleIds,
     };
   }
 
-  const prevCheckedAgglomerateIds = getAgglomerateIdsFromKeys(prevCheckedKeys);
-  // Find out which agglomerates were deleted
-  const { onlyA: deletedAgglomerateIds } = diffArrays(
-    prevUnfilteredAgglomerateIds,
-    unfilteredAgglomerateIds,
-  );
-  const prevFilteredAgglomerateIdSet = new Set(prevFilteredAgglomerateIds);
-  const prevVisibleAgglomerateIds = prevCheckedAgglomerateIds.filter((agglomerateId) =>
-    prevFilteredAgglomerateIdSet.has(agglomerateId),
-  );
-  // Find out which agglomerates were hidden or added by filtering/checking
+  const deletedAgglomerateIds =
+    prev.allIds === current.allIds ? [] : diffArrays(prev.allIds, current.allIds).onlyA;
   const { onlyA: hiddenAgglomerateIds, onlyB: addedAgglomerateIds } = diffArrays(
-    prevVisibleAgglomerateIds,
-    visibleAgglomerateIds,
+    prev.visibleIds,
+    current.visibleIds,
   );
-  return {
-    deletedAgglomerateIds,
-    hiddenAgglomerateIds,
-    addedAgglomerateIds,
-  };
+  return { deletedAgglomerateIds, hiddenAgglomerateIds, addedAgglomerateIds };
 }

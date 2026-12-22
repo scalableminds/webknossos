@@ -1,10 +1,9 @@
-import { Empty, Space, Spin, type TreeProps } from "antd";
+import { Empty, Space, Spin } from "antd";
 import { useWkSelector } from "libs/react_hooks";
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { getVisibleOrLastSegmentationLayer } from "viewer/model/accessors/dataset_accessor";
 import { setActiveConnectomeAgglomerateIdsAction } from "viewer/model/actions/connectome_actions";
 import Store from "viewer/store";
-import { mapAndFilterTreeData } from "viewer/view/right_border_tabs/connectome_tab/connectome_data_utils";
 import ConnectomeHeader from "viewer/view/right_border_tabs/connectome_tab/connectome_header";
 import useConnectomeData from "viewer/view/right_border_tabs/connectome_tab/hooks/use_connectome_data";
 import useConnectomeSkeleton from "viewer/view/right_border_tabs/connectome_tab/hooks/use_connectome_skeleton";
@@ -12,13 +11,8 @@ import {
   useAgglomerateTreeSync,
   useSynapseTreeSync,
 } from "viewer/view/right_border_tabs/connectome_tab/hooks/use_tree_sync";
-import type {
-  ConnectomeData,
-  TreeNode,
-} from "viewer/view/right_border_tabs/connectome_tab/synapse_tree";
-import SynapseTree, {
-  convertConnectomeToTreeData,
-} from "viewer/view/right_border_tabs/connectome_tab/synapse_tree";
+import { useConnectomeFilters } from "./connectome_filters";
+import SynapseTree from "./synapse_tree";
 
 const connectomeTabId = "connectome-view";
 
@@ -32,28 +26,21 @@ function ConnectomeView() {
   const {
     connectomeData,
     availableSynapseTypes,
-    checkedKeys,
-    expandedKeys,
+    checkedIds,
+    onCheck,
+    selectionKey,
     isLoading,
-    setCheckedKeys,
-    setExpandedKeys,
-    resetTreeData,
     currentConnectomeFile,
     activeAgglomerateIds,
   } = useConnectomeData(segmentationLayer);
 
-  const [filteredConnectomeData, setFilteredConnectomeData] = useState<
-    ConnectomeData | null | undefined
-  >(null);
-
-  const resetLocalState = useCallback(() => {
-    resetTreeData();
-    setFilteredConnectomeData(null);
-  }, [resetTreeData]);
-
-  useConnectomeSkeleton(layerName, resetLocalState);
+  const { filteredConnectomeData, filterProps } = useConnectomeFilters(
+    connectomeData,
+    availableSynapseTypes,
+  );
+  useConnectomeSkeleton(layerName);
   useSynapseTreeSync(layerName, filteredConnectomeData);
-  useAgglomerateTreeSync(layerName, connectomeData, filteredConnectomeData, checkedKeys);
+  useAgglomerateTreeSync(layerName, connectomeData, filteredConnectomeData, checkedIds);
 
   const setActiveConnectomeAgglomerateIds = useCallback(
     (agglomerateIds: Array<bigint>) => {
@@ -62,38 +49,6 @@ function ConnectomeView() {
     },
     [layerName],
   );
-
-  const handleReset = () => {
-    setActiveConnectomeAgglomerateIds([]);
-    resetLocalState();
-  };
-
-  const handleCheck: TreeProps<TreeNode>["onCheck"] = (checked, { node, checked: isChecked }) => {
-    // The trailing ; is important to avoid matching 1234 if the id is 12
-    const checkedNodeKeyPrefix = `segment;${node.data.id};`;
-    // @ts-expect-error antd's <Tree> component uses objects instead of simple string if "checkable" prop is present
-    const newCheckedKeys = checked.checked as string[];
-
-    if (isChecked) {
-      // Find out which keys should also be checked, because they represent the same agglomerate
-      const treeData = convertConnectomeToTreeData(connectomeData) || [];
-      const additionalCheckedKeys = Array.from(
-        mapAndFilterTreeData(
-          treeData,
-          (treeNode) => treeNode.key,
-          (treeNode) => treeNode.key.startsWith(checkedNodeKeyPrefix),
-        ),
-      );
-      setCheckedKeys([...newCheckedKeys, ...additionalCheckedKeys]);
-    } else {
-      // Find out which keys should also be unchecked, because they represent the same agglomerate
-      setCheckedKeys(newCheckedKeys.filter((key) => !key.startsWith(checkedNodeKeyPrefix)));
-    }
-  };
-
-  const handleExpand: TreeProps<TreeNode>["onExpand"] = (newExpandedKeys) => {
-    setExpandedKeys(newExpandedKeys as string[]);
-  };
 
   const renderSynapseTreeContent = () => {
     if (currentConnectomeFile == null) {
@@ -127,10 +82,9 @@ function ConnectomeView() {
     } else {
       return (
         <SynapseTree
-          checkedKeys={checkedKeys}
-          expandedKeys={expandedKeys}
-          onCheck={handleCheck}
-          onExpand={handleExpand}
+          key={selectionKey}
+          checkedIds={checkedIds}
+          onCheck={onCheck}
           onChangeActiveAgglomerateIds={setActiveConnectomeAgglomerateIds}
           connectomeData={filteredConnectomeData}
         />
@@ -148,11 +102,8 @@ function ConnectomeView() {
             segmentationLayer={segmentationLayer}
             currentConnectomeFile={currentConnectomeFile}
             activeAgglomerateIds={activeAgglomerateIds}
-            availableSynapseTypes={availableSynapseTypes}
-            connectomeData={connectomeData}
-            onUpdateFilteredConnectomeData={setFilteredConnectomeData}
+            filterProps={filterProps}
             onSetActiveAgglomerateIds={setActiveConnectomeAgglomerateIds}
-            onReset={handleReset}
           />
           {renderSynapseTreeContent()}
         </>

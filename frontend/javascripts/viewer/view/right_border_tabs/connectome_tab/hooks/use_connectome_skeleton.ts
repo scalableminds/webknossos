@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent } from "react";
+import { useEffect } from "react";
 import getSceneController from "viewer/controller/scene_controller_provider";
 import { getConnectomeDataForLayer } from "viewer/model/accessors/connectome_accessor";
 import {
@@ -12,13 +12,7 @@ import Store from "viewer/store";
 // and agglomerates in the 3D scene. Whenever the segmentation layer changes (by name),
 // the old skeleton is torn down, the connectome state of the old layer is reset
 // and a new skeleton is initialized for the new layer.
-export default function useConnectomeSkeleton(
-  layerName: string | null | undefined,
-  onLayerTeardown: () => void,
-) {
-  // Use an effect event for the latest callback so the effect only depends on the layer name.
-  const onLayerTeardownEvent = useEffectEvent(onLayerTeardown);
-
+export default function useConnectomeSkeleton(layerName: string | null | undefined) {
   useEffect(() => {
     if (layerName == null) return undefined;
 
@@ -41,9 +35,8 @@ export default function useConnectomeSkeleton(
 
       Store.dispatch(removeConnectomeTracingAction(layerName));
       getSceneController().removeSkeleton(skeletonId);
-      // Reset the connectome selection and the local state of the tab
+      // Reset the connectome selection
       Store.dispatch(setActiveConnectomeAgglomerateIdsAction(layerName, []));
-      onLayerTeardownEvent();
     };
   }, [layerName]);
 }

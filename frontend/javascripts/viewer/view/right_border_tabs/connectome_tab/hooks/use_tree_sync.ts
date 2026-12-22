@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { getConnectomeDataForLayer } from "viewer/model/accessors/connectome_accessor";
 import { getTreeNameForAgglomerateTree } from "viewer/model/accessors/skeletontracing_accessor";
 import {
@@ -14,12 +14,13 @@ import {
   type AgglomerateTreeSnapshot,
   computeAgglomerateTreeDiff,
   computeSynapseTreeDiff,
-  getMappingNameFromConnectomeData,
+  getAgglomerateIdsFromConnectomeData,
+  getAgglomerateTreeSnapshot,
   getTreeNameForSynapse,
   synapseNodeCreator,
   synapseTreeCreator,
 } from "viewer/view/right_border_tabs/connectome_tab/connectome_data_utils";
-import type { ConnectomeData } from "viewer/view/right_border_tabs/connectome_tab/synapse_tree";
+import type { ConnectomeData } from "viewer/view/right_border_tabs/connectome_tab/synapse_tree_data";
 
 // Create a mapping from tree name to tree object that works with DiffableMap
 const getTreeNameToTree = (trees: MutableTreeMap): Record<string, MutableTree> => {
@@ -37,11 +38,16 @@ export function useSynapseTreeSync(
   layerName: string | null | undefined,
   filteredConnectomeData: ConnectomeData | null | undefined,
 ) {
-  const prevFilteredConnectomeDataRef = useRef<ConnectomeData | null | undefined>(null);
+  const prevRef = useRef<{
+    layerName: string | null | undefined;
+    data: ConnectomeData | null | undefined;
+  }>({ layerName: null, data: null });
 
   useEffect(() => {
-    const prevFilteredConnectomeData = prevFilteredConnectomeDataRef.current;
-    prevFilteredConnectomeDataRef.current = filteredConnectomeData;
+    const prev = prevRef.current;
+    prevRef.current = { layerName, data: filteredConnectomeData };
+    // A new layer starts with an empty skeleton, so diff against nothing.
+    const prevFilteredConnectomeData = prev.layerName === layerName ? prev.data : null;
     if (prevFilteredConnectomeData === filteredConnectomeData) return;
     if (layerName == null) return;
 
@@ -87,44 +93,58 @@ export function useSynapseTreeSync(
   }, [filteredConnectomeData, layerName]);
 }
 
+const emptyAgglomerateTreeSnapshot: AgglomerateTreeSnapshot = {
+  mappingName: undefined,
+  allIds: [],
+  visibleIds: [],
+};
+
 // Keeps the agglomerate trees in sync with the connectome data and the checked
 // state of the synapse tree by loading/removing agglomerate skeletons and toggling
 // their visibility.
 export function useAgglomerateTreeSync(
   layerName: string | null | undefined,
-  connectomeData: ConnectomeData | null | undefined,
-  filteredConnectomeData: ConnectomeData | null | undefined,
-  checkedKeys: Array<string>,
+  connectomeData: ConnectomeData | null,
+  filteredConnectomeData: ConnectomeData | null,
+  checkedIds: bigint[],
 ) {
-  const prevRef = useRef<AgglomerateTreeSnapshot>({
-    connectomeData: null,
-    filteredConnectomeData: null,
-    checkedKeys: [],
-  });
-
+  // The graph changes on fetch/filter, but toggling a checkbox only changes checkedIds.
+  const allIds = useMemo(
+    () => getAgglomerateIdsFromConnectomeData(connectomeData),
+    [connectomeData],
+  );
+  const filteredIds = useMemo(
+    () =>
+      new Set(
+        filteredConnectomeData === connectomeData
+          ? allIds
+          : getAgglomerateIdsFromConnectomeData(filteredConnectomeData),
+      ),
+    [connectomeData, filteredConnectomeData, allIds],
+  );
+  const mappingName = connectomeData?.connectomeFile.mappingName;
+  const prevRef = useRef<{
+    layerName: string | null | undefined;
+    snapshot: AgglomerateTreeSnapshot;
+  }>({ layerName: null, snapshot: emptyAgglomerateTreeSnapshot });
   useEffect(() => {
-    const prev = prevRef.current;
-    const current = { connectomeData, filteredConnectomeData, checkedKeys };
-    prevRef.current = current;
-    if (
-      prev.connectomeData === connectomeData &&
-      prev.filteredConnectomeData === filteredConnectomeData &&
-      prev.checkedKeys === checkedKeys
-    ) {
-      return;
-    }
+    // A new layer starts with an empty skeleton, so diff against nothing.
+    const prev =
+      prevRef.current.layerName === layerName
+        ? prevRef.current.snapshot
+        : emptyAgglomerateTreeSnapshot;
+    const current = getAgglomerateTreeSnapshot(mappingName, allIds, filteredIds, checkedIds);
+    prevRef.current = { layerName, snapshot: current };
     if (layerName == null) return;
 
     const { deletedAgglomerateIds, hiddenAgglomerateIds, addedAgglomerateIds } =
       computeAgglomerateTreeDiff(prev, current);
 
-    if (deletedAgglomerateIds.length) {
-      const mappingName = getMappingNameFromConnectomeData(prev.connectomeData);
-
+    if (deletedAgglomerateIds.length && prev.mappingName != null) {
       for (const agglomerateId of deletedAgglomerateIds) {
         // The check whether these skeleton were actually loaded and need to be removed is done by the saga
         Store.dispatch(
-          removeConnectomeAgglomerateTreeAction(layerName, mappingName, agglomerateId),
+          removeConnectomeAgglomerateTreeAction(layerName, prev.mappingName, agglomerateId),
         );
       }
     }
@@ -133,8 +153,8 @@ export function useAgglomerateTreeSync(
     if (skeleton == null) return;
     const treeNameToTree = getTreeNameToTree(skeleton.trees);
 
-    if (hiddenAgglomerateIds.length) {
-      const mappingName = getMappingNameFromConnectomeData(prev.connectomeData);
+    if (hiddenAgglomerateIds.length && prev.mappingName != null) {
+      const mappingName = prev.mappingName;
 
       // Hide agglomerates that are no longer visible, in a single batched action
       const treeIdsToHide = hiddenAgglomerateIds
@@ -149,8 +169,7 @@ export function useAgglomerateTreeSync(
       }
     }
 
-    if (addedAgglomerateIds.length) {
-      const mappingName = getMappingNameFromConnectomeData(connectomeData);
+    if (addedAgglomerateIds.length && mappingName != null) {
       const treeIdsToShow: number[] = [];
 
       for (const agglomerateId of addedAgglomerateIds) {
@@ -172,5 +191,5 @@ export function useAgglomerateTreeSync(
         Store.dispatch(setConnectomeTreesVisibilityAction(treeIdsToShow, true, layerName));
       }
     }
-  }, [connectomeData, filteredConnectomeData, checkedKeys, layerName]);
+  }, [mappingName, allIds, filteredIds, checkedIds, layerName]);
 }

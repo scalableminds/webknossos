@@ -1,6 +1,6 @@
 import { keepPreviousData } from "@tanstack/react-query";
 import { useQueryWithErrorHandling, useWkSelector } from "libs/react_hooks";
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import type { APISegmentationLayer } from "types/api_types";
 import { getConnectomeDataForLayer } from "viewer/model/accessors/connectome_accessor";
 import { fetchConnectomeData } from "viewer/view/right_border_tabs/connectome_tab/connectome_data_utils";
@@ -51,7 +51,9 @@ export default function useConnectomeData(
       enabled,
       // Keep showing the previous synapses while a new selection is loading so that
       // the tree sync only needs to apply a minimal diff once the new data arrives.
-      placeholderData: keepPreviousData,
+      // Another layer's synapses and agglomerates don't belong in this layer's skeleton.
+      placeholderData: (previousData, previousQuery) =>
+        previousQuery?.queryKey[2] === layerName ? keepPreviousData(previousData) : undefined,
       refetchOnWindowFocus: false,
       // The synapse data of a selection can be large. Override the app-wide
       // gcTime of Infinity so that inactive selections are evicted from memory.
@@ -62,33 +64,27 @@ export default function useConnectomeData(
     "Failed to load the synapses of the selected segment(s).",
   );
 
-  const [checkedKeys, setCheckedKeys] = useState<Array<string>>([]);
-  const [expandedKeys, setExpandedKeys] = useState<Array<string>>([]);
-
-  // Initialize the checked/expanded keys (auto-expand all nodes, auto-check the
-  // active agglomerates) once the data for the current selection is available.
-  // This adjusts state during render rather than in an effect,
-  // see https://react.dev/learn/you-might-not-need-an-effect.
+  // Keep the old selection with the placeholder data until the new query resolves.
   const selectionKey = enabled
-    ? `${layerName}/${currentConnectomeFile.connectomeFileName}/${activeAgglomerateIds.join(",")}`
+    ? JSON.stringify([
+        dataset.id,
+        layerName,
+        currentConnectomeFile.connectomeFileName,
+        activeAgglomerateIds.join(","),
+      ])
     : null;
-  const [initializedSelectionKey, setInitializedSelectionKey] = useState<string | null>(null);
-  if (
-    selectionKey != null &&
-    data != null &&
-    !isPlaceholderData &&
-    initializedSelectionKey !== selectionKey
-  ) {
-    setInitializedSelectionKey(selectionKey);
-    setCheckedKeys(data.initialCheckedKeys);
-    setExpandedKeys(data.initialExpandedKeys);
+  const [initializedKey, setInitializedKey] = useState<string | null>(null);
+  const [checkedIds, setCheckedIds] = useState<bigint[]>([]);
+  if (selectionKey !== initializedKey && (!enabled || (data && !isPlaceholderData))) {
+    setInitializedKey(selectionKey);
+    setCheckedIds(enabled ? [...new Set(activeAgglomerateIds)] : []);
   }
 
-  const resetTreeData = useCallback(() => {
-    setCheckedKeys([]);
-    setExpandedKeys([]);
-    setInitializedSelectionKey(null);
-  }, []);
+  function onCheck(id: bigint, checked: boolean) {
+    setCheckedIds((previous) =>
+      checked ? [...previous, id] : previous.filter((other) => other !== id),
+    );
+  }
 
   // While a new selection is loading, data still holds the previous selection's
   // synapses (see placeholderData above). When no selection is active, derive null
@@ -100,12 +96,10 @@ export default function useConnectomeData(
   return {
     connectomeData,
     availableSynapseTypes,
-    checkedKeys,
-    expandedKeys,
+    checkedIds,
+    onCheck,
+    selectionKey,
     isLoading,
-    setCheckedKeys,
-    setExpandedKeys,
-    resetTreeData,
     currentConnectomeFile,
     activeAgglomerateIds,
   };

@@ -9,9 +9,10 @@ import { getMappingInfo } from "viewer/model/accessors/dataset_accessor";
 import { setMappingAction } from "viewer/model/actions/settings_actions";
 import ButtonComponent from "viewer/view/components/button_component";
 import InputComponent from "viewer/view/components/input_component";
-import ConnectomeFilters from "viewer/view/right_border_tabs/connectome_tab/connectome_filters";
+import ConnectomeFilters, {
+  type FilterProps,
+} from "viewer/view/right_border_tabs/connectome_tab/connectome_filters";
 import ConnectomeSettings from "viewer/view/right_border_tabs/connectome_tab/connectome_settings";
-import type { ConnectomeData } from "viewer/view/right_border_tabs/connectome_tab/synapse_tree";
 
 function ConnectomeMappingActivationAlert({
   segmentationLayer,
@@ -73,24 +74,16 @@ type Props = {
   segmentationLayer: APISegmentationLayer | null | undefined;
   currentConnectomeFile: APIConnectomeFile | null | undefined;
   activeAgglomerateIds: Array<bigint>;
-  availableSynapseTypes: Array<string>;
-  connectomeData: ConnectomeData | null | undefined;
-  onUpdateFilteredConnectomeData: (
-    filteredConnectomeData: ConnectomeData | null | undefined,
-  ) => void;
+  filterProps: FilterProps;
   onSetActiveAgglomerateIds: (agglomerateIds: Array<bigint>) => void;
-  onReset: () => void;
 };
 
 function ConnectomeHeader({
   segmentationLayer,
   currentConnectomeFile,
   activeAgglomerateIds,
-  availableSynapseTypes,
-  connectomeData,
-  onUpdateFilteredConnectomeData,
+  filterProps,
   onSetActiveAgglomerateIds,
-  onReset,
 }: Props) {
   const handleChangeActiveSegment = (evt: React.SyntheticEvent) => {
     const target = evt.target as HTMLInputElement;
@@ -103,9 +96,7 @@ function ConnectomeHeader({
     target.blur();
   };
 
-  const activeAgglomerateIdString = activeAgglomerateIds.length
-    ? activeAgglomerateIds.join(",")
-    : "";
+  const activeAgglomerateIdString = activeAgglomerateIds.join(",");
   const disabled = currentConnectomeFile == null;
 
   return (
@@ -124,19 +115,14 @@ function ConnectomeHeader({
           />
         </Tooltip>
         <ButtonComponent
-          onClick={onReset}
+          onClick={() => onSetActiveAgglomerateIds([])}
           disabled={disabled}
           icon={<CloseCircleOutlined />}
           title="Reset"
           variant="text"
           color="default"
         />
-        <ConnectomeFilters
-          availableSynapseTypes={availableSynapseTypes}
-          connectomeData={connectomeData}
-          onUpdateFilteredConnectomeData={onUpdateFilteredConnectomeData}
-          disabled={disabled}
-        />
+        <ConnectomeFilters {...filterProps} disabled={disabled} />
         <ConnectomeSettings segmentationLayer={segmentationLayer} />
       </Space>
       <Divider size="small" />

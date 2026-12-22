@@ -3,16 +3,14 @@ import { Button, Checkbox, Divider, Flex, Popover, Tooltip, Typography } from "a
 import mapValues from "lodash-es/mapValues";
 import pick from "lodash-es/pick";
 import pickBy from "lodash-es/pickBy";
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import ButtonComponent from "viewer/view/components/button_component";
-import type {
-  ConnectomeData,
-  DirectionCaptionsKeys,
-  Synapse,
-} from "viewer/view/right_border_tabs/connectome_tab/synapse_tree";
-import { directionCaptions } from "viewer/view/right_border_tabs/connectome_tab/synapse_tree";
-
-type SynapseDirection = "in" | "out";
+import {
+  type ConnectomeData,
+  directionCaptions,
+  directions,
+  type SynapseDirection,
+} from "./synapse_tree_data";
 
 type ConnectomeFiltersType = {
   synapseTypes: string[];
@@ -20,10 +18,10 @@ type ConnectomeFiltersType = {
 };
 
 const getFilteredConnectomeData = (
-  connectomeData: ConnectomeData | null | undefined,
+  connectomeData: ConnectomeData | null,
   filters: ConnectomeFiltersType,
   numSynapseTypes: number,
-): ConnectomeData | null | undefined => {
+): ConnectomeData | null => {
   if (connectomeData == null) return connectomeData;
   const { synapseTypes, synapseDirections } = filters;
 
@@ -39,9 +37,7 @@ const getFilteredConnectomeData = (
   );
 
   // Filter by synapse type by removing all synapses that are not of the selected type(s)
-  const filteredSynapses = pickBy(synapses, (synapse: Synapse) =>
-    synapseTypes.includes(synapse.type),
-  );
+  const filteredSynapses = pickBy(synapses, (synapse) => synapseTypes.includes(synapse.type));
 
   return {
     agglomerates: filteredAgglomerates,
@@ -52,38 +48,29 @@ const getFilteredConnectomeData = (
 
 const defaultFilters: ConnectomeFiltersType = {
   synapseTypes: [],
-  synapseDirections: ["in", "out"],
+  synapseDirections: directions,
 };
 
-type Props = {
-  connectomeData: ConnectomeData | null | undefined;
-  availableSynapseTypes: Array<string>;
-  onUpdateFilteredConnectomeData: (arg0: ConnectomeData | null | undefined) => void;
-  disabled: boolean;
+export type FilterProps = {
+  availableSynapseTypes: string[];
+  filters: ConnectomeFiltersType;
+  onChangeFilters: (update: Partial<ConnectomeFiltersType>) => void;
 };
 
-// Presentational popover content for editing the filters. All state lives in the
-// parent ConnectomeFilters component.
 function FilterSettings({
   filters,
   availableSynapseTypes,
   isAnyFilterActive,
   onChangeFilters,
   onReset,
-}: {
-  filters: ConnectomeFiltersType;
-  availableSynapseTypes: Array<string>;
+}: FilterProps & {
   isAnyFilterActive: boolean;
-  onChangeFilters: (update: Partial<ConnectomeFiltersType>) => void;
   onReset: () => void;
 }) {
-  const synapseDirectionOptions = Object.keys(directionCaptions).map(
-    // @ts-expect-error
-    (direction: DirectionCaptionsKeys) => ({
-      label: directionCaptions[direction],
-      value: direction,
-    }),
-  );
+  const synapseDirectionOptions = directions.map((value) => ({
+    label: directionCaptions[value],
+    value,
+  }));
   const synapseTypeOptions = availableSynapseTypes.map((synapseType) => ({
     label: synapseType,
     value: synapseType,
@@ -133,13 +120,14 @@ function FilterSettings({
   );
 }
 
-function ConnectomeFilters({
-  connectomeData,
-  availableSynapseTypes,
-  onUpdateFilteredConnectomeData,
-  disabled,
-}: Props) {
-  const [filters, setFilters] = useState<ConnectomeFiltersType>(defaultFilters);
+export function useConnectomeFilters(
+  connectomeData: ConnectomeData | null,
+  availableSynapseTypes: string[],
+) {
+  const [filters, setFilters] = useState<ConnectomeFiltersType>(() => ({
+    ...defaultFilters,
+    synapseTypes: availableSynapseTypes,
+  }));
 
   // Keep the synapse type selection in sync with the available synapse types by
   // adjusting state during render rather than in an effect.
@@ -158,22 +146,26 @@ function ConnectomeFilters({
     }));
   }
 
-  // Push the derived, filtered connectome data up to the parent whenever the
-  // source data or the filters change.
-  useEffect(() => {
-    onUpdateFilteredConnectomeData(
-      getFilteredConnectomeData(connectomeData, filters, availableSynapseTypes.length),
-    );
-  }, [connectomeData, filters, availableSynapseTypes.length, onUpdateFilteredConnectomeData]);
-
-  const resetFilters = () => {
-    setFilters({ ...defaultFilters, synapseTypes: availableSynapseTypes });
+  const filteredConnectomeData = useMemo(
+    () => getFilteredConnectomeData(connectomeData, filters, availableSynapseTypes.length),
+    [connectomeData, filters, availableSynapseTypes.length],
+  );
+  const filterProps: FilterProps = {
+    filters,
+    availableSynapseTypes,
+    onChangeFilters: (update) => setFilters((previous) => ({ ...previous, ...update })),
   };
+  return { filteredConnectomeData, filterProps };
+}
 
-  const changeFilters = (update: Partial<ConnectomeFiltersType>) => {
-    setFilters((oldFilters) => ({ ...oldFilters, ...update }));
-  };
-
+function ConnectomeFilters({
+  filters,
+  availableSynapseTypes,
+  onChangeFilters,
+  disabled,
+}: FilterProps & { disabled: boolean }) {
+  const resetFilters = () =>
+    onChangeFilters({ ...defaultFilters, synapseTypes: availableSynapseTypes });
   const isSynapseTypeFilterAvailable = availableSynapseTypes.length;
   const isSynapseTypeFiltered = filters.synapseTypes.length !== availableSynapseTypes.length;
   const isSynapseDirectionFiltered =
@@ -188,7 +180,7 @@ function ConnectomeFilters({
             filters={filters}
             availableSynapseTypes={availableSynapseTypes}
             isAnyFilterActive={isAnyFilterActive}
-            onChangeFilters={changeFilters}
+            onChangeFilters={onChangeFilters}
             onReset={resetFilters}
           />
         )}

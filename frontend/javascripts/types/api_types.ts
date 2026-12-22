@@ -1207,6 +1207,8 @@ export type AnnotationIdDomain =
 export type APIMeshFileInfo = {
   name: string;
   mappingName?: string | null | undefined;
+  // The mag of the segmentation the meshes were computed from. Not stored in all mesh files.
+  mag?: Vector3 | null | undefined;
   // 0   - unsupported (is the first mesh file version)
   // 1-2 - unsupported (the format should behave as v0; refer to voxelytics for actual differences)
   // 3+  - is the newer version with draco encoding.

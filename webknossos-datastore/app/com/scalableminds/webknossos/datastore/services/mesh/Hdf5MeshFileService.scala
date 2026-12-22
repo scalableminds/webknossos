@@ -2,7 +2,7 @@ package com.scalableminds.webknossos.datastore.services.mesh
 
 import com.scalableminds.util.Msg
 import com.scalableminds.util.box.{Box, Full}
-import com.scalableminds.util.geometry.Vec3Float
+import com.scalableminds.util.geometry.{Vec3Float, Vec3Int}
 import com.scalableminds.util.box.Box.tryo
 import com.scalableminds.util.tools.Fox
 import com.scalableminds.util.tools.Fox.toFox
@@ -26,6 +26,15 @@ class Hdf5MeshFileService @Inject() extends NeuroglancerMeshHelper with MeshFile
         Option(value) // catch null
       }
   }
+
+  // None if the mag is missing or malformed.
+  def magForMeshFile(meshFileKey: MeshFileKey): Option[Vec3Int] =
+    fileHandleCache
+      .withCachedHdf5(meshFileKey) { cachedMeshFile =>
+        cachedMeshFile.int64Reader.getArrayAttr("/", attrKeyMag)
+      }
+      .toOption
+      .flatMap(mag => Vec3Int.fromArray(mag.map(_.toInt)))
 
   private def readMeshFileMetadata(meshFileKey: MeshFileKey): Box[(String, Double, Array[Array[Double]])] =
     fileHandleCache.withCachedHdf5(meshFileKey) { cachedMeshFile =>

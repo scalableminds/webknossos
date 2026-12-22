@@ -8,7 +8,7 @@ import {
   PricingPlanEnum,
 } from "admin/organization/pricing_plan_utils";
 import { getJobs, startComputeMeshFileJob } from "admin/rest_api";
-import { Button, Flex, Select, Space, Typography } from "antd";
+import { Alert, Button, Flex, Select, Space, Typography } from "antd";
 import FastTooltip from "components/fast_tooltip";
 import { useWkSelector } from "libs/react_hooks";
 import Toast from "libs/toast";
@@ -19,6 +19,7 @@ import {
   getMagInfoOfVisibleSegmentationLayer,
   getVisibleSegmentationLayer,
 } from "viewer/model/accessors/dataset_accessor";
+import { getMatchingMeshFile } from "viewer/model/accessors/mesh_file_accessor";
 import { maybeFetchMeshFilesAction } from "viewer/model/actions/annotation_actions";
 import { dispatchEnsureLayerMappingsAreLoadedAsync } from "viewer/model/actions/dataset_actions";
 import { updateTemporarySettingAction } from "viewer/model/actions/settings_actions";
@@ -50,6 +51,12 @@ export const PrecomputeMeshesPopover = ({ onActiveJobChange }: PrecomputeMeshesP
     (state) => state.temporaryConfiguration.preferredQualityForMeshPrecomputation,
   );
   const magInfo = useWkSelector(getMagInfoOfVisibleSegmentationLayer);
+  // The mesh files are fetched by the segments tab, see useMeshFiles. Null while not loaded yet.
+  const availableMeshFiles = useWkSelector((state) =>
+    visibleSegmentationLayer != null
+      ? state.localSegmentationStateByLayer[visibleSegmentationLayer.name].availableMeshFiles
+      : null,
+  );
   // Without a mapping by default: such a mesh file works with every mapping and for proofreading.
   const [agglomerateView, setAgglomerateView] = useState<string | null>(null);
   const [areMappingsLoading, setAreMappingsLoading] = useState(false);
@@ -177,16 +184,18 @@ export const PrecomputeMeshesPopover = ({ onActiveJobChange }: PrecomputeMeshesP
 
   const { disabled, title } = getTooltipInfo();
 
-  const startComputingMeshFile = async () => {
-    const defaultOrHigherIndex = magInfo.getIndexOrClosestHigherIndex(
-      preferredQualityForMeshPrecomputation,
-    );
-    const meshFileMagIndex =
-      defaultOrHigherIndex != null
-        ? defaultOrHigherIndex
-        : magInfo.getClosestExistingIndex(preferredQualityForMeshPrecomputation);
-    const meshFileMag = magInfo.getMagByIndexWithFallback(meshFileMagIndex, null);
+  // Used for the dropdown, the warning and the job, so that they always refer to the same quality.
+  const meshFileMagIndex =
+    magInfo.getIndexOrClosestHigherIndex(preferredQualityForMeshPrecomputation) ??
+    magInfo.getClosestExistingIndex(preferredQualityForMeshPrecomputation);
+  const meshFileMag = magInfo.getMagByIndexWithFallback(meshFileMagIndex, null);
 
+  const existingMeshFile =
+    !disabled && availableMeshFiles != null
+      ? getMatchingMeshFile(availableMeshFiles, agglomerateView, meshFileMag)
+      : null;
+
+  const startComputingMeshFile = async () => {
     if (visibleSegmentationLayer != null) {
       const job = await startComputeMeshFileJob(
         dataset.id,
@@ -256,7 +265,7 @@ export const PrecomputeMeshesPopover = ({ onActiveJobChange }: PrecomputeMeshesP
           <Select
             size="small"
             style={{ width: 220 }}
-            value={magInfo.getClosestExistingIndex(preferredQualityForMeshPrecomputation)}
+            value={meshFileMagIndex}
             onChange={handleQualityChange}
             options={qualityOptions}
           />
@@ -282,6 +291,20 @@ export const PrecomputeMeshesPopover = ({ onActiveJobChange }: PrecomputeMeshesP
         computed without a mapping works with all mappings and is required for proofreading. Only
         select a mapping if you need the best loading performance for exactly that mapping.
       </Typography.Paragraph>
+
+      {existingMeshFile != null && (
+        <Typography.Paragraph>
+          <Alert
+            type="warning"
+            showIcon
+            title={
+              existingMeshFile.mag != null
+                ? `A mesh file for this mapping and quality already exists: ${existingMeshFile.name}. You can still compute a new one.`
+                : `A mesh file for this mapping already exists, but its quality is unknown: ${existingMeshFile.name}. You can still compute a new one.`
+            }
+          />
+        </Typography.Paragraph>
+      )}
 
       <Flex justify="center">
         <FastTooltip title={title}>

@@ -17,6 +17,7 @@ trait MeshFileUtils {
   protected val attrKeyHashFunction = "hash_function"
   protected val attrKeyNBuckets = "n_buckets"
   protected val attrKeyMappingName = "mapping_name"
+  protected val attrKeyMag = "mag"
   protected val attrKeyNInnerNodeLayers = "n_inner_node_layers"
   protected val attrKeyMergeTreeOrderMappings = "merge_tree_order_mappings"
 

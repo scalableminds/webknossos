@@ -3,7 +3,7 @@ package com.scalableminds.webknossos.datastore.services.mesh
 import com.scalableminds.util.Msg
 import com.scalableminds.util.accesscontext.TokenContext
 import com.scalableminds.util.cache.AlfuCache
-import com.scalableminds.util.geometry.Vec3Float
+import com.scalableminds.util.geometry.{Vec3Float, Vec3Int}
 import com.scalableminds.util.tools.{Fox, JsonHelper}
 import com.scalableminds.util.tools.Fox.toFox
 import com.scalableminds.webknossos.datastore.models.datasource.DataSourceId
@@ -22,6 +22,7 @@ case class MeshFileAttributes(
     hashFunction: Option[String], // Only before format version 10
     nBuckets: Option[Long], // Only before format version 10
     mappingName: Option[String],
+    mag: Option[Vec3Int], // The mag of the segmentation the meshes were computed from
     nInnerNodeLayers: Option[Int], // Only from format version 10
     mergeTreeOrderMappings: Option[Seq[Int]] // Only from format version 10
 ) extends ArrayArtifactHashing {
@@ -50,6 +51,8 @@ object MeshFileAttributes extends MeshFileUtils with VoxelyticsZarrArtifactUtils
         hashFunction,
         nBuckets,
         mappingName,
+        // A missing or malformed mag must not make the mesh file unusable.
+        (meshFileAttrs \ attrKeyMag).asOpt[Vec3Int],
         nInnerNodeLayers,
         mergeTreeOrderMappings
       )
@@ -131,6 +134,11 @@ class ZarrMeshFileService @Inject() (
     for {
       meshFileAttributes <- readMeshFileAttributes(meshFileKey)
     } yield meshFileAttributes.mappingName
+
+  def magForMeshFile(meshFileKey: MeshFileKey)(using ec: ExecutionContext, tc: TokenContext): Fox[Option[Vec3Int]] =
+    for {
+      meshFileAttributes <- readMeshFileAttributes(meshFileKey)
+    } yield meshFileAttributes.mag
 
   def listMeshChunksForMultipleSegments(
       meshFileKey: MeshFileKey,

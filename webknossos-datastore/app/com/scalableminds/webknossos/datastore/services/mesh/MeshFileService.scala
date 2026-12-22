@@ -4,6 +4,7 @@ import com.scalableminds.util.Msg
 import com.scalableminds.util.accesscontext.TokenContext
 import com.scalableminds.util.box.{Box, Empty}
 import com.scalableminds.util.cache.AlfuCache
+import com.scalableminds.util.geometry.Vec3Int
 import com.scalableminds.util.tools.{JsonAutoFormat, Fox}
 import com.scalableminds.util.tools.Fox.toFox
 import com.scalableminds.webknossos.datastore.models.datasource.{
@@ -42,6 +43,7 @@ case class MeshFileKey(dataSourceId: DataSourceId, layerName: String, attachment
 case class MeshFileInfo(
     name: String,
     mappingName: Option[String],
+    mag: Option[Vec3Int], // None if the mesh file does not store it
     formatVersion: Long
 ) derives JsonAutoFormat
 
@@ -93,7 +95,8 @@ class MeshFileService @Inject() (
               .lookUpFailed(meshFileName)
             formatVersion <- versionForMeshFile(meshFileKey) ?~> Msg.Mesh.File.readVersionFailed(meshFileName)
             mappingName <- mappingNameForMeshFile(meshFileKey) ?~> Msg.Mesh.File.readMappingNameFailed(meshFileName)
-          } yield MeshFileInfo(meshFileName, mappingName, formatVersion)
+            mag <- magForMeshFile(meshFileKey)
+          } yield MeshFileInfo(meshFileName, mappingName, mag, formatVersion)
         }
         // Only return successes, we don’t want a malformed file breaking the list request.
         .map { (boxes: Seq[Box[MeshFileInfo]]) =>
@@ -121,6 +124,17 @@ class MeshFileService @Inject() (
     }
     mappingNameFox.map(_.filter(_.nonEmpty))
   }
+
+  private def magForMeshFile(
+      meshFileKey: MeshFileKey
+  )(using ec: ExecutionContext, tc: TokenContext): Fox[Option[Vec3Int]] =
+    meshFileKey.attachment.dataFormat match {
+      case LayerAttachmentDataformat.zarr3 =>
+        zarrMeshFileService.magForMeshFile(meshFileKey)
+      case LayerAttachmentDataformat.hdf5 =>
+        Fox.successful(hdf5MeshFileService.magForMeshFile(meshFileKey))
+      case _ => Fox.successful(None)
+    }
 
   private def versionForMeshFile(meshFileKey: MeshFileKey)(using ec: ExecutionContext, tc: TokenContext): Fox[Long] =
     meshFileKey.attachment.dataFormat match {

@@ -820,18 +820,30 @@ export function waitForCondition(pred: () => boolean, interval: number = 0): Pro
   return new Promise(tryToResolve);
 }
 
-export function waitForElementWithId(elementId: string): Promise<any> {
-  const tryToResolve = (resolve: (value: any) => void) => {
-    const el = document.getElementById(elementId);
-
-    if (el) {
-      resolve(el);
+// Viewer layout panels can mount after their controllers. Cancel the wait on
+// unmount so a later panel with the same id cannot inherit stale handlers.
+export function onElementAvailable(
+  id: string,
+  callback: (element: HTMLElement) => void,
+): () => void {
+  let frame: number | undefined;
+  let cancelled = false;
+  function check() {
+    if (cancelled) return;
+    const element = document.getElementById(id);
+    if (element) {
+      callback(element);
     } else {
-      window.requestAnimationFrame(() => tryToResolve(resolve));
+      frame = window.requestAnimationFrame(check);
     }
-  };
+  }
 
-  return new Promise(tryToResolve);
+  // Let all controllers finish mounting before initializing the camera or input.
+  queueMicrotask(check);
+  return () => {
+    cancelled = true;
+    if (frame != null) window.cancelAnimationFrame(frame);
+  };
 }
 
 function convertDecToBase256(num: number): Vector4 {

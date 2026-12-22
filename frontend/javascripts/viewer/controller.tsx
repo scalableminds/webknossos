@@ -496,7 +496,7 @@ class Controller extends PureComponent<PropsWithRouter, State> {
       return (
         <>
           {cover != null ? cover : null}
-          <FlightModeController viewMode={viewMode} />
+          <FlightModeController />
         </>
       );
     } else if (isPlane) {

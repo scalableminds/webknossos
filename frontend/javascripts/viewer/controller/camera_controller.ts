@@ -1,6 +1,6 @@
 import { V3 } from "libs/mjs";
 import { createTween } from "libs/tween_group";
-import { waitForElementWithId } from "libs/utils";
+import { onElementAvailable } from "libs/utils";
 import { PureComponent } from "react";
 import {
   Euler,
@@ -133,8 +133,7 @@ export function updatePerspectiveCameraFromOrthographic(
 }
 
 class CameraController extends PureComponent<Props> {
-  // @ts-expect-error ts-migrate(2564) FIXME: Property 'storePropertyUnsubscribers' has no initi... Remove this comment to see the full error message
-  storePropertyUnsubscribers: Array<(...args: Array<any>) => any>;
+  cleanups: Array<() => void> = [];
   // Properties are only created here to avoid creating new objects for each update call.
   flycamRotationEuler = new Euler();
   flycamRotationMatrix = new Matrix4();
@@ -158,27 +157,29 @@ class CameraController extends PureComponent<Props> {
 
     const tdId = `inputcatcher_${OrthoViews.TDView}`;
     this.bindToEvents();
-    waitForElementWithId(tdId).then(() => {
-      this.props.setTargetAndFixPosition();
-      Store.dispatch(
-        setTDCameraWithoutTimeTrackingAction({
-          near: 0,
-          far,
-        }),
-      );
-      if (UrlManager.initialState.tdCamera == null) {
-        // Only reset to the default diagonal view if the URL did not request a
-        // specific td camera; otherwise this would immediately overwrite the
-        // camera that was just restored from the URL/sharing link.
-        api.tracing.rotate3DViewToDiagonal(false);
-      }
-      const tdData = Store.getState().viewModeData.plane.tdCamera;
-      this.updateTDCamera(tdData);
-    });
+    this.cleanups.push(
+      onElementAvailable(tdId, () => {
+        this.props.setTargetAndFixPosition();
+        Store.dispatch(
+          setTDCameraWithoutTimeTrackingAction({
+            near: 0,
+            far,
+          }),
+        );
+        if (UrlManager.initialState.tdCamera == null) {
+          // Only reset to the default diagonal view if the URL did not request a
+          // specific td camera; otherwise this would immediately overwrite the
+          // camera that was just restored from the URL/sharing link.
+          api.tracing.rotate3DViewToDiagonal(false);
+        }
+        const tdData = Store.getState().viewModeData.plane.tdCamera;
+        this.updateTDCamera(tdData);
+      }),
+    );
   }
 
   componentWillUnmount() {
-    this.storePropertyUnsubscribers.forEach((fn) => {
+    this.cleanups.forEach((fn) => {
       fn();
     });
   }
@@ -266,7 +267,7 @@ class CameraController extends PureComponent<Props> {
   }
 
   bindToEvents() {
-    this.storePropertyUnsubscribers = [
+    this.cleanups = [
       listenToStoreProperty(
         (storeState) => storeState.userConfiguration.clippingDistance,
         () => this.updateCamViewport(),

@@ -1326,7 +1326,9 @@ class PlaneMaterialFactory {
     app.vent.emit("rerender");
   }
 
-  destroy() {
+  // Stops all store and seed subscriptions and pending shader recompiles, but keeps the
+  // material alive. Callers that must defer GPU disposal (see destroy()) call this first.
+  stopUpdates() {
     this.stopListening();
     if (this.unsubscribeColorSeedsFn) {
       this.unsubscribeColorSeedsFn();
@@ -1336,11 +1338,15 @@ class PlaneMaterialFactory {
       this.unsubscribeMappingSeedsFn();
       this.unsubscribeMappingSeedsFn = null;
     }
+    this.recomputeShaders.cancel();
+  }
+
+  destroy() {
+    this.stopUpdates();
     // Dispose the material so that the compiled shader program can be
     // released from three.js' program cache.
     this.material?.dispose();
     this.material = null;
-    this.recomputeShaders.cancel();
 
     // Avoid memory leaks on tear down.
     for (const key of Object.keys(this.uniforms)) {

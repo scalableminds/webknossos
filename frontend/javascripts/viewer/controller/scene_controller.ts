@@ -35,7 +35,6 @@ import {
   setSceneController,
   waitForPendingSceneControllerTeardown,
 } from "viewer/controller/scene_controller_provider";
-import type FlightModePlane from "viewer/geometries/arbitrary_plane";
 import computeSplitBoundaryMeshWithSplines from "viewer/geometries/compute_split_boundary_mesh_with_splines";
 import Cube from "viewer/geometries/cube";
 import {
@@ -643,7 +642,7 @@ class SceneController {
     }
   };
 
-  update(optFlightModePlane?: FlightModePlane): void {
+  updateDataTextures(): void {
     const state = Store.getState();
     const { flycam } = state;
     const globalPosition = getPosition(flycam);
@@ -655,26 +654,29 @@ class SceneController {
         magIndices[dataLayer.name],
       );
     }
+  }
 
-    if (!optFlightModePlane) {
-      for (const currentPlane of Object.values(this.planes)) {
-        // The plane geometry has a width of 1, so its scale is the viewport extent.
-        const [scaleX, scaleY] = getPlaneExtentInUnitFromStore(
-          state,
-          flycam.zoomStep,
-          currentPlane.planeID,
-        );
-        const isVisible = scaleX > 0 && scaleY > 0;
+  update(): void {
+    this.updateDataTextures();
+    const state = Store.getState();
+    const { flycam } = state;
+    for (const currentPlane of Object.values(this.planes)) {
+      // The plane geometry has a width of 1, so its scale is the viewport extent.
+      const [scaleX, scaleY] = getPlaneExtentInUnitFromStore(
+        state,
+        flycam.zoomStep,
+        currentPlane.planeID,
+      );
+      const isVisible = scaleX > 0 && scaleY > 0;
 
-        if (isVisible) {
-          this.isPlaneVisible[currentPlane.planeID] = true;
-          currentPlane.setScale(scaleX, scaleY);
-        } else {
-          this.isPlaneVisible[currentPlane.planeID] = false;
-          // Set the scale to non-zero values, since threejs will otherwise
-          // complain about non-invertible matrices.
-          currentPlane.setScale(1, 1);
-        }
+      if (isVisible) {
+        this.isPlaneVisible[currentPlane.planeID] = true;
+        currentPlane.setScale(scaleX, scaleY);
+      } else {
+        this.isPlaneVisible[currentPlane.planeID] = false;
+        // Set the scale to non-zero values, since threejs will otherwise
+        // complain about non-invertible matrices.
+        currentPlane.setScale(1, 1);
       }
     }
   }

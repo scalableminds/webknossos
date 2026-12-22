@@ -23,12 +23,12 @@ export function setSceneController(c: SceneControllerType): void {
 
 export function destroySceneController(): void {
   if (sceneController != null) {
-    const teardown = sceneController.destroy();
-    pendingTeardown = teardown.finally(() => {
+    const teardown = sceneController.destroy().finally(() => {
       if (pendingTeardown === teardown) {
         pendingTeardown = null;
       }
     });
+    pendingTeardown = teardown;
   }
   sceneController = null;
 }

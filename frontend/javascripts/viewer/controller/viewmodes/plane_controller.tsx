@@ -6,13 +6,12 @@ import {
   type MouseEventHandler,
 } from "libs/input";
 import Toast from "libs/toast";
-import { isNoEditableElementFocused, waitForElementWithId } from "libs/utils";
-import { document } from "libs/window";
+import { onElementAvailable } from "libs/utils";
 import union from "lodash-es/union";
 import { PureComponent } from "react";
 import { connect } from "react-redux";
 import { userSettings } from "types/schemas/user_settings.schema";
-import type { OrthoView, OrthoViewMap } from "viewer/constants";
+import type { OrthoView } from "viewer/constants";
 import { OrthoViews, OrthoViewValuesWithoutTDView } from "viewer/constants";
 import { moveU, moveV, moveW, zoom } from "viewer/controller/combinations/move_handlers";
 import {
@@ -149,23 +148,12 @@ class PlaneController extends PureComponent<Props> {
   // See comment in Controller class on general controller architecture.
   //
   // Plane Controller: Responsible for Plane Modes
-  // @ts-expect-error ts-migrate(2564) FIXME: Property 'planeView' has no initializer and is not... Remove this comment to see the full error message
-  planeView: PlaneView;
-  // @ts-expect-error ts-migrate(2564) FIXME: Property 'input' has no initializer and is not def... Remove this comment to see the full error message
-  input: {
-    mouseControllers: OrthoViewMap<InputMouse>;
-    keyboard?: InputKeyboard;
-  };
-
-  storePropertyUnsubscribers: Array<(...args: Array<any>) => any> = [];
-  isStarted: boolean = false;
+  planeView!: PlaneView;
+  mouseControllers: InputMouse[] = [];
+  keyboard?: InputKeyboard;
+  cleanups: Array<() => void> = [];
 
   componentDidMount() {
-    this.input = {
-      // @ts-expect-error ts-migrate(2739) FIXME: Type '{}' is missing the following properties from... Remove this comment to see the full error message
-      mouseControllers: {},
-    };
-    this.isStarted = false;
     this.planeView = new PlaneView();
     this.forceUpdate();
     Store.dispatch(setViewportAction(OrthoViews.PLANE_XY));
@@ -177,26 +165,16 @@ class PlaneController extends PureComponent<Props> {
   }
 
   initMouse(): void {
-    // Workaround: We are only waiting for tdview since this introduces
-    // the necessary delay to attach the events to the newest input
-    // catchers (only necessary for HammerJS). We should refactor the
-    // InputMouse handling so that this is not necessary anymore.
-    // See: https://github.com/scalableminds/webknossos/issues/3475
-    OrthoViewValuesWithoutTDView.forEach((id) => {
+    for (const id of OrthoViewValuesWithoutTDView) {
       const inputcatcherId = `inputcatcher_${OrthoViews[id]}`;
-      waitForElementWithId(inputcatcherId).then((el) => {
-        if (!document.body.contains(el)) {
-          console.error("el is not attached anymore");
-        }
-
-        this.input.mouseControllers[id] = new InputMouse(
-          inputcatcherId,
-          this.getPlaneMouseControls(id),
-          id,
-          true,
-        );
-      });
-    });
+      this.cleanups.push(
+        onElementAvailable(inputcatcherId, () => {
+          this.mouseControllers.push(
+            new InputMouse(inputcatcherId, this.getPlaneMouseControls(id), id, true),
+          );
+        }),
+      );
+    }
   }
 
   getPlaneMouseControls(planeId: OrthoView): MouseBindingMap {
@@ -475,7 +453,7 @@ class PlaneController extends PureComponent<Props> {
   }
 
   reloadKeyboardShortcuts(keyboardShortcutsConfig: KeyboardShortcutsMap) {
-    this.input.keyboard?.destroy();
+    this.keyboard?.destroy();
 
     const controllerBindings = buildKeyBindingsFromConfig(
       keyboardShortcutsConfig,
@@ -486,7 +464,7 @@ class PlaneController extends PureComponent<Props> {
       AllToolKeyboardControls,
     );
 
-    this.input.keyboard = new InputKeyboard({
+    this.keyboard = new InputKeyboard({
       ...controllerBindings,
       ...toolBindings,
       // Enter & Escape are constant and not configurable.
@@ -504,19 +482,7 @@ class PlaneController extends PureComponent<Props> {
   }
 
   initKeyboard(): void {
-    // avoid scrolling while pressing space
-    document.addEventListener("keydown", (event: KeyboardEvent) => {
-      if (
-        // 32 → Spacebar, 18 → Alt key, 37–40 → Arrow keys
-        (event.which === 32 || event.which === 18 || (event.which >= 37 && event.which <= 40)) &&
-        isNoEditableElementFocused()
-      ) {
-        event.preventDefault();
-      }
-    });
-
-    // register refresh keyboard shortcuts listener
-    this.storePropertyUnsubscribers.push(
+    this.cleanups.push(
       listenToStoreProperty(
         (state) => state.keyboardConfiguration.shortcutsConfig,
         (keyboardShortcutsConfig) => this.reloadKeyboardShortcuts(keyboardShortcutsConfig),
@@ -567,13 +533,14 @@ class PlaneController extends PureComponent<Props> {
     this.initKeyboard();
     this.initMouse();
     this.init();
-    this.isStarted = true;
   }
 
   stop(): void {
-    if (this.isStarted) {
-      this.destroyInput();
-    }
+    for (const cleanup of this.cleanups) cleanup();
+    this.cleanups = [];
+    for (const mouse of this.mouseControllers) mouse.destroy();
+    this.mouseControllers = [];
+    this.keyboard?.destroy();
 
     // SceneController will already be null, if the user left the dataset view
     // because componentWillUnmount will trigger earlier for outer components and
@@ -582,32 +549,11 @@ class PlaneController extends PureComponent<Props> {
     getSceneControllerOrNull()?.stopPlaneMode();
 
     this.planeView.stop();
-    this.isStarted = false;
   }
 
   changeMoveValue(delta: number): void {
     const moveValue = Store.getState().userConfiguration.moveValue + delta;
     Store.dispatch(updateUserSettingAction("moveValue", moveValue));
-  }
-
-  unsubscribeStoreListeners() {
-    this.storePropertyUnsubscribers.forEach((unsubscribe) => {
-      unsubscribe();
-    });
-    this.storePropertyUnsubscribers = [];
-  }
-
-  destroyInput() {
-    for (const mouse of Object.values(this.input.mouseControllers)) {
-      mouse.destroy();
-    }
-
-    // @ts-expect-error ts-migrate(2739) FIXME: Type '{}' is missing the following properties from... Remove this comment to see the full error message
-    this.input.mouseControllers = {};
-
-    // First unsubscribe from store. Then destroy the keyboard.
-    this.unsubscribeStoreListeners();
-    this.input.keyboard?.destroy();
   }
 
   createToolDependentMouseHandler<T extends MouseEventHandler = MouseEventHandler>(

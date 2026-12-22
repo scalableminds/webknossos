@@ -3,15 +3,13 @@ import { InputKeyboard, InputMouse } from "libs/input";
 import type { Matrix4x4 } from "libs/mjs";
 import { V3 } from "libs/mjs";
 import Toast from "libs/toast";
-import { clamp, waitForElementWithId } from "libs/utils";
+import { clamp, onElementAvailable } from "libs/utils";
 import messages from "messages";
 import React from "react";
-import type { Point2, Vector3, ViewMode, Viewport } from "viewer/constants";
+import type { Point2, Vector3, Viewport } from "viewer/constants";
 import constants, { FlightViewport } from "viewer/constants";
 import getSceneController from "viewer/controller/scene_controller_provider";
 import TDController from "viewer/controller/td_controller";
-import FlightModePlane from "viewer/geometries/arbitrary_plane";
-import Crosshair from "viewer/geometries/crosshair";
 import {
   getMoveOffset3d,
   getPosition,
@@ -55,29 +53,22 @@ import { downloadScreenshot } from "viewer/view/rendering_utils";
 import { SkeletonToolController } from "../combinations/tool_controls";
 
 const flightViewportId = "inputcatcher_flightViewport";
-type Props = {
-  viewMode: ViewMode;
-};
 
-class FlightModeController extends React.PureComponent<Props> {
+class FlightModeController extends React.PureComponent {
   flightModeView!: FlightModeView;
   isStarted!: boolean;
-  plane!: FlightModePlane;
-  crosshair!: Crosshair;
   lastNodeMatrix!: Matrix4x4;
   input!: {
     mouseController: InputMouse | null | undefined;
     keyboard?: InputKeyboard;
   };
 
-  // @ts-expect-error ts-migrate(2564) FIXME: Property 'storePropertyUnsubscribers' has no initi... Remove this comment to see the full error message
-  storePropertyUnsubscribers: Array<(...args: Array<any>) => any>;
+  cleanups: Array<() => void> = [];
 
   componentDidMount() {
     this.input = {
       mouseController: null,
     };
-    this.storePropertyUnsubscribers = [];
     this.start();
   }
 
@@ -86,45 +77,50 @@ class FlightModeController extends React.PureComponent<Props> {
   }
 
   initMouse(): void {
-    waitForElementWithId(flightViewportId).then(() => {
-      this.input.mouseController = new InputMouse(
-        flightViewportId,
-        {
-          leftClick: (pos: Point2, viewport: string, event: MouseEvent, isTouch: boolean) => {
-            SkeletonToolController.onLeftClick(
-              this.flightModeView,
-              pos,
-              event.shiftKey,
-              event.altKey,
-              event.ctrlKey || event.metaKey,
-              viewport as Viewport,
-              isTouch,
-              false,
-            );
+    this.cleanups.push(
+      onElementAvailable(flightViewportId, () => {
+        this.input.mouseController = new InputMouse(
+          flightViewportId,
+          {
+            leftClick: (pos: Point2, viewport: string, event: MouseEvent, isTouch: boolean) => {
+              SkeletonToolController.onLeftClick(
+                this.flightModeView,
+                pos,
+                event.shiftKey,
+                event.altKey,
+                event.ctrlKey || event.metaKey,
+                viewport as Viewport,
+                isTouch,
+                false,
+              );
+            },
+            leftDownMove: (delta: Point2) => {
+              Store.dispatch(
+                yawFlycamAction(
+                  delta.x * Store.getState().userConfiguration.mouseRotateValue,
+                  true,
+                ),
+              );
+              Store.dispatch(
+                pitchFlycamAction(
+                  delta.y * -1 * Store.getState().userConfiguration.mouseRotateValue,
+                  true,
+                ),
+              );
+            },
+            scroll: this.scroll,
+            pinch: (delta: number) => {
+              if (delta < 0) {
+                Store.dispatch(zoomOutAction());
+              } else {
+                Store.dispatch(zoomInAction());
+              }
+            },
           },
-          leftDownMove: (delta: Point2) => {
-            Store.dispatch(
-              yawFlycamAction(delta.x * Store.getState().userConfiguration.mouseRotateValue, true),
-            );
-            Store.dispatch(
-              pitchFlycamAction(
-                delta.y * -1 * Store.getState().userConfiguration.mouseRotateValue,
-                true,
-              ),
-            );
-          },
-          scroll: this.scroll,
-          pinch: (delta: number) => {
-            if (delta < 0) {
-              Store.dispatch(zoomOutAction());
-            } else {
-              Store.dispatch(zoomInAction());
-            }
-          },
-        },
-        FlightViewport,
-      );
-    });
+          FlightViewport,
+        );
+      }),
+    );
   }
 
   getHandlerMap(): Partial<KeyboardShortcutHandlerMap> {
@@ -283,7 +279,7 @@ class FlightModeController extends React.PureComponent<Props> {
   }
 
   initKeyboard(): void {
-    this.storePropertyUnsubscribers.push(
+    this.cleanups.push(
       listenToStoreProperty(
         (state) => state.keyboardConfiguration.shortcutsConfig,
         (keyboardShortcutsConfig) => this.reloadKeyboardShortcuts(keyboardShortcutsConfig),
@@ -329,27 +325,8 @@ class FlightModeController extends React.PureComponent<Props> {
     this.moved();
   }
 
-  init(): void {
-    const { clippingDistanceFlight } = Store.getState().userConfiguration;
-    this.setClippingDistance(clippingDistanceFlight);
-  }
-
   bindToEvents(): void {
-    this.storePropertyUnsubscribers.push(
-      listenToStoreProperty(
-        (state) => state.userConfiguration,
-        (userConfiguration) => {
-          const { clippingDistanceFlight, displayCrosshair, crosshairSize } = userConfiguration;
-          this.setClippingDistance(clippingDistanceFlight);
-          this.crosshair.setScale(crosshairSize);
-          this.crosshair.setVisibility(displayCrosshair);
-          this.flightModeView.resizeThrottled();
-        },
-      ),
-      listenToStoreProperty(
-        (state) => state.datasetConfiguration.interpolation,
-        (interpolation) => this.plane.setLinearInterpolationEnabled(interpolation),
-      ),
+    this.cleanups.push(
       listenToStoreProperty(
         (state) => state.temporaryConfiguration.flightmodeRecording,
         (isRecording) => {
@@ -366,41 +343,22 @@ class FlightModeController extends React.PureComponent<Props> {
   start(): void {
     this.flightModeView = new FlightModeView();
     this.flightModeView.start();
-    this.plane = new FlightModePlane();
-    this.crosshair = new Crosshair(Store.getState().userConfiguration.crosshairSize);
-    this.crosshair.setVisibility(Store.getState().userConfiguration.displayCrosshair);
-    // @ts-expect-error ts-migrate(2345) FIXME: Argument of type 'FlightModePlane' is not assignabl... Remove this comment to see the full error message
-    this.flightModeView.addGeometry(this.plane);
-    this.flightModeView.setFlightModePlane(this.plane);
-    // @ts-expect-error ts-migrate(2345) FIXME: Argument of type 'Crosshair' is not assignable to ... Remove this comment to see the full error message
-    this.flightModeView.addGeometry(this.crosshair);
     this.bindToEvents();
     this.initKeyboard();
     this.initMouse();
-    this.init();
     const { clippingDistance } = Store.getState().userConfiguration;
     getSceneController().setClippingDistance(clippingDistance);
-    this.flightModeView.draw();
     this.isStarted = true;
     this.forceUpdate();
   }
 
-  unsubscribeStoreListeners() {
-    this.storePropertyUnsubscribers.forEach((unsubscribe) => {
-      unsubscribe();
-    });
-    this.storePropertyUnsubscribers = [];
-  }
-
   stop(): void {
-    this.unsubscribeStoreListeners();
-
-    if (this.isStarted) {
-      this.destroyInput();
-    }
+    for (const cleanup of this.cleanups) cleanup();
+    this.cleanups = [];
+    this.input.mouseController?.destroy();
+    this.input.keyboard?.destroy();
 
     this.flightModeView.stop();
-    this.plane.stop();
     this.isStarted = false;
   }
 
@@ -409,11 +367,6 @@ class FlightModeController extends React.PureComponent<Props> {
       this.setParticleSize(clamp(-1, delta, 1));
     }
   };
-
-  destroyInput() {
-    this.input.mouseController?.destroy();
-    this.input.keyboard?.destroy();
-  }
 
   handleCreateNode(): void {
     if (!Store.getState().temporaryConfiguration.flightmodeRecording) {
@@ -442,10 +395,6 @@ class FlightModeController extends React.PureComponent<Props> {
   setParticleSize(delta: number): void {
     const particleSize = Store.getState().userConfiguration.particleSize + delta;
     Store.dispatch(updateUserSettingAction("particleSize", particleSize));
-  }
-
-  setClippingDistance(value: number): void {
-    this.flightModeView.setClippingDistance(value);
   }
 
   pushBranch(): void {
@@ -485,7 +434,7 @@ class FlightModeController extends React.PureComponent<Props> {
       return null;
     }
 
-    return <TDController cameras={this.flightModeView.getCameras()} />;
+    return <TDController cameras={this.flightModeView.cameras} />;
   }
 }
 

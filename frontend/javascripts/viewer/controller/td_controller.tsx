@@ -1,7 +1,7 @@
 import { InputMouse } from "libs/input";
 import { V3 } from "libs/mjs";
 import TrackballControls from "libs/trackball_controls";
-import { clamp, waitForElementWithId } from "libs/utils";
+import { clamp, onElementAvailable } from "libs/utils";
 import get from "lodash-es/get";
 import { PureComponent } from "react";
 import { connect } from "react-redux";
@@ -116,12 +116,11 @@ class TDController extends PureComponent<Props> {
   // no-op, because CameraController (a child that mounts first) may already call
   // setTargetAndFixPosition() via its store listeners before this is initialized.
   oldUnitPos: Vector3 | null = null;
-  isStarted: boolean = false;
+  cancelMouseSetup?: () => void;
 
   componentDidMount() {
     const state = Store.getState();
     this.oldUnitPos = voxelToUnit(getGlobalVoxelSizeFromState(state), getPosition(state.flycam));
-    this.isStarted = true;
     this.initMouse();
   }
 
@@ -146,7 +145,7 @@ class TDController extends PureComponent<Props> {
   }
 
   componentWillUnmount() {
-    this.isStarted = false;
+    this.cancelMouseSetup?.();
 
     if (this.mouseController != null) {
       this.mouseController.destroy();
@@ -160,11 +159,7 @@ class TDController extends PureComponent<Props> {
   initMouse(): void {
     const tdView = OrthoViews.TDView;
     const inputcatcherId = `inputcatcher_${tdView}`;
-    waitForElementWithId(inputcatcherId).then((view) => {
-      if (!this.isStarted) {
-        return;
-      }
-
+    this.cancelMouseSetup = onElementAvailable(inputcatcherId, (view) => {
       this.mouseController = new InputMouse(inputcatcherId, this.getTDViewMouseControls(), tdView);
       this.initTrackballControls(view);
     });

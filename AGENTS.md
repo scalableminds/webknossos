@@ -23,8 +23,6 @@ Code Verification:
 
 ## Code Comments
 These rules apply to frontend (TypeScript) and backend (Scala) code.
-## Code Comments
-These rules apply to frontend (TypeScript) and backend (Scala) code.
 
 - Comment what the code cannot say: why it is written this way, invariants, sentinel values and non-obvious constraints. Leave out comments that only repeat the code or the name of the function.
 - Favor readability over conciseness. A longer comment that is easy to follow is better than a short one that has to be read twice.
@@ -35,9 +33,6 @@ These rules apply to frontend (TypeScript) and backend (Scala) code.
   - Bad: `// The ids of all segments that are currently visible.`
   - Good: `// Contains the ids of all segments that are currently visible.`
 - Add a short example to comments on very complex scenarios if it makes them easier to understand, e.g. concrete values or a sequence of events.
-- A comment that describes a whole definition (function, method, class, component, type, field, constant) is a `/** … */` doc comment directly above it, even when it is only one line. Editors then show it on hover wherever the definition is used. Write plain prose. Add `@param`/`@returns` only when they add information.
-- Comments inside a function body, and comments about a single statement or value, use `//` and go above the code they describe. A short note at the end of a line is fine when it explains only that line, such as a unit or the meaning of a value (`// in layer space`). Such a note does not need to be a full sentence.
-- Comments describe the code as it is now. Leave out earlier versions, discussions and what a design replaced ("instead of …"). Exception: a comment that stops a fixed bug from coming back ("Don't remove this check: X broke when Y").
 - A comment that describes a whole definition (function, method, class, component, type, field, constant) is a `/** … */` doc comment directly above it, even when it is only one line. Editors then show it on hover wherever the definition is used. Write plain prose. Add `@param`/`@returns` only when they add information.
 - Comments inside a function body, and comments about a single statement or value, use `//` and go above the code they describe. A short note at the end of a line is fine when it explains only that line, such as a unit or the meaning of a value (`// in layer space`). Such a note does not need to be a full sentence.
 - Comments describe the code as it is now. Leave out earlier versions, discussions and what a design replaced ("instead of …"). Exception: a comment that stops a fixed bug from coming back ("Don't remove this check: X broke when Y").

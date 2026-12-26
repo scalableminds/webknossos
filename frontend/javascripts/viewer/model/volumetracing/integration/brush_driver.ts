@@ -10,6 +10,9 @@
  * the diffs into `updateBucketPartial` update actions.
  */
 
+import { type AffineMap, getLinearRow } from "../core/affine_map";
+import { runAxisForPlaneNormal } from "../core/bucket_diff";
+import type { RunAxis } from "../core/bucket_voxel_mask";
 import type {
   EditContext,
   OverwriteMode,
@@ -33,6 +36,26 @@ export interface BrushDriverOptions extends DriverOptions {
   radius: Vector3;
   /** Viewport normal: 0 = YZ, 1 = XZ, 2 = XY. */
   planeAxis: 0 | 1 | 2;
+  /**
+   * Is set when the layer is rendered with a transform or the viewport is rotated. Then,
+   * positions, radius and planeAxis are given in the rendered space (see
+   * voxelToRenderedSpaceMap) or in the viewport space (see voxelToViewportSpaceMap).
+   */
+  voxelToShapeSpace?: AffineMap;
+}
+
+/**
+ * Returns the run order in which the bucket diffs of a stroke are most compact when the
+ * brush is given in a shape space (see BrushDriverOptions.voxelToShapeSpace). The brush
+ * plane is perpendicular to `planeAxis` in the shape space. In the layer's voxels, its
+ * normal is row `planeAxis` of the map, i.e., how far one voxel step along each axis moves
+ * a point across the plane.
+ */
+export function getRunAxisForTransformedBrush(
+  voxelToShapeSpace: AffineMap,
+  planeAxis: 0 | 1 | 2,
+): RunAxis {
+  return runAxisForPlaneNormal(getLinearRow(voxelToShapeSpace, planeAxis));
 }
 
 export class BrushDriver {
@@ -78,6 +101,7 @@ export class BrushDriver {
         path: from === to ? [from] : [from, to],
         radius: this.options.radius,
         planeAxis: this.options.planeAxis,
+        voxelToShapeSpace: this.options.voxelToShapeSpace,
       },
       this.ctx,
       this.transaction,

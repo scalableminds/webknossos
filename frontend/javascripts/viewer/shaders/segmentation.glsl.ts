@@ -299,11 +299,26 @@ export const getBrushOverlay: ShaderModule = {
       if (!isMouseInCanvas || !isMouseInActiveViewport || !showBrush) {
         return brushOverlayColor;
       }
+      if (isFlycamRotated) {
+        // In a rotated viewport, the brush is a round disk in the viewport plane, in the
+        // unit of the voxel size, and doesn't snap to a voxel grid (see brush_plane.ts).
+        // The fragment and the brush center both lie in that plane, so their 3D distance
+        // is their distance within the plane. Takes the diameter along x, like the brush.
+        vec3 deltaInUnit =
+          (worldCoordUVW - transDim(brushCenterPosition)) * transDim(voxelSizeFactor);
+        float radiusInUnit = brushDiameterInMag.x * brushMag.x * voxelSizeFactor.x / 2.0;
+        if (dot(deltaInUnit, deltaInUnit) < radiusInUnit * radiusInUnit) {
+          brushOverlayColor = vec4(vec3(1.0), 0.5);
+        }
+        return brushOverlayColor;
+      }
       // Mirrors isInsideCapsule in voxel_rasterizer.ts for a single brush dab:
       // a voxel of the brush mag is painted if its center lies strictly within the
-      // radius around the brush center (see getBrushCenterInMag).
+      // radius around the brush center (see getBrushCenterOnGrid).
       vec2 brushMagUV = transDim(brushMag).xy;
-      vec2 voxelCenter = (floor(worldCoordUVW.xy / brushMagUV) + 0.5) * brushMagUV;
+      vec2 gridOriginUV = transDim(brushGridOrigin).xy;
+      vec2 voxelCenter =
+        (floor((worldCoordUVW.xy - gridOriginUV) / brushMagUV) + 0.5) * brushMagUV + gridOriginUV;
 
       // Like the rasterizer, measure the distance in voxels of the brush mag, normalized
       // by the per-axis radius. Since the brush diameter is converted per axis (see

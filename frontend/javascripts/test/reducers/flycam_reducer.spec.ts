@@ -3,7 +3,7 @@
 import update from "immutability-helper";
 import { M4x4, V3 } from "libs/mjs";
 import { FlycamMatrixWithDefaultRotation } from "test/fixtures/flycam_object";
-import { OrthoViews, UnitLong } from "viewer/constants";
+import { OrthoViews, UnitLong, type Vector4 } from "viewer/constants";
 import {
   getLeft,
   getPosition,
@@ -11,7 +11,7 @@ import {
   getUp,
   getZoomedMatrix,
 } from "viewer/model/accessors/flycam_accessor";
-import { setLayerTransformsAction } from "viewer/model/actions/dataset_actions";
+import { setDatasetAction, setLayerTransformsAction } from "viewer/model/actions/dataset_actions";
 import {
   moveFlycamAbsoluteAction,
   moveFlycamAction,
@@ -26,6 +26,7 @@ import {
   setRotationAction,
   yawFlycamAction,
 } from "viewer/model/actions/flycam_actions";
+import DatasetReducer from "viewer/model/reducers/dataset_reducer";
 import FlycamReducer from "viewer/model/reducers/flycam_reducer";
 import { describe, expect, it } from "vitest";
 
@@ -180,6 +181,43 @@ describe("Flycam", () => {
       getRotationInDegrees(rotatedState.flycam),
     );
     equalWithEpsilon(getPosition(newState.flycam), getPosition(rotatedState.flycam));
+  });
+
+  it("should reset a natively rendered layer that doesn't exist in a newly set dataset", () => {
+    // The layers don't share one rotation, so resolving the natively rendered layer
+    // would look it up by name, which throws for a missing layer.
+    const rotationAroundZ = {
+      type: "affine" as const,
+      matrix: [
+        [0, -1, 0, 0],
+        [1, 0, 0, 0],
+        [0, 0, 1, 0],
+        [0, 0, 0, 1],
+      ] as [Vector4, Vector4, Vector4, Vector4],
+    };
+    const dataset = update(initialState.dataset, {
+      dataSource: {
+        dataLayers: {
+          $set: [
+            {
+              name: "color",
+              type: "color",
+              additionalCoordinates: [],
+              coordinateTransformations: [rotationAroundZ],
+            },
+            { name: "other", type: "color", additionalCoordinates: [] },
+          ],
+        },
+      },
+    });
+    const stateWithStaleName = update(initialState, {
+      datasetConfiguration: { nativelyRenderedLayerName: { $set: "previousLayer" } },
+    });
+    // As in the store, the DatasetReducer runs before the FlycamReducer.
+    const action = setDatasetAction(dataset);
+    const newState = FlycamReducer(DatasetReducer(stateWithStaleName, action), action);
+    expect(newState.datasetConfiguration.nativelyRenderedLayerName).toBeNull();
+    equalWithEpsilon(getPosition(newState.flycam), getPosition(initialState.flycam));
   });
 
   it("should move in ortho mode", () => {

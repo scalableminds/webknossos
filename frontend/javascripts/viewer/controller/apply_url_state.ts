@@ -1,7 +1,7 @@
 import ErrorHandling from "libs/error_handling";
 import Toast from "libs/toast";
 import messages from "messages";
-import type { APIAnnotation, APIDataset } from "types/api_types";
+import type { APIDataset } from "types/api_types";
 import { MappingStatusEnum, OrthoViews } from "viewer/constants";
 import type {
   DirectLayerSpecificProps,
@@ -15,6 +15,7 @@ import {
   getSegmentationLayerByName,
   isSegmentationLayer,
 } from "viewer/model/accessors/dataset_accessor";
+import { isValidNativelyRenderedLayerName } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import { getInputCatcherRect } from "viewer/model/accessors/view_mode_accessor";
 import {
   getMeshesForAdditionalCoordinates,
@@ -94,10 +95,10 @@ export function applyState(
   }
 
   if ("nativelyRenderedLayerName" in state) {
-    const isNativelyRenderedNamePresent =
+    const isValidName =
       state.nativelyRenderedLayerName === null ||
-      getIsNativelyRenderedNamePresent(dataset, state.nativelyRenderedLayerName);
-    if (isNativelyRenderedNamePresent) {
+      isValidNativelyRenderedLayerName(dataset, state.nativelyRenderedLayerName);
+    if (isValidName) {
       Store.dispatch(
         updateDatasetSettingAction(
           "nativelyRenderedLayerName",
@@ -365,18 +366,3 @@ async function applyLayerState(stateByLayer: UrlStateByLayer) {
     }
   }
 }
-
-export const getIsNativelyRenderedNamePresent = (
-  dataset: APIDataset | null | undefined,
-  nativelyRenderedLayerName: string | null | undefined,
-  maybeAnnotation?: APIAnnotation | null,
-) => {
-  if (dataset == null) return false;
-  return (
-    dataset.dataSource.dataLayers.some(
-      (layer) =>
-        layer.name === nativelyRenderedLayerName ||
-        (layer.category === "segmentation" && layer.fallbackLayer === nativelyRenderedLayerName),
-    ) || maybeAnnotation?.annotationLayers.some((layer) => layer.name === nativelyRenderedLayerName)
-  );
-};

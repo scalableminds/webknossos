@@ -65,21 +65,23 @@ export class VolumeTransaction {
   }
 
   /**
-   * Open a write cursor for one bucket. Does not require the bucket to be
-   * loaded. Materialized buckets are written through to immediately so the
-   * GPU picks the change up on the next texture update.
+   * Opens a write cursor for one bucket. Does not require the bucket to be
+   * loaded. The bucket joins the write set with its first write, so a cursor
+   * that writes nothing leaves no trace. Otherwise, flushToCube and commit would
+   * apply an empty write, which journals the unchanged bucket or saves it whole.
    */
   writerFor(address: BucketAddress, value: SegmentId): BucketWriter {
-    const entry = this.entryFor(address, value);
+    let entry: BucketWriteMapEntry | null = null;
+    const getEntry = () => (entry ??= this.entryFor(address, value));
     const isOverwritable = this.cube.getIsOverwritableFunction(address, this.ctx.overwritableValue);
 
     return {
       isOverwritable,
       mark(index: VoxelIndex) {
-        entry.write.mask.mark(index);
+        getEntry().write.mask.mark(index);
       },
       markRun(start: VoxelIndex, length: number) {
-        entry.write.mask.markRun(start, length);
+        getEntry().write.mask.markRun(start, length);
       },
     };
   }

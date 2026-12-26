@@ -1,4 +1,9 @@
-import { type OrthoView, OrthoViews, OrthoViewValuesWithoutTDView } from "viewer/constants";
+import {
+  type OrthoView,
+  OrthoViews,
+  OrthoViewValuesWithoutTDView,
+  type Vector3,
+} from "viewer/constants";
 import Dimensions from "viewer/model/dimensions";
 import {
   BUCKET_DIFF_FORMAT_VERSION,
@@ -6,7 +11,9 @@ import {
   BucketVoxelMask,
   decodeBucketDiff,
   encodeBucketDiff,
+  type RunAxis,
   runAxisForPlane,
+  runAxisForPlaneNormal,
   type VoxelRun,
   voxelIndexOf,
 } from "viewer/model/volumetracing/core";
@@ -38,11 +45,52 @@ function diskIndices(plane: OrthoView): number[] {
   return indices;
 }
 
+/**
+ * Returns the indices of the voxels within a ball of radius 12 around the bucket center
+ * that the plane through that center with the given normal cuts through. A brush dab in an
+ * obliquely transformed layer paints such a disk.
+ */
+function obliqueDiskIndices(normal: Vector3): number[] {
+  const halfThickness = 0.5 * normal.reduce((sum, component) => sum + Math.abs(component), 0);
+  const indices: number[] = [];
+  for (let z = 0; z < 32; z++) {
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const offset = [x + 0.5 - 16, y + 0.5 - 16, z + 0.5 - 16];
+        if (offset.reduce((sum, value) => sum + value ** 2, 0) >= 144) continue;
+        const distance = offset.reduce((sum, value, axis) => sum + value * normal[axis], 0);
+        if (distance <= -halfThickness || distance > halfThickness) continue;
+        indices.push(voxelIndexOf(x, y, z));
+      }
+    }
+  }
+  return indices;
+}
+
 describe("volume annotation core — bucket diff encoding", () => {
   it("picks the run order whose two fastest axes span the viewport", () => {
     expect(runAxisForPlane(OrthoViews.PLANE_XY)).toBe(0); // x, y, z
     expect(runAxisForPlane(OrthoViews.PLANE_YZ)).toBe(1); // y, z, x
     expect(runAxisForPlane(OrthoViews.PLANE_XZ)).toBe(2); // z, x, y
+  });
+
+  it("picks the viewport's run order for the normal of an axis-aligned plane", () => {
+    for (const plane of OrthoViewValuesWithoutTDView) {
+      for (const sign of [1, -1]) {
+        const normal: Vector3 = [0, 0, 0];
+        normal[Dimensions.getIndices(plane)[2]] = sign;
+        expect(runAxisForPlaneNormal(normal)).toBe(runAxisForPlane(plane));
+      }
+    }
+  });
+
+  it("picks the most compact run order for an oblique plane", () => {
+    // Is the normal of a plane that is rotated by 30° around x and then by 40° around y.
+    const normal: Vector3 = [-0.643, 0.383, 0.663];
+    const diff = diffOf(obliqueDiskIndices(normal));
+    const sizes = ([0, 1, 2] as RunAxis[]).map((runAxis) => encodeBucketDiff(diff, runAxis).length);
+    expect(runAxisForPlaneNormal(normal)).toBe(1);
+    expect(sizes[1]).toBe(Math.min(...sizes));
   });
 
   it("round-trips in every run order", () => {

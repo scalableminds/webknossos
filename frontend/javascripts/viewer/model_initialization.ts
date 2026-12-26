@@ -44,7 +44,7 @@ import type {
 import { enforceValidatedDatasetViewConfiguration } from "types/schemas/dataset_view_configuration_defaults";
 import type { Mutable } from "types/type_utils";
 import constants, { ControlModeEnum, normalizeMappingType, type Vector3 } from "viewer/constants";
-import { applyState, getIsNativelyRenderedNamePresent } from "viewer/controller/apply_url_state";
+import { applyState } from "viewer/controller/apply_url_state";
 import type { PartialUrlManagerState } from "viewer/controller/url_manager";
 import UrlManager, {
   getDatasetNameFromLocation,
@@ -119,7 +119,10 @@ import {
 } from "viewer/view/layer_registration/layer_registration_protocol";
 import { getViewerCapabilities } from "viewer/viewer_capabilities";
 import { getUserStateForTracing } from "./model/accessors/annotation_accessor";
-import { getTransformedDatasetCenter } from "./model/accessors/dataset_layer_transformation_accessor";
+import {
+  getTransformedDatasetCenter,
+  isValidNativelyRenderedLayerName,
+} from "./model/accessors/dataset_layer_transformation_accessor";
 import { setVersionNumberAction } from "./model/actions/save_actions";
 import { doAllLayersHaveTheSameRotation } from "./model/helpers/dataset_rotation_helpers";
 import {
@@ -944,40 +947,43 @@ function enforcePricingRestrictionsOnUserConfiguration(
   return userConfiguration;
 }
 
+/**
+ * Applies annotation-specific view configurations to the dataset settings, which are
+ * persisted per user per dataset. The AnnotationViewConfiguration currently only holds the
+ * "isDisabled" information per layer, which overrides the isDisabled information in
+ * DatasetConfiguration. Moreover, nativelyRenderedLayerName might be set to a layer that
+ * doesn't exist in this view or annotation, e.g., because it was set in another annotation.
+ * In this case, nativelyRenderedLayerName is set to null. The same happens if the dataset has
+ * no transforms, e.g., because they were removed. This also applies when viewing a dataset
+ * without an annotation.
+ */
 function applyAnnotationSpecificViewConfiguration(
   annotation: APIAnnotation | null | undefined,
   dataset: StoreDataset,
   originalDatasetSettings: DatasetConfiguration,
 ): DatasetConfiguration {
-  /**
-   * Apply annotation-specific view configurations to the dataset settings which are persisted
-   * per user per dataset. The AnnotationViewConfiguration currently only holds the "isDisabled"
-   * information per layer which should override the isDisabled information in DatasetConfiguration.
-   * Moreover, due to another annotation nativelyRenderedLayerName might be set to a layer which does
-   * not exist in this view / annotation. In this case, the nativelyRenderedLayerName should be set to null.
-   */
-
   const initialDatasetSettings: Mutable<DatasetConfiguration> = cloneDeep(originalDatasetSettings);
-  if (!annotation) {
-    return initialDatasetSettings;
-  }
-
-  if (annotation.viewConfiguration) {
+  if (annotation?.viewConfiguration) {
     // The annotation already contains a user specific viewConfiguration. Merge that into the
     // dataset settings.
     merge(initialDatasetSettings, annotation.viewConfiguration);
   }
 
-  // Ensure configured nativelyRenderedLayerName is actually present in the dataset.
-  if (initialDatasetSettings.nativelyRenderedLayerName) {
-    const isNativelyRenderedNamePresent = getIsNativelyRenderedNamePresent(
+  // Ensures that the configured nativelyRenderedLayerName exists in the dataset and that the
+  // dataset has transforms at all.
+  if (
+    initialDatasetSettings.nativelyRenderedLayerName != null &&
+    !isValidNativelyRenderedLayerName(
       dataset,
       initialDatasetSettings.nativelyRenderedLayerName,
       annotation,
-    );
-    if (!isNativelyRenderedNamePresent) {
-      initialDatasetSettings.nativelyRenderedLayerName = null;
-    }
+    )
+  ) {
+    initialDatasetSettings.nativelyRenderedLayerName = null;
+  }
+
+  if (!annotation) {
+    return initialDatasetSettings;
   }
 
   if (annotation.viewConfiguration) {

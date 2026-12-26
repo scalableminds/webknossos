@@ -32,6 +32,11 @@ import {
 } from "viewer/constants";
 import { getRenderer } from "viewer/controller/renderer";
 import {
+  getBrushCenterPosition,
+  getBrushPreviewDiameterInMag,
+  getVoxelGridOfActiveVolumeLayer,
+} from "viewer/model/accessors/brush_accessor";
+import {
   getColorLayers,
   getDataLayers,
   getElementClass,
@@ -67,12 +72,9 @@ import {
   getActiveCellId,
   getActiveSegmentationTracing,
   getActiveUnmappedSegmentId,
-  getBrushCenterPosition,
-  getBrushPreviewDiameterInMag,
   getBucketRetrievalSourceFn,
   getHideUnregisteredSegmentsForLayer,
   getProofreadingMarkerPosition,
-  getRenderableMagForActiveSegmentationTracing,
   isZoomThresholdExceededForAgglomerateMapping,
   needsLocalHdf5Mapping,
 } from "viewer/model/accessors/volumetracing_accessor";
@@ -260,6 +262,9 @@ class PlaneMaterialFactory {
       },
       brushMag: {
         value: new ThreeVector3(1, 1, 1),
+      },
+      brushGridOrigin: {
+        value: new ThreeVector3(0, 0, 0),
       },
       segmentationPatternOpacity: {
         value: 40,
@@ -814,12 +819,12 @@ class PlaneMaterialFactory {
           }),
         ),
         listenToStoreProperty(
-          (storeState) => getRenderableMagForActiveSegmentationTracing(storeState)?.mag,
-          (mag) => {
+          (storeState) => getVoxelGridOfActiveVolumeLayer(storeState),
+          (grid) => {
             // The brush preview should snap to the voxel grid of the mag in which
             // the brush is actually applied.
-            const [x, y, z] = mag ?? [1, 1, 1];
-            this.uniforms.brushMag.value.set(x, y, z);
+            this.uniforms.brushMag.value.set(...(grid?.mag ?? [1, 1, 1]));
+            this.uniforms.brushGridOrigin.value.set(...(grid?.origin ?? [0, 0, 0]));
           },
           true,
         ),

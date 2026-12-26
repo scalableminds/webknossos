@@ -14,7 +14,7 @@ import type {
 } from "types/api_types";
 import Constants, {
   type ContourMode,
-  ContourModeEnum,
+  IdentityTransform,
   MAX_MAG_FOR_AGGLOMERATE_MAPPING,
   MappingStatusEnum,
   type Vector3,
@@ -31,17 +31,14 @@ import {
   getSegmentationLayers,
   getVisibleSegmentationLayer,
 } from "viewer/model/accessors/dataset_accessor";
-import { getGlobalVoxelSizeFromState } from "viewer/model/accessors/dataset_layer_transformation_accessor";
+import { getTransformsPerLayer } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import {
   getActiveMagIndexForLayer,
   getAdditionalCoordinatesAsString,
   getFlooredPosition,
 } from "viewer/model/accessors/flycam_accessor";
 import { AnnotationTool, type AnnotationToolId } from "viewer/model/accessors/tool_accessor";
-import { getGlobalMousePositionFloating } from "viewer/model/accessors/view_mode_accessor";
 import { MAX_ZOOM_STEP_DIFF } from "viewer/model/bucket_data_handling/loading_strategy_logic";
-import Dimensions from "viewer/model/dimensions";
-import { getVoxelPerPixel } from "viewer/model/scaleinfo";
 import { jsConvertCellIdToRGBA } from "viewer/shaders/segmentation.glsl";
 import { jsRgb2hsl } from "viewer/shaders/utils.glsl";
 import { Store } from "viewer/singletons";
@@ -61,6 +58,7 @@ import {
 } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
 import { setSelectedSegmentsOrGroupAction } from "../actions/volumetracing_actions";
 import { MagInfo } from "../helpers/mag_info";
+import type { Transform } from "../helpers/transformation_helpers";
 
 export function getVolumeTracings(annotation: StoreAnnotation): Array<VolumeTracing> {
   return annotation.volumes;
@@ -623,154 +621,22 @@ export const getRenderableMagForActiveSegmentationTracing = reuseInstanceOnEqual
   _getRenderableMagForActiveSegmentationTracing,
 );
 
-// Erasing a stroke with a brush of exactly the same size is finicky, since the
-// eraser has to retrace the original stroke precisely to remove all voxels.
-// Therefore, the eraser is roughly 5% larger than the draw brush.
-const ERASE_BRUSH_SIZE_INCREASE = 0.05;
-
 /**
- * Per-axis diameter (in voxels of the labeled mag) of the eraser, given the diameter of
- * the draw brush in that mag (see getBrushDiameterInMag). The increase is applied per
- * axis in voxels of the labeled mag and rounded to an even number of voxels, so that the
- * rounded diameter keeps its parity. Thus, the eraser is centered exactly like the draw
- * brush (see getBrushCenterInMag) and grows evenly on all sides, regardless of the mag
- * and the voxel size. Consequently, brushes which are smaller than ~20 voxels of the
- * labeled mag are not enlarged. The increase is capped so that the eraser does not
- * exceed maximumDiameterInMag (the diameter of the maximum brush size, see
- * getMaximumBrushSize).
+ * Returns the transform from the voxels of the given segmentation tracing layer into the
+ * rendered space, or IdentityTransform if the layer is rendered without a transform.
+ * The rendered space is the coordinate space that the viewports show. The flycam and
+ * mouse positions are given in it.
  */
-export function getEraseBrushDiameterInMag(
-  diameterInMag: Vector3,
-  maximumDiameterInMag: Vector3,
-): Vector3 {
-  return [0, 1, 2].map((axis) => {
-    const diameter = diameterInMag[axis];
-    const increase = 2 * Math.round((diameter * ERASE_BRUSH_SIZE_INCREASE) / 2);
-    const maximumIncrease = 2 * Math.floor(Math.max(0, maximumDiameterInMag[axis] - diameter) / 2);
-    return diameter + Math.min(increase, maximumIncrease);
-  }) as Vector3;
-}
-
-/**
- * Whether the brush preview / stroke uses the eraser size. isEraseShortcutPressed
- * signals that the user holds the modifiers which turn the brush tool into the eraser
- * (see adaptActiveToolToShortcuts), so that the preview already shows the eraser size
- * before the stroke starts.
- */
-function isErasingWithBrush(state: WebknossosState, isEraseShortcutPressed: boolean): boolean {
-  const { activeTool } = state.uiInformation;
-  if (activeTool === AnnotationTool.ERASE_BRUSH) {
-    return true;
-  }
-  if (activeTool !== AnnotationTool.BRUSH) {
-    return false;
-  }
-  if (isEraseShortcutPressed) {
-    return true;
-  }
-  // The brush tool also erases while dragging with a modifier (or with the right mouse
-  // button when using legacy bindings). The contour tracing mode keeps its value after
-  // the stroke ended, so only consider it during an ongoing stroke.
-  const volumeTracing = getActiveSegmentationTracing(state);
-  if (volumeTracing == null) {
-    return false;
-  }
-  const localState = state.localSegmentationStateByLayer[volumeTracing.tracingId];
+export function getTransformForSegmentationTracing(
+  state: WebknossosState,
+  volumeTracing: VolumeTracing,
+): Transform {
   return (
-    localState?.contourTracingMode === ContourModeEnum.DELETE && localState.contourList.length > 0
+    getTransformsPerLayer(state.dataset, state.datasetConfiguration.nativelyRenderedLayerName)[
+      volumeTracing.tracingId
+    ] ?? IdentityTransform
   );
 }
-
-/**
- * Per-axis brush diameter in voxels of `mag`. brushSize is a diameter in pixels at zoom
- * step 1 (see getVoxelPerPixel), so this folds in both the voxel size (so the brush is
- * a sphere in physical space, not an ellipsoid) and the mag.
- */
-export function getBrushDiameterInMag(
-  brushSize: number,
-  voxelPerPixel: Vector3,
-  mag: Vector3,
-): Vector3 {
-  return [0, 1, 2].map((axis) => (brushSize * voxelPerPixel[axis]) / mag[axis]) as Vector3;
-}
-
-/**
- * Per-axis brush diameter in voxels of `mag` that is currently in effect, i.e., the
- * enlarged eraser diameter while erasing (see getEraseBrushDiameterInMag) and the
- * diameter of the configured brush size otherwise.
- */
-export function getEffectiveBrushDiameterInMag(
-  state: WebknossosState,
-  mag: Vector3,
-  isEraseShortcutPressed: boolean = false,
-): Vector3 {
-  const voxelPerPixel = getVoxelPerPixel(getGlobalVoxelSizeFromState(state));
-  const diameterInMag = getBrushDiameterInMag(
-    state.userConfiguration.brushSize,
-    voxelPerPixel,
-    mag,
-  );
-  if (!isErasingWithBrush(state, isEraseShortcutPressed)) {
-    return diameterInMag;
-  }
-  return getEraseBrushDiameterInMag(
-    diameterInMag,
-    getBrushDiameterInMag(getMaximumBrushSize(state), voxelPerPixel, mag),
-  );
-}
-
-/**
- * Brush center in voxel coordinates of `mag` for a floating mag-1 position.
- * Along an in-plane axis with an odd (rounded) diameter, the center snaps to the
- * center of the hovered voxel, so that the brush is symmetric around it. An even
- * diameter can't be symmetric around a voxel, so the center snaps to the closest
- * voxel corner instead. Along the plane axis, the center stays in the hovered slice.
- */
-export function getBrushCenterInMag(
-  position: Vector3,
-  mag: Vector3,
-  diameterInMag: Vector3,
-  planeAxis: number,
-): Vector3 {
-  return [0, 1, 2].map((axis) => {
-    const positionInMag = position[axis] / mag[axis];
-    const isEven = Math.max(1, Math.round(diameterInMag[axis])) % 2 === 0;
-    return axis !== planeAxis && isEven
-      ? Math.round(positionInMag)
-      : Math.floor(positionInMag) + 0.5;
-  }) as Vector3;
-}
-
-function _getBrushPreviewDiameterInMag(
-  state: WebknossosState,
-  isEraseShortcutPressed: boolean = false,
-): Vector3 {
-  // Per-axis brush diameter in voxels of the mag in which the brush is applied, as used
-  // by the brush preview.
-  const mag = getRenderableMagForActiveSegmentationTracing(state)?.mag ?? [1, 1, 1];
-  return getEffectiveBrushDiameterInMag(state, mag, isEraseShortcutPressed);
-}
-
-export const getBrushPreviewDiameterInMag = reuseInstanceOnEquality(_getBrushPreviewDiameterInMag);
-
-function _getBrushCenterPosition(
-  state: WebknossosState,
-  isEraseShortcutPressed: boolean = false,
-): Vector3 | null {
-  // Global (mag-1) position of the brush center under the mouse, as used by the
-  // brush preview. Like the preview, this ignores transforms of the segmentation layer.
-  const mousePosition = getGlobalMousePositionFloating(state);
-  const maybeMagWithZoomStep = getRenderableMagForActiveSegmentationTracing(state);
-  if (mousePosition == null || maybeMagWithZoomStep == null) {
-    return null;
-  }
-  const { mag } = maybeMagWithZoomStep;
-  const diameterInMag = getEffectiveBrushDiameterInMag(state, mag, isEraseShortcutPressed);
-  const planeAxis = Dimensions.getIndices(state.viewModeData.plane.activeViewport)[2];
-  return V3.scale3(getBrushCenterInMag(mousePosition, mag, diameterInMag, planeAxis), mag);
-}
-
-export const getBrushCenterPosition = reuseInstanceOnEquality(_getBrushCenterPosition);
 
 export function getMappingInfoForVolumeTracing(
   state: WebknossosState,

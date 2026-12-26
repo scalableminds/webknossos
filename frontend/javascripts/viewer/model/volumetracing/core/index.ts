@@ -9,6 +9,14 @@
  */
 
 export {
+  type AffineMap,
+  applyAffineMap,
+  buildAffineLinear,
+  getLinearRow,
+  invertAffineMap,
+  isAffineMapInvertible,
+} from "./affine_map";
+export {
   applyRun,
   BUCKET_DIFF_FORMAT_VERSION,
   type BucketDiff,
@@ -17,6 +25,7 @@ export {
   decodeBucketDiff,
   encodeBucketDiff,
   runAxisForPlane,
+  runAxisForPlaneNormal,
   type TransactionDiff,
   type TransactionId,
   toRuns,

@@ -14,6 +14,7 @@ import {
   type AgglomerateState,
   getActiveSegmentationTracing,
   getRenderableMagForSegmentationTracing,
+  getTransformForSegmentationTracing,
   hasAgglomerateMapping,
   isVolumeAnnotationDisallowedForZoom,
   type VolumeAnnotationZoomState,
@@ -21,11 +22,11 @@ import {
 import type { WebknossosState } from "viewer/store";
 import { getViewerCapabilities } from "viewer/viewer_capabilities";
 import { reuseInstanceOnEquality } from "./accessor_helpers";
-import { getTransformsPerLayer } from "./dataset_layer_transformation_accessor";
 import { areGeometriesTransformed, isSkeletonLayerVisible } from "./skeletontracing_accessor";
 import {
   AnnotationTool,
   type AnnotationToolId,
+  isBrushTool,
   type Toolkit,
   Toolkits,
   VolumeTools,
@@ -65,7 +66,9 @@ export const DISABLED_EXPLANATION = {
     "Volume annotation is disabled since no segmentation data can be shown at the current magnification. Please adjust the zoom level.",
   EDITABLE_MAPPING_ACTIVE: "Volume annotation is disabled because an editable mapping is active.",
   SEGMENTATION_LAYER_TRANSFORMED:
-    "Volume annotation is disabled because the visible segmentation layer is transformed. Use the left sidebar to render the segmentation layer without any transformations.",
+    "This tool is disabled because the visible segmentation layer is transformed. Only the brush supports transformed layers. To use this tool, render the segmentation layer without any transformations via the left sidebar.",
+  SEGMENTATION_LAYER_TRANSFORMED_NON_AFFINE:
+    "Volume annotation is disabled because the visible segmentation layer is transformed with a thin plate spline. Use the left sidebar to render the segmentation layer without any transformations.",
   JSON_MAPPING_ACTIVE:
     "Volume annotation is disabled because a JSON mapping is currently active for the the visible segmentation layer. Disable the JSON mapping to enable volume annotation.",
   UNEDITABLE_MAPPING_LOCKED:
@@ -86,7 +89,11 @@ type Params = {
   isOnly3DViewportVisible: boolean;
   isZoomInvalidForTracing: boolean;
   isEditableMappingActive: boolean;
-  isSegmentationTracingTransformed: boolean;
+  /**
+   * Is "affine" if the segmentation tracing layer is rendered with an affine transform,
+   * "other" for other transforms (thin plate splines) and "none" without a transform.
+   */
+  segmentationTracingTransform: "none" | "affine" | "other";
   isJSONMappingActive: boolean;
   isFlycamRotated: boolean;
   isConcurrentCollabMode: boolean;
@@ -134,8 +141,16 @@ const noVisibleSegmentationTracingRule = new DisableRule(
     isSegmentationTracingVisible ? null : DISABLED_EXPLANATION.NO_VISIBLE_SEGMENTATION_TRACING,
 );
 
-const rotationVolumeRule = new DisableRule(VolumeToolsWithProofreading, ({ isFlycamRotated }) =>
-  isFlycamRotated ? DISABLED_EXPLANATION.ROTATION_ACTIVE : null,
+/**
+ * Disables all volume tools except the brushes in a rotated viewport. The brush works in a
+ * rotated viewport and under any affine transform of the segmentation layer (see
+ * rasterizeTransformedCapsule). The other volume tools work in axis-aligned planes of the
+ * layer and support neither yet.
+ */
+const rotationVolumeRule = new DisableRule(
+  VolumeToolsWithProofreading,
+  ({ isFlycamRotated }, tool) =>
+    isFlycamRotated && !isBrushTool(tool) ? DISABLED_EXPLANATION.ROTATION_ACTIVE : null,
 );
 
 const zoomInvalidForTracingVolumeRule = new DisableRule(
@@ -168,8 +183,15 @@ const editableMappingActiveRule = new DisableRule(VolumeTools, ({ isEditableMapp
 
 const segmentationTransformedRule = new DisableRule(
   VolumeToolsWithProofreading,
-  ({ isSegmentationTracingTransformed }) =>
-    isSegmentationTracingTransformed ? DISABLED_EXPLANATION.SEGMENTATION_LAYER_TRANSFORMED : null,
+  ({ segmentationTracingTransform }, tool) => {
+    if (segmentationTracingTransform === "none") {
+      return null;
+    }
+    if (segmentationTracingTransform === "other") {
+      return DISABLED_EXPLANATION.SEGMENTATION_LAYER_TRANSFORMED_NON_AFFINE;
+    }
+    return isBrushTool(tool) ? null : DISABLED_EXPLANATION.SEGMENTATION_LAYER_TRANSFORMED;
+  },
 );
 
 const jsonMappingActiveRule = new DisableRule(
@@ -365,11 +387,16 @@ const _getDisabledInfoForTools = (
   const isSegmentationTracingVisibleForMag = labeledMag != null;
   const isOnly3DViewportVisible = isOnlyTDViewportVisible(state);
   const visibleSegmentationLayer = getVisibleSegmentationLayer(state);
-  const isSegmentationTracingTransformed =
-    segmentationTracingLayer != null &&
-    getTransformsPerLayer(state.dataset, state.datasetConfiguration.nativelyRenderedLayerName)[
-      segmentationTracingLayer.tracingId
-    ] !== IdentityTransform;
+  const segmentationTracingLayerTransform =
+    segmentationTracingLayer != null
+      ? getTransformForSegmentationTracing(state, segmentationTracingLayer)
+      : IdentityTransform;
+  const segmentationTracingTransform =
+    segmentationTracingLayerTransform === IdentityTransform
+      ? "none"
+      : segmentationTracingLayerTransform.type === "affine"
+        ? "affine"
+        : "other";
   const isSegmentationTracingVisible =
     segmentationTracingLayer != null &&
     visibleSegmentationLayer != null &&
@@ -390,7 +417,7 @@ const _getDisabledInfoForTools = (
     isOnly3DViewportVisible,
     isZoomInvalidForTracing,
     isEditableMappingActive,
-    isSegmentationTracingTransformed,
+    segmentationTracingTransform,
     isJSONMappingActive,
     isFlycamRotated,
     isConcurrentCollabMode,

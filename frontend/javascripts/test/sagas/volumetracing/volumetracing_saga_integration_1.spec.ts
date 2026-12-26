@@ -3,18 +3,26 @@
  * The tests are split into two modules to allow for isolated parallelization and thus
  * increased performance.
  */
+import { V3 } from "libs/mjs";
 import max from "lodash-es/max";
 import {
   createBucketResponseFunction,
   setupWebknossosForTesting,
   type WebknossosTestContext,
 } from "test/helpers/apiHelpers";
-import { ContourModeEnum, OrthoViews, OverwriteModeEnum, type Vector3 } from "viewer/constants";
+import {
+  ContourModeEnum,
+  OrthoViews,
+  OverwriteModeEnum,
+  type Vector3,
+  type Vector4,
+} from "viewer/constants";
 import {
   handleEndForDrawOrErase,
   handleEraseStart,
 } from "viewer/controller/combinations/volume_handlers";
 import { AnnotationTool } from "viewer/model/accessors/tool_accessor";
+import { setLayerTransformsAction } from "viewer/model/actions/dataset_actions";
 import { setPositionAction, setZoomStepAction } from "viewer/model/actions/flycam_actions";
 import { dispatchRedoAsync, dispatchUndoAsync } from "viewer/model/actions/save_actions";
 import { updateUserSettingAction } from "viewer/model/actions/settings_actions";
@@ -38,6 +46,15 @@ import { hasRootSagaCrashed } from "viewer/model/sagas/root_saga";
 import Store from "viewer/store";
 import { MISSING_GROUP_ID } from "viewer/view/right_border_tabs/shared/tree_hierarchy_view_helpers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+function translationMatrix([x, y, z]: Vector3) {
+  return [
+    [1, 0, 0, x],
+    [0, 1, 0, y],
+    [0, 0, 1, z],
+    [0, 0, 0, 1],
+  ] as [Vector4, Vector4, Vector4, Vector4];
+}
 
 describe("Volume Tracing", () => {
   beforeEach<WebknossosTestContext>(async (context) => {
@@ -146,6 +163,298 @@ describe("Volume Tracing", () => {
 
     brushAt([20, 5, 5]);
     expect(await api.data.getDataValue(layerName, [20, 5, 5])).toBe(oldCellId);
+  });
+
+  it<WebknossosTestContext>("Brushing a layer that is rotated by 90° paints a slice of the rotated plane", async ({
+    api,
+    mocks,
+  }) => {
+    vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ volumeTracingId: "uint16", color: "uint8" }, 0, 5),
+    );
+    await api.data.reloadAllBuckets();
+    const layerName = api.data.getVolumeTracingLayerIds()[0];
+    // Rotates the layer by 90° around the x axis through [16, 16, 16]: the layer's
+    // y axis becomes the rendered z axis. So, the rendered XY plane is a layer XZ plane.
+    const center: Vector3 = [16, 16, 16];
+    Store.dispatch(
+      setLayerTransformsAction(layerName, [
+        { type: "affine", matrix: translationMatrix(V3.scale(center, -1)) },
+        {
+          type: "affine",
+          matrix: [
+            [1, 0, 0, 0],
+            [0, 0, -1, 0],
+            [0, 1, 0, 0],
+            [0, 0, 0, 1],
+          ],
+        },
+        { type: "affine", matrix: translationMatrix(center) },
+      ]),
+    );
+
+    const newCellId = 2n;
+    Store.dispatch(updateUserSettingAction("brushSize", 10));
+    Store.dispatch(setPositionAction(center));
+    Store.dispatch(setToolAction(AnnotationTool.BRUSH));
+    Store.dispatch(setActiveCellAction(newCellId));
+    // The rotation maps the center onto itself.
+    Store.dispatch(startEditingAction(center, OrthoViews.PLANE_XY));
+    Store.dispatch(addToContourListAction(center));
+    Store.dispatch(finishEditingAction());
+
+    expect(hasRootSagaCrashed()).toBe(false);
+    const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
+    expect(await valueAt([16, 16, 16])).toBe(Number(newCellId));
+    // Expects the voxels within the layer's XZ plane through the center to be painted.
+    expect(await valueAt([19, 16, 16])).toBe(Number(newCellId));
+    expect(await valueAt([16, 16, 19])).toBe(Number(newCellId));
+    // Expects the voxels along the layer's y axis, which is the rendered z axis, to stay
+    // unpainted.
+    expect(await valueAt([16, 17, 16])).toBe(0);
+    expect(await valueAt([16, 15, 16])).toBe(0);
+    expect(await valueAt([16, 19, 16])).toBe(0);
+  });
+
+  it<WebknossosTestContext>("Brushing a layer whose x axis is mirrored onto the plane axis paints the displayed slice", async ({
+    api,
+    mocks,
+  }) => {
+    vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ volumeTracingId: "uint16", color: "uint8" }, 0, 5),
+    );
+    await api.data.reloadAllBuckets();
+    const layerName = api.data.getVolumeTracingLayerIds()[0];
+    // Rotates the layer by 90° around the y axis through [16, 16, 16]: the rendered z is
+    // 32 - x. The XY plane at z = 16 shows the layer slice x = 16, which covers the
+    // rendered z range (15, 16], i.e., it lies below the plane.
+    const center: Vector3 = [16, 16, 16];
+    Store.dispatch(
+      setLayerTransformsAction(layerName, [
+        { type: "affine", matrix: translationMatrix(V3.scale(center, -1)) },
+        {
+          type: "affine",
+          matrix: [
+            [0, 0, 1, 0],
+            [0, 1, 0, 0],
+            [-1, 0, 0, 0],
+            [0, 0, 0, 1],
+          ],
+        },
+        { type: "affine", matrix: translationMatrix(center) },
+      ]),
+    );
+
+    const newCellId = 2n;
+    Store.dispatch(updateUserSettingAction("brushSize", 10));
+    Store.dispatch(setPositionAction(center));
+    Store.dispatch(setToolAction(AnnotationTool.BRUSH));
+    Store.dispatch(setActiveCellAction(newCellId));
+    Store.dispatch(startEditingAction(center, OrthoViews.PLANE_XY));
+    Store.dispatch(addToContourListAction(center));
+    Store.dispatch(finishEditingAction());
+
+    expect(hasRootSagaCrashed()).toBe(false);
+    const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
+    expect(await valueAt([16, 16, 16])).toBe(Number(newCellId));
+    expect(await valueAt([16, 19, 19])).toBe(Number(newCellId));
+    expect(await valueAt([15, 16, 16])).toBe(0);
+    expect(await valueAt([17, 16, 16])).toBe(0);
+  });
+
+  it<WebknossosTestContext>("Dragging the brush on a rotated layer paints along the rendered path", async ({
+    api,
+    mocks,
+  }) => {
+    vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ volumeTracingId: "uint16", color: "uint8" }, 0, 5),
+    );
+    await api.data.reloadAllBuckets();
+    const layerName = api.data.getVolumeTracingLayerIds()[0];
+    // Rotates the layer by 90° around the x axis through [16, 16, 16]: the rendered
+    // position of a layer position [x, y, z] is [x, 32 - z, y].
+    const center: Vector3 = [16, 16, 16];
+    Store.dispatch(
+      setLayerTransformsAction(layerName, [
+        { type: "affine", matrix: translationMatrix(V3.scale(center, -1)) },
+        {
+          type: "affine",
+          matrix: [
+            [1, 0, 0, 0],
+            [0, 0, -1, 0],
+            [0, 1, 0, 0],
+            [0, 0, 0, 1],
+          ],
+        },
+        { type: "affine", matrix: translationMatrix(center) },
+      ]),
+    );
+
+    const newCellId = 2n;
+    Store.dispatch(updateUserSettingAction("brushSize", 4));
+    Store.dispatch(setPositionAction(center));
+    Store.dispatch(setToolAction(AnnotationTool.BRUSH));
+    Store.dispatch(setActiveCellAction(newCellId));
+    // Drags from the center to the rendered position [26, 6, 16], which is the
+    // layer position [26, 16, 26].
+    Store.dispatch(startEditingAction(center, OrthoViews.PLANE_XY));
+    Store.dispatch(addToContourListAction(center));
+    Store.dispatch(addToContourListAction([26, 16, 26]));
+    Store.dispatch(finishEditingAction());
+
+    expect(hasRootSagaCrashed()).toBe(false);
+    const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
+    // Expects the end point and the middle of the path to be painted. Both lie far outside
+    // of the initial dab.
+    expect(await valueAt([26, 16, 26])).toBe(Number(newCellId));
+    expect(await valueAt([21, 16, 21])).toBe(Number(newCellId));
+    // Expects a voxel off the path within the layer's XZ plane and a voxel off that plane
+    // to stay unpainted.
+    expect(await valueAt([26, 16, 16])).toBe(0);
+    expect(await valueAt([21, 17, 21])).toBe(0);
+  });
+
+  it<WebknossosTestContext>("A brush stroke ends when the transform of the layer changes", async ({
+    api,
+    mocks,
+  }) => {
+    vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ volumeTracingId: "uint16", color: "uint8" }, 0, 5),
+    );
+    await api.data.reloadAllBuckets();
+    const layerName = api.data.getVolumeTracingLayerIds()[0];
+    // Rotates the layer by 90° around the x axis through [16, 16, 16], as above.
+    const center: Vector3 = [16, 16, 16];
+    Store.dispatch(
+      setLayerTransformsAction(layerName, [
+        { type: "affine", matrix: translationMatrix(V3.scale(center, -1)) },
+        {
+          type: "affine",
+          matrix: [
+            [1, 0, 0, 0],
+            [0, 0, -1, 0],
+            [0, 1, 0, 0],
+            [0, 0, 0, 1],
+          ],
+        },
+        { type: "affine", matrix: translationMatrix(center) },
+      ]),
+    );
+
+    const newCellId = 2n;
+    Store.dispatch(updateUserSettingAction("brushSize", 10));
+    Store.dispatch(setPositionAction(center));
+    Store.dispatch(setToolAction(AnnotationTool.BRUSH));
+    Store.dispatch(setActiveCellAction(newCellId));
+    Store.dispatch(startEditingAction(center, OrthoViews.PLANE_XY));
+    Store.dispatch(addToContourListAction(center));
+    // Removes the transform during the stroke, which happens, e.g., when the user switches
+    // the segmentation layer to native rendering. The next position is computed without
+    // the transform, so mapping it with the transform from pointer-down would paint
+    // somewhere else.
+    Store.dispatch(setLayerTransformsAction(layerName, null));
+    Store.dispatch(addToContourListAction([16, 16, 26]));
+    Store.dispatch(finishEditingAction());
+
+    expect(hasRootSagaCrashed()).toBe(false);
+    const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
+    expect(await valueAt([16, 16, 16])).toBe(Number(newCellId));
+    expect(await valueAt([16, 16, 26])).toBe(0);
+  });
+
+  it<WebknossosTestContext>("Brushing a layer that is translated by half a voxel snaps to the layer's voxels", async ({
+    api,
+    mocks,
+  }) => {
+    vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ volumeTracingId: "uint16", color: "uint8" }, 0, 5),
+    );
+    await api.data.reloadAllBuckets();
+    const layerName = api.data.getVolumeTracingLayerIds()[0];
+    // The layer's voxel centers lie on integers along the rendered x axis. A brush that
+    // snapped to the half-integers of the rendered space would be half a voxel off.
+    Store.dispatch(
+      setLayerTransformsAction(layerName, [
+        { type: "affine", matrix: translationMatrix([0.5, 0, 0]) },
+      ]),
+    );
+
+    const newCellId = 2n;
+    // A brush of size 1 paints exactly the hovered voxel, if it's centered on it.
+    Store.dispatch(updateUserSettingAction("brushSize", 1));
+    Store.dispatch(setPositionAction([16, 16, 16]));
+    Store.dispatch(setToolAction(AnnotationTool.BRUSH));
+    Store.dispatch(setActiveCellAction(newCellId));
+    const floatingPosition: Vector3 = [16.3, 16.4, 16];
+    Store.dispatch(startEditingAction([16, 16, 16], OrthoViews.PLANE_XY, floatingPosition));
+    Store.dispatch(addToContourListAction([16, 16, 16], floatingPosition));
+    Store.dispatch(finishEditingAction());
+
+    expect(hasRootSagaCrashed()).toBe(false);
+    const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
+    expect(await valueAt([16, 16, 16])).toBe(Number(newCellId));
+    expect(await valueAt([15, 16, 16])).toBe(0);
+    expect(await valueAt([17, 16, 16])).toBe(0);
+  });
+
+  it<WebknossosTestContext>("Brushing an obliquely rotated layer paints every voxel that the viewport plane cuts through", async ({
+    api,
+    mocks,
+  }) => {
+    vi.mocked(mocks.Request).sendJSONReceiveArraybufferWithHeaders.mockImplementation(
+      createBucketResponseFunction({ volumeTracingId: "uint16", color: "uint8" }, 0, 5),
+    );
+    await api.data.reloadAllBuckets();
+    const layerName = api.data.getVolumeTracingLayerIds()[0];
+    // Rotates the layer by 30° around the x axis through [16, 16, 16]. The plane does
+    // not pass through the center of the hovered voxel, but the brush must still paint
+    // the voxels that the plane cuts through, since these are the ones that are shown.
+    const center: Vector3 = [16, 16, 16];
+    const [cos, sin] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    Store.dispatch(
+      setLayerTransformsAction(layerName, [
+        { type: "affine", matrix: translationMatrix(V3.scale(center, -1)) },
+        {
+          type: "affine",
+          matrix: [
+            [1, 0, 0, 0],
+            [0, cos, -sin, 0],
+            [0, sin, cos, 0],
+            [0, 0, 0, 1],
+          ],
+        },
+        { type: "affine", matrix: translationMatrix(center) },
+      ]),
+    );
+
+    const newCellId = 2n;
+    Store.dispatch(updateUserSettingAction("brushSize", 10));
+    Store.dispatch(setPositionAction(center));
+    Store.dispatch(setToolAction(AnnotationTool.BRUSH));
+    Store.dispatch(setActiveCellAction(newCellId));
+    Store.dispatch(startEditingAction(center, OrthoViews.PLANE_XY));
+    Store.dispatch(addToContourListAction(center));
+    Store.dispatch(finishEditingAction());
+
+    expect(hasRootSagaCrashed()).toBe(false);
+    const valueAt = (position: Vector3) => api.data.getDataValue(layerName, position);
+    // Samples the rendered plane z = 16 within the brush and maps each sample back into
+    // the layer. The voxel that contains the sample is what the viewport shows there.
+    const shownVoxels = new Map<string, Vector3>();
+    for (let u = -2.5; u <= 2.5; u += 0.25) {
+      for (let v = -2.5; v <= 2.5; v += 0.25) {
+        if (u * u + v * v > 2.5 * 2.5) continue;
+        const voxel = [16 + u, 16 + cos * v, 16 - sin * v].map(Math.floor) as Vector3;
+        shownVoxels.set(voxel.join(","), voxel);
+      }
+    }
+    expect(shownVoxels.size).toBeGreaterThan(20);
+    for (const voxel of shownVoxels.values()) {
+      expect(await valueAt(voxel), `voxel ${voxel}`).toBe(Number(newCellId));
+    }
+    // Voxels whose centers are more than half their extent away from the plane are not cut by it.
+    expect(await valueAt([16, 16, 17])).toBe(0);
+    expect(await valueAt([16, 15, 15])).toBe(0);
   });
 
   it<WebknossosTestContext>("Erasing with overwrite-empty removes only the active segment", async ({

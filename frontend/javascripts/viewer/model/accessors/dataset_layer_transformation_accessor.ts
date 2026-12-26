@@ -1,11 +1,11 @@
 import { M4x4, type Matrix4x4 } from "libs/mjs";
 import MultiKeyMap from "libs/multi_key_map";
-import isEqual from "lodash-es/isEqual";
 import memoize from "lodash-es/memoize";
 import memoizeOne from "memoize-one";
 import { Matrix4, Quaternion, Vector3 as ThreeVector3 } from "three";
 import type {
   AffineTransformation,
+  APIAnnotation,
   APIDataLayer,
   APIDataset,
   APISkeletonLayer,
@@ -30,6 +30,7 @@ import {
   getTransformPointUnscaledFn,
   invertTransform,
   nestedToFlatMatrix,
+  roundIfAlmostInteger,
   type Transform,
 } from "../helpers/transformation_helpers";
 import { reuseInstanceOnEquality } from "./accessor_helpers";
@@ -161,8 +162,17 @@ export function getTransformsForLayer(
   );
 }
 
+/**
+ * Returns whether the transform is the identity, up to rounding errors. Chaining a transform
+ * with its inverse (e.g., for layers that share a rotation) leaves entries such as 1e-16.
+ */
 function equalsIdentityTransform(transform: Transform) {
-  return transform.type === "affine" && isEqual(transform.affineMatrix, Identity4x4);
+  return (
+    transform.type === "affine" &&
+    transform.affineMatrix.every(
+      (value, index) => roundIfAlmostInteger(value) === Identity4x4[index],
+    )
+  );
 }
 
 function _getTransformsForLayerThatDoesNotSupportTransformationConfigOrNull(
@@ -303,6 +313,29 @@ export const hasDatasetTransforms = memoizeOne((dataset: APIDataset) => {
   const layers = dataset.dataSource.dataLayers;
   return layers.some((layer) => getOriginalTransformsForLayerOrNull(dataset, layer) != null);
 });
+
+/**
+ * Returns whether the given layer can be rendered natively. If the dataset has no transforms,
+ * no layer can: there is nothing to render natively, and the toggle for it isn't shown either.
+ * A leftover setting (e.g., from before the transforms were removed) would still block editing
+ * the layer's transforms.
+ */
+export const isValidNativelyRenderedLayerName = (
+  dataset: APIDataset | null | undefined,
+  nativelyRenderedLayerName: string | null | undefined,
+  maybeAnnotation?: APIAnnotation | null,
+) => {
+  if (dataset == null || !hasDatasetTransforms(dataset)) return false;
+  return (
+    dataset.dataSource.dataLayers.some(
+      (layer) =>
+        layer.name === nativelyRenderedLayerName ||
+        (layer.category === "segmentation" && layer.fallbackLayer === nativelyRenderedLayerName),
+    ) ||
+    (maybeAnnotation?.annotationLayers.some((layer) => layer.name === nativelyRenderedLayerName) ??
+      false)
+  );
+};
 
 // Transposition is often needed so that the matrix has the right format
 // for matrix operations (e.g., on the GPU; but not for ThreeJS).

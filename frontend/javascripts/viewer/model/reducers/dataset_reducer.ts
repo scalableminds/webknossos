@@ -2,6 +2,7 @@ import DiffableMap from "libs/diffable_map";
 import { deepIterate } from "libs/utils";
 import { ContourModeEnum, MappingStatusEnum } from "viewer/constants";
 import { getSegmentationLayers } from "viewer/model/accessors/dataset_accessor";
+import { isValidNativelyRenderedLayerName } from "viewer/model/accessors/dataset_layer_transformation_accessor";
 import type { Action } from "viewer/model/actions/actions";
 import { updateKey2 } from "viewer/model/helpers/deep_update";
 import type { WebknossosState } from "viewer/store";
@@ -18,9 +19,20 @@ function DatasetReducer(state: WebknossosState, action: Action): WebknossosState
     case "SET_DATASET": {
       const { dataset } = action;
       const segmentationLayerNames = getSegmentationLayers(dataset).map((layer) => layer.name);
+      // On a reload (e.g., into another annotation), the natively rendered layer is still the
+      // one of the previous dataset or annotation until the settings are initialized. A layer
+      // that doesn't exist in the new dataset can't be resolved (e.g., by getTransformsPerLayer),
+      // so it is reset together with the dataset.
+      const { nativelyRenderedLayerName } = state.datasetConfiguration;
+      const datasetConfiguration =
+        nativelyRenderedLayerName == null ||
+        isValidNativelyRenderedLayerName(dataset, nativelyRenderedLayerName)
+          ? state.datasetConfiguration
+          : { ...state.datasetConfiguration, nativelyRenderedLayerName: null };
       return {
         ...state,
         dataset,
+        datasetConfiguration,
         localSegmentationStateByLayer: createDictWithKeysAndValue(segmentationLayerNames, () => ({
           meshes: {},
           availableMeshFiles: null,

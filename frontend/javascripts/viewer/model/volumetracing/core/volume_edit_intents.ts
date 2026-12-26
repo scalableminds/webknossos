@@ -1,3 +1,4 @@
+import type { AffineMap } from "./affine_map";
 import type { BoundingBox, Vector3 } from "./volume_annotation_types";
 
 /**
@@ -30,6 +31,17 @@ export type AnalyticShape =
       radius: Vector3;
       /** null => 3D sphere brush; otherwise paint one slice along this axis. */
       planeAxis: 0 | 1 | 2 | null;
+      /**
+       * Maps source-mag voxel coordinates into the space in which `path`,
+       * `radius` and `planeAxis` are given. Is omitted when the two coincide.
+       *
+       * Is used when the layer is rendered with a transform or the viewport is
+       * rotated: the brush is a shape in the rendered space or in the viewport
+       * space, while the voxels belong to the layer. A voxel is painted if its
+       * center lies within the shape and the voxel intersects the painted slice
+       * (see rasterizeTransformedCapsule).
+       */
+      voxelToShapeSpace?: AffineMap;
     }
   | { kind: "box"; min: Vector3; max: Vector3 };
 

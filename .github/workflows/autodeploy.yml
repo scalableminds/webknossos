@@ -32,8 +32,27 @@ jobs:
     timeout-minutes: 10 # the hook call itself is capped at 5 min
     permissions:
       deployments: write
+      pull-requests: read
     steps:
+      # The PR may have been closed since this workflow was triggered. Its dev instance was already
+      # removed then and nothing would remove it again.
+      - name: Check that the PR is still open
+        id: check_pr
+        run: |
+          PR_NUMBER=$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json number,labels,isCrossRepository \
+            --jq 'first(.[] | select((.isCrossRepository | not) and any(.labels[]; .name == "autodeploy")) | .number) // empty')
+          if [ -z "$PR_NUMBER" ]; then
+            echo "::notice::No open PR with the autodeploy label for branch $BRANCH. Skipping autodeploy."
+            exit 0
+          fi
+          echo "open=true" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ inputs.branch }}
+
       - name: Start deployment
+        if: steps.check_pr.outputs.open == 'true'
         uses: bobheadxi/deployments@v1.5.0
         id: gh_deployment
         with:
@@ -47,12 +66,25 @@ jobs:
           ref: ${{ inputs.ref }}
 
       - name: Trigger autodeployment hook
+        if: steps.check_pr.outputs.open == 'true'
         id: trigger_hook
         run: |
-          curl --fail-with-body --max-time 300 -X POST https://kubernetix.scm.io/hooks/onBranchImagePushed \
+          RESPONSE=$(mktemp)
+          CURL_EXIT=0
+          HTTP_STATUS=$(curl --fail-with-body --max-time 300 -X POST https://kubernetix.scm.io/hooks/onBranchImagePushed \
             -H "Content-Type: application/json" \
             -H "X-Auth-Token: $AUTO_DEV_DEPLOY_TOKEN" \
-            -d "{\"branch\": \"$BRANCH\"}"
+            -d "{\"branch\": \"$BRANCH\"}" \
+            --output "$RESPONSE" --write-out '%{http_code}') || CURL_EXIT=$?
+          cat "$RESPONSE"
+          echo # the response has no trailing newline
+          # The PR was closed during the redeploy, so the hook did not install the instance again.
+          if [ "$HTTP_STATUS" = "409" ]; then
+            echo "::notice::The dev instance of $BRANCH was removed during the redeploy. Cancelling autodeploy."
+            echo "cancelled=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit "$CURL_EXIT"
         env:
           AUTO_DEV_DEPLOY_TOKEN: ${{ secrets.autodeploy_token }}
           BRANCH: ${{ inputs.branch }}
@@ -66,7 +98,8 @@ jobs:
           # A reusable workflow's job has its own `job` context (reflecting only this
           # job's steps), so this is equivalent to `job.status` here — but is kept
           # explicit since "Start deployment" already gates whether this step runs at all.
-          status: ${{ steps.trigger_hook.outcome == 'success' && 'success' || 'failure' }}
+          # The action marks cancelled deployments as inactive.
+          status: ${{ steps.trigger_hook.outputs.cancelled == 'true' && 'cancelled' || steps.trigger_hook.outcome == 'success' && 'success' || 'failure' }}
           env: ${{ steps.gh_deployment.outputs.env }}
           deployment_id: ${{ steps.gh_deployment.outputs.deployment_id }}
           env_url: ${{ inputs.env_url }}

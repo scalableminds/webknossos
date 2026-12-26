@@ -68,6 +68,7 @@ jobs:
     uses: ./.github/workflows/autodeploy.yml
     permissions:
       deployments: write
+      pull-requests: read
     with:
       branch: ${{ github.head_ref }}
       ref: ${{ github.event.pull_request.head.sha }}
@@ -124,6 +125,7 @@ jobs:
     uses: ./.github/workflows/autodeploy.yml
     permissions:
       deployments: write
+      pull-requests: read
     with:
       branch: ${{ github.event.workflow_run.head_branch }}
       ref: ${{ github.event.workflow_run.head_sha }}
